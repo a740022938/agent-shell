@@ -1,0 +1,43 @@
+{
+  "provider": "local",
+  "providers": {
+    "local": {
+      "label": "本地 llama.cpp",
+      "base_url": "http://127.0.0.1:8686/v1",
+      "model": "qwen4",
+      "models": ["qwen4"],
+      "api_key": "sk-local",
+      "temperature": 0.6,
+      "request_timeout": 600,
+      "thinking": false
+    },
+    "deepseek": {
+      "label": "DeepSeek",
+      "base_url": "https://api.deepseek.com/v1",
+      "model": "deepseek-flash",
+      "models": ["deepseek-flash", "deepseek-v4-pro"],
+      "api_key": "",
+      "temperature": 0.3,
+      "request_timeout": 120,
+      "thinking": true
+    }
+  },
+  "max_steps": 8,
+  "access": "standard",
+  "work_dir": "D:\\agent-work",
+  "enable_shell": false,
+  "confirm_danger": true,
+  "context": {
+    "max_tokens": 60000,
+    "reserve": 8000,
+    "min_keep": 2
+  },
+  "tools": {
+    "disabled": []
+  },
+  "ui": {
+    "font_size": 13,
+    "window": [1240, 780],
+    "thinking": false
+  }
+}

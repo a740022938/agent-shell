@@ -1,0 +1,165 @@
+"""工具注册表：定义、注册、路径沙箱、统一调用入口。
+
+所有工具（内置的、你写在 tools/ 下的）最终都注册进同一张表，
+上层只认 call() / schemas()，不关心工具从哪来。
+
+权限分三档，工具自己也分三类（mode）：
+    只读 read   → 允许 read
+    标准 standard → 允许 read + write（写前有备份）
+    完全 full   → 允许 read + write + exec（不再逐次审批）
+工具声明 mode="exec"（等价老写法 danger=True）时，只有 standard 及以上才可用，
+且 standard 档下每次执行都要人工确认。
+"""
+from pathlib import Path
+
+REGISTRY: dict = {}
+WORK_DIR = Path.cwd()
+SHELL_ALLOWED = False
+DISABLED: set = set()
+ACCESS = "standard"          # read / standard / full
+SETTINGS: dict = {}          # 工具自己的配置段（web 等），configure 时现取
+EXTRA_ROOTS: list = []       # 工作目录之外还允许碰的目录（下载夹等），configure 时现取
+ASK_HANDLER = None           # agent 每轮挂上：模型要问用户时走这个回调
+
+# 每一档允许哪些 mode
+ALLOWED_MODES = {
+    "read": ("read",),
+    "standard": ("read", "write", "exec"),
+    "full": ("read", "write", "exec"),
+}
+
+ACCESS_LABELS = {
+    "read": "只读",
+    "standard": "标准",
+    "full": "完全",
+}
+
+ACCESS_HINTS = {
+    "read": "只能看不能改：列目录、读文件、问你需要选什么",
+    "standard": "能改文件（改前自动备份），跑命令要先问你",
+    "full": "全部放行，跑命令也不再问你——只适合你盯着的时候。"
+            "注意：这档管的是「能不能做」，不管「能在哪儿做」，"
+            "能碰哪些目录仍由工作目录 + 额外目录决定",
+}
+
+
+class Tool:
+    def __init__(self, name, description, parameters, func,
+                 danger=False, group="general", mode="read", meta=None):
+        self.name = name
+        self.description = description
+        self.parameters = parameters
+        self.func = func
+        self.danger = danger or mode == "exec"
+        self.mode = "exec" if danger else mode      # read / write / exec
+        self.group = group          # 界面分组用：fs / shell / image / media / mcp:<名字>
+        self.meta = meta or {}      # 远端工具记着它本来的名字，报错时要还原
+
+    def schema(self) -> dict:
+        return {
+            "type": "function",
+            "function": {
+                "name": self.name,
+                "description": self.description,
+                "parameters": self.parameters,
+            },
+        }
+
+    def blocked_reason(self):
+        if self.name in DISABLED:
+            return f"工具 {self.name} 已在配置里禁用"
+        if self.mode == "exec" and not SHELL_ALLOWED:
+            return f"危险工具 {self.name} 未放行（config.json → enable_shell）"
+        if self.mode not in ALLOWED_MODES.get(ACCESS, ("read",)):
+            return (f"当前访问权限是「{ACCESS_LABELS.get(ACCESS, ACCESS)}」，"
+                    f"不允许 {self.mode} 类操作（{self.name}）")
+        return None
+
+
+def tool(name, description, parameters, danger=False, group="general",
+         mode="read"):
+    def deco(fn):
+        if name in REGISTRY:
+            raise ValueError(f"工具名重复：{name}")
+        REGISTRY[name] = Tool(name, description, parameters, fn, danger, group, mode)
+        return fn
+
+    return deco
+
+
+def register_remote(name, description, parameters, func,
+                    mode="read", group="mcp", meta=None) -> None:
+    """注册远端（MCP）工具。它和本地工具走同一张表、同一套权限闸门。
+
+    重连会重注册，所以同名直接覆盖，不报错。
+    """
+    REGISTRY[name] = Tool(name, description, parameters, func,
+                          group=group, mode=mode, meta=meta)
+
+
+def configure(cfg: dict) -> None:
+    global WORK_DIR, SHELL_ALLOWED, DISABLED, ACCESS, SETTINGS, EXTRA_ROOTS
+    WORK_DIR = Path(cfg.get("work_dir") or Path.cwd()).resolve()
+    SHELL_ALLOWED = bool(cfg.get("enable_shell"))
+    DISABLED = set((cfg.get("tools") or {}).get("disabled") or [])
+    SETTINGS = dict(cfg.get("web") or {})
+    # 例外目录：浏览器的下载夹在 data 下，不进这个名单模型就读不到自己刚下的文件
+    roots = []
+    for x in cfg.get("extra_roots") or []:
+        try:
+            roots.append(Path(str(x)).expanduser().resolve())
+        except Exception:                    # noqa: BLE001
+            pass
+    EXTRA_ROOTS = roots
+    a = cfg.get("access") or "standard"
+    ACCESS = a if a in ALLOWED_MODES else "standard"
+
+
+def set_access(level: str) -> str:
+    """界面实时切档，不用重启。返回实际生效的档位。"""
+    global ACCESS
+    ACCESS = level if level in ALLOWED_MODES else "standard"
+    return ACCESS
+
+
+def resolve(path_str: str) -> Path:
+    """相对路径按工作目录解析；越界直接拒绝（文件类工具的公共闸门）。
+    「越界」以 WORK_DIR 为准，例外目录（EXTRA_ROOTS）同样放行——
+    浏览器的下载夹就是这样，否则模型下完文件读不了自己下的东西。"""
+    p = Path(path_str).expanduser()
+    if not p.is_absolute():
+        p = WORK_DIR / p
+    p = p.resolve()
+    roots = [WORK_DIR] + list(EXTRA_ROOTS)
+    for r in roots:
+        if p == r or r in p.parents:
+            return p
+    # 报错要给出路：模型会把这句话原样转述，用户才知道去哪儿加目录
+    raise PermissionError(
+        f"路径越界，不在工作目录内：{p}"
+        f"（要让它能碰这个位置，请到 设置 → 额外目录 里加上；"
+        f"注意「完全」权限只放开能不能做，不放开能碰哪些目录）")
+
+
+def call(name: str, args: dict) -> str:
+    t = REGISTRY.get(name)
+    if t is None:
+        raise KeyError(f"未知工具：{name}")
+    why = t.blocked_reason()
+    if why:
+        raise PermissionError(why)
+    out = t.func(**(args or {}))
+    return out if isinstance(out, str) else str(out)
+
+
+def schemas(group: str = None) -> list:
+    return [t.schema() for t in REGISTRY.values()
+            if t.blocked_reason() is None and (group is None or t.group == group)]
+
+
+def groups() -> dict:
+    """{组名: [工具名]}，界面按组展示用。"""
+    out = {}
+    for t in REGISTRY.values():
+        out.setdefault(t.group, []).append(t.name)
+    return {k: sorted(v) for k, v in out.items()}

@@ -1,0 +1,294 @@
+"""命令执行工具。默认禁用，必须显式放行才会出现在模型可用的工具里。
+
+默认走**常驻会话**：同一个 PowerShell 进程连着用，`cd`、变量、函数都留着，
+像你自己开着终端。每次执行完把当前目录回传，模型不至于忘了自己在哪。
+
+串行加锁（一个终端不能两个人抢着敲），一条卡住就杀掉重建——
+宁可丢状态，也不能把整个 agent 卡死。
+嫌常驻有副作用时，设环境变量 `AGENT_SHELL_EPHEMERAL=1` 就退回「每条新进程」。
+"""
+import atexit
+import io
+import itertools
+import os
+import subprocess
+import threading
+import time
+from pathlib import Path
+
+from ... import config
+from .. import registry
+from ..registry import tool
+
+MARK = "__DOUBAO_SHELL_END__"
+MAX_OUT = 6000
+_seq = itertools.count(1)
+
+
+def _ephemeral() -> bool:
+    return os.environ.get("AGENT_SHELL_EPHEMERAL") == "1"
+
+
+class _Session:
+    """一条常驻 pwsh。stdout 由读线程收进缓冲区，主线程等标记行出现。"""
+
+    def __init__(self):
+        self.lock = threading.RLock()
+        self.p = None
+        self.out = None
+        self.buf = []
+        self.cond = threading.Condition()
+        self.reader = None
+        self._start()
+
+    # ---- 进程 / 线程 ----
+
+    def _start(self):
+        self.p = subprocess.Popen(
+            ["pwsh", "-NoProfile", "-NonInteractive", "-Command", "-"],
+            cwd=str(registry.WORK_DIR),
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,          # 终端里 stderr 也是混着看的
+            bufsize=0,                         # 二进制自己管编码，见 _write / _read
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        # 输出侧统一按 UTF-8 读；pwsh 那一头用 OutputEncoding 钉死成 UTF-8
+        self.out = io.TextIOWrapper(self.p.stdout, encoding="utf-8",
+                                   errors="replace", newline="")
+        with self.cond:
+            self.buf = []
+        self.reader = threading.Thread(target=self._read, daemon=True)
+        self.reader.start()
+        self._sweep_tmp()
+        # 输出编码钉成 UTF-8，中文才原样回来。
+        # 每条都得等它自己的标记，否则标记会积在缓冲区，下一条命令当场误判结束
+        for line in ("[Console]::OutputEncoding=[Text.Encoding]::UTF8",
+                     "$OutputEncoding=[Text.Encoding]::UTF8"):
+            self._write(line)
+            self._wait_mark(10)
+
+    def _write(self, line: str, mark: bool = True):
+        """发一条命令进 stdin，可按需跟一个标记行。
+
+        **必须按系统码页（GBK）发**：pwsh 从 stdin 读命令时用的是 InputEncoding，
+        默认就是系统码页；我按 UTF-8 发过去，它按 GBK 解，中文立刻变「涓枃…」。
+        在启动之后再设 InputEncoding 也来不及——解码器第一次读就定死了。
+        所以这边不碰 InputEncoding，直接顺着它的码页说话。
+        装不下的字符（emoji 之类）由调用方退回「写 .ps1 文件」。
+        """
+        p = self.p
+        if p is None or p.stdin is None or p.poll() is not None:
+            raise RuntimeError("shell 进程不在了")
+        buf = line + "\n"
+        if mark:
+            # 每条命令后面跟一个「标记行」：cwd + 退出码 + 上句成败，一次带回来
+            buf += (f'Write-Output "{MARK}|$((Get-Location).Path)'
+                    f'|$LASTEXITCODE|$?"\n')
+        p.stdin.write(buf.encode("mbcs", errors="strict"))   # mbcs = 系统码页
+        p.stdin.flush()
+
+    def _read(self):
+        try:
+            for line in self.out:
+                with self.cond:
+                    self.buf.append(line)
+                    self.cond.notify_all()
+        except (ValueError, OSError):
+            pass
+
+    def _wait_mark(self, timeout: float):
+        """等标记行；返回 (输出行列表, 元信息字符串)。超时抛 TimeoutError。"""
+        with self.cond:
+            got = self.cond.wait_for(
+                lambda: any(ln.startswith(MARK) for ln in self.buf), timeout)
+            if not got:
+                raise TimeoutError("等不到命令结束标记")
+            out, meta = [], ""
+            while self.buf:
+                ln = self.buf.pop(0)
+                if ln.startswith(MARK):
+                    meta = ln[len(MARK):].strip().lstrip("|")
+                    break
+                out.append(ln)
+            return out, meta
+
+    def kill(self):
+        p, self.p = self.p, None
+        self.out = None
+        if p is None:
+            return
+        try:
+            p.kill()
+        except Exception:                      # noqa: BLE001
+            pass
+        try:
+            p.wait(timeout=3)
+        except Exception:                      # noqa: BLE001
+            pass
+
+    def restart(self):
+        self.kill()
+        self._start()
+
+    # ---- 干活 ----
+
+    def run(self, command: str, timeout: float = 120) -> str:
+        with self.lock:
+            if self.p is None or self.p.poll() is not None:
+                self._start()                  # 上次崩了，自己爬起来
+            tmp_script = None
+            try:
+                tmp_script = self._send(command)
+                lines, meta = self._wait_mark(timeout)
+            except TimeoutError:
+                self.kill()
+                return (f"超时（{timeout:.0f}s），已把这个 shell 杀掉重启——"
+                        f"cd 和变量都丢了，重试前先确认当前目录")
+            except RuntimeError as e:          # 进程中途没了
+                self.kill()
+                return f"shell 进程没了（{e}），下次调用会自动重开"
+            finally:
+                self._cleanup(tmp_script)
+            out = "".join(lines).replace("\r\n", "\n").strip()
+            cwd, code, ok = self._parse(meta)
+            if len(out) > MAX_OUT:
+                out = out[:MAX_OUT] + "\n...（输出截断）"
+            head = f"cwd={cwd}"
+            if code:
+                head += f"  exit={code}"
+            if ok:
+                head += f"  ok={ok}"
+            return f"{head}\n{out}"
+
+    def _send(self, command: str):
+        """把命令送进去，返回要删的临时脚本（没写文件就 None）。
+
+        两条路：
+        - 单行、且系统码页装得下 → 直接走 stdin。这条保 cd / 变量，是「终端感」的来源。
+        - 多行，或含 emoji 这类码页装不下的字符 → 落成 .ps1 再 `&` 执行。
+          stdin 逐行模式下 pwsh 不会跨行等 here-string（实测整段被吞），
+          没闭合的 `{` 还会把后面的标记行一起吃进去 → 永远等不到结束。
+          文件是最稳的多行载体，utf-8-sig 的 BOM 让 pwsh 认得出编码。
+        """
+        text = command.rstrip()
+        gbk_ok = True
+        try:
+            text.encode("mbcs")
+        except UnicodeEncodeError:
+            gbk_ok = False
+        if "\n" not in text and gbk_ok:
+            self._write(text, mark=True)
+            return None
+        tmp = config.DATA_DIR / "tmp"
+        tmp.mkdir(parents=True, exist_ok=True)
+        f = tmp / f"shell-{os.getpid()}-{next(_seq)}.ps1"
+        f.write_text(text + "\n", encoding="utf-8-sig")
+        self._write(f"& '{f}'", mark=True)
+        return f
+
+    @staticmethod
+    def _parse(meta):
+        if not meta:
+            return ("?", "", "")
+        parts = meta.split("|")
+        cwd = parts[0] if parts else "?"
+        code = parts[1] if len(parts) > 1 else ""
+        ok = parts[2] if len(parts) > 2 else ""
+        return (cwd or "?", code or "", ok)
+
+    @staticmethod
+    def _sweep_tmp():
+        """清掉一天前的多行脚本；正常情况它们跑完就删了，剩下的都是异常退出的。"""
+        d = config.DATA_DIR / "tmp"
+        if not d.exists():
+            return
+        cutoff = time.time() - 86400
+        for f in d.glob("shell-*.ps1"):
+            try:
+                if f.stat().st_mtime < cutoff:
+                    f.unlink()
+            except OSError:
+                pass
+
+    @staticmethod
+    def _cleanup(f):
+        """多行命令落成的临时脚本，跑完就删——里面可能有你的路径和密钥。"""
+        if not f:
+            return
+        try:
+            Path(f).unlink()
+        except OSError:
+            pass
+
+
+_SESSION = None
+_SESSION_LOCK = threading.Lock()
+
+
+def _session() -> _Session:
+    global _SESSION
+    with _SESSION_LOCK:
+        if _SESSION is None or _SESSION.p is None:
+            _SESSION = _Session()
+        return _SESSION
+
+
+def _shutdown():
+    global _SESSION
+    with _SESSION_LOCK:
+        s, _SESSION = _SESSION, None
+    if s is not None:
+        s.kill()
+
+
+atexit.register(_shutdown)
+
+
+def _run_once(command: str, timeout: int) -> str:
+    """老路子：每条一个新进程。干净、互不影响，但 cd 和变量留不下来。"""
+    p = subprocess.run(
+        ["pwsh", "-NoProfile", "-NonInteractive", "-Command", command],
+        cwd=str(registry.WORK_DIR),
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=timeout,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+    )
+    out = p.stdout or ""
+    if p.stderr:
+        out += "\n[stderr]\n" + p.stderr
+    out = out.strip()
+    if len(out) > MAX_OUT:
+        out = out[:MAX_OUT] + "\n...（输出截断）"
+    return f"exit={p.returncode}\ncwd={registry.WORK_DIR}\n{out}"
+
+
+@tool(
+    "run_shell",
+    "执行一条 PowerShell 命令并返回输出。默认是一个常驻终端：cd、变量会留着，"
+    "改完目录后面几条都跟着走；返回里会带回当前目录。"
+    "只在需要运行本地脚本或系统命令时用。",
+    {
+        "type": "object",
+        "properties": {
+            "command": {"type": "string", "description": "要执行的命令"},
+            "timeout": {"type": "integer", "description": "超时秒数，默认 120"},
+            "reset": {"type": "boolean",
+                      "description": "true = 执行前先把 shell 重启回工作目录（状态全清）"},
+        },
+        "required": ["command"],
+    },
+    danger=True,
+    group="shell",
+)
+def run_shell(command: str, timeout: int = 120, reset: bool = False) -> str:
+    if _ephemeral():
+        return _run_once(command, timeout)
+    s = _session()
+    if reset:
+        with s.lock:
+            s.restart()
+    return s.run(command, timeout)

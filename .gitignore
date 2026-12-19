@@ -1,0 +1,14 @@
+# 虚拟环境（892MB，谁要谁自己装）
+venv/
+__pycache__/
+*.pyc
+*.pyo
+
+# 运行态数据（882MB：浏览器配置、附件、下载、日志）
+data/*
+# 但流程是用户资产，要进库
+!data/flows
+
+# 配置里有 api_key，不进库；模板看 defaults.json
+config/config.json
+config/*.bak*

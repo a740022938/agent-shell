@@ -1,0 +1,12 @@
+{
+  "name": "x",
+  "note": "",
+  "saved": "2026-12-19 15:42",
+  "steps": [
+    {
+      "do": "click_text",
+      "window": "记事本",
+      "text": "保存"
+    }
+  ]
+}

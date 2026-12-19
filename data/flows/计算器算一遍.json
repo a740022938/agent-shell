@@ -1,0 +1,37 @@
+{
+  "name": "计算器算一遍",
+  "note": "控件树示例：7 加 8 等于 15，每步按控件名点，最后核对显示区",
+  "saved": "2026-12-19 15:22",
+  "steps": [
+    {
+      "do": "click_ui",
+      "window": "计算器",
+      "name": "清除"
+    },
+    {
+      "do": "click_ui",
+      "window": "计算器",
+      "name": "七"
+    },
+    {
+      "do": "click_ui",
+      "window": "计算器",
+      "name": "加"
+    },
+    {
+      "do": "click_ui",
+      "window": "计算器",
+      "name": "八"
+    },
+    {
+      "do": "click_ui",
+      "window": "计算器",
+      "name": "等于"
+    },
+    {
+      "do": "expect_ui",
+      "window": "计算器",
+      "contains": "显示为 15"
+    }
+  ]
+}

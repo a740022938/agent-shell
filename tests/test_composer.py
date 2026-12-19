@@ -1,0 +1,96 @@
+"""输入区测试：Enter 发送、Shift+Enter 换行、控制条开关真的落进了配置。
+
+offscreen 跑，不弹窗、不连网（发送动作被替换成计数）。
+"""
+import os
+import sys
+import tempfile
+from pathlib import Path
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+from PySide6.QtCore import Qt  # noqa: E402
+from PySide6.QtTest import QTest  # noqa: E402
+from PySide6.QtWidgets import QApplication  # noqa: E402
+
+from core import config, tools  # noqa: E402
+from core.tools import registry as treg  # noqa: E402
+
+# 别动用户真正的 config.json
+_tmp = Path(tempfile.mkdtemp(prefix="agent-cfg-"))
+config.CONFIG_FILE = _tmp / "config.json"
+config.DATA_DIR = _tmp / "data"
+
+from ui.main_window import MainWindow  # noqa: E402
+
+
+def main():
+    app = QApplication([])
+    app.setStyle("Fusion")
+    w = MainWindow()
+    w.show()
+
+    checks = []
+    sent = []
+    w._send = lambda: sent.append(w.input.toPlainText())
+
+    # ① Enter 发送
+    w.input.setPlainText("第一条")
+    QTest.keyClick(w.input, Qt.Key_Return)
+    checks.append(("Enter 触发发送", sent == ["第一条"]))
+
+    # ② Shift+Enter 换行，不发送
+    w.input.setPlainText("第一行")
+    QTest.keyClick(w.input, Qt.Key_Return, Qt.ShiftModifier)
+    checks.append(("Shift+Enter 不发送", len(sent) == 1))
+    checks.append(("Shift+Enter 真的换行", w.input.toPlainText().count("\n") == 1))
+
+    # ③ 小键盘 Enter 也算
+    sent.clear()
+    w.input.setPlainText("第二条")
+    QTest.keyClick(w.input, Qt.Key_Enter)
+    checks.append(("小键盘 Enter 也发送", sent == ["第二条"]))
+
+    # ④ 空文本不该被当成一次任务（_send 里判空，这里测真实 _send 的拦截）
+    real_send = MainWindow._send.__get__(w, MainWindow)
+    w._send = real_send
+    w.input.setPlainText("   ")
+    real_send()
+    checks.append(("空白不发", w.worker is None))
+
+    # ⑤ 思考模式开关落盘
+    w.think_chip.setChecked(True)
+    checks.append(("思考开关写进配置", config.load().get("ui", {}).get("thinking") is True))
+    w.think_chip.setChecked(False)
+    checks.append(("关掉也落盘", config.load().get("ui", {}).get("thinking") is False))
+
+    # ⑥ 权限切换即时生效
+    idx = w.access_box.findData("read")
+    w.access_box.setCurrentIndex(idx)
+    checks.append(("权限写进配置", config.load().get("access") == "read"))
+    checks.append(("权限对内核生效", treg.ACCESS == "read"))
+    checks.append(("只读后写工具消失", "write_file" not in {
+        s["function"]["name"] for s in tools.schemas()}))
+    checks.append(("状态栏跟着变", "只读权限" in w.status.text()))
+
+    w.access_box.setCurrentIndex(w.access_box.findData("standard"))
+    checks.append(("切回标准恢复写工具", "write_file" in {
+        s["function"]["name"] for s in tools.schemas()}))
+
+    # ⑦ 输入框自增高仍在
+    w.input.setPlainText("\n".join(str(i) for i in range(12)))
+    w._fit_input()
+    checks.append(("多行时输入框长高", w.input.height() >= 150))
+
+    w.close()
+    bad = [n for n, ok in checks if not ok]
+    print(f"输入区测试 {len(checks) - len(bad)}/{len(checks)}: "
+          + ("通过" if not bad else f"失败 → {bad}"))
+    return 0 if not bad else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,56 @@
+{
+  "name": "另存为整条链",
+  "note": "带变量：{{save_path}} {{content}} {{stem}}",
+  "saved": "2026-12-19 15:49",
+  "steps": [
+    {
+      "do": "focus",
+      "window": "记事本"
+    },
+    {
+      "do": "key",
+      "keys": "ctrl+a"
+    },
+    {
+      "do": "type",
+      "text": "{{content}}"
+    },
+    {
+      "do": "key",
+      "keys": "ctrl+s"
+    },
+    {
+      "do": "wait",
+      "seconds": 1.2
+    },
+    {
+      "do": "expect_window",
+      "window": "另存为"
+    },
+    {
+      "do": "type_ui",
+      "window": "另存为",
+      "name": "文件名:",
+      "text": "{{save_path}}"
+    },
+    {
+      "do": "expect_value",
+      "window": "另存为",
+      "name": "文件名:",
+      "equals": "{{save_path}}"
+    },
+    {
+      "do": "click_ui",
+      "window": "另存为",
+      "name": "保存(S)"
+    },
+    {
+      "do": "wait",
+      "seconds": 1.2
+    },
+    {
+      "do": "expect_window",
+      "window": "{{stem}}"
+    }
+  ]
+}

@@ -1,0 +1,129 @@
+"""工具的中文说法：只给界面看，模型那边一个字都不改。
+
+工具名是 API 合同的一部分（`mcp__browser__click` 这种长名不能改成中文），
+但人看界面时一屏英文确实费劲。所以单独一张对照表，中文只活在界面上。
+
+三层回落：
+1. 手写表：短、准、能一行放下
+2. 工具自己的描述第一句：内置和 browser server 的 desc 本来就是中文写的
+3. 都没有就留空，界面只显示英文名（不硬造）
+
+键的写法：本地工具直接用全名；MCP 工具用 `server:工具名`，
+因为注册进 REGISTRY 的是 `mcp__server__工具名`，剥起来不如直接查表。
+"""
+
+ZH = {
+    # ---- 内置 ----
+    "ask_user": "让你选",
+    "find_files": "找文件",
+    "list_dir": "列目录",
+    "lnk_target": "解快捷方式",
+    "read_file": "读文件",
+    "write_file": "写文件",
+    "restore_file": "回退文件",
+    "update_plan": "更新计划",
+    "run_shell": "跑命令",
+    "run_python": "跑 Python",
+    "count_lines": "数行数",
+    "web_search": "联网搜索",
+    "fetch_page": "读网页",
+    # ---- 桌面操作（core/tools/builtin/desktop.py）----
+    "list_windows": "看窗口",
+    "focus_window": "切窗口",
+    "screen_shot": "截屏",
+    "mouse_act": "动鼠标",
+    "key_input": "敲键盘",
+    "read_clipboard": "读剪贴板",
+    "write_clipboard": "写剪贴板",
+    # ---- 操作流程（core/tools/builtin/flows.py）----
+    "flow_list": "看流程",
+    "flow_save": "存流程",
+    "flow_run": "跑流程",
+    "flow_delete": "删流程",
+    # ---- 控件树（core/tools/builtin/ui.py）----
+    "ui_tree": "看控件",
+    "ui_click": "点控件",
+    "ui_read": "读控件",
+    "ui_type": "填控件",
+    "ui_value": "读输入框",
+    # ---- 后台任务（core/tools/builtin/jobs.py）----
+    "job_flow": "定时跑流程",
+    "job_watch": "盯窗口",
+    "job_list": "看任务",
+    "job_remove": "删任务",
+    # ---- 浏览器（mcp/browser_server.py）----
+    "browser:open": "打开网址",
+    "browser:read": "读正文",
+    "browser:links": "列链接",
+    "browser:click": "点一下",
+    "browser:fill": "填表单",
+    "browser:shot": "截个图",
+    "browser:back": "后退",
+    "browser:tabs": "看标签",
+    "browser:switch_tab": "切标签",
+    "browser:close_tab": "关标签",
+    "browser:download": "下载文件",
+    "browser:downloads": "看下载夹",
+    "browser:upload": "上传文件",
+    "browser:js": "跑 JS",
+    "browser:note_site": "记站点",
+    "browser:site_notes": "看站点笔记",
+    # ---- 样例 server（mcp/demo_server.py）----
+    "demo:sys_info": "系统信息",
+    "demo:disk_free": "磁盘余量",
+    "demo:now": "当前时间",
+}
+
+
+def zh(name: str, description: str = "") -> str:
+    """给一个注册名，返回它的中文短说法（可能为空串）。"""
+    hit = ZH.get(name)
+    if hit:
+        return hit
+    if name.startswith("mcp__"):
+        parts = name.split("__")
+        if len(parts) >= 3:
+            hit = ZH.get(f"{parts[1]}:{parts[2]}")
+            if hit:
+                return hit
+    # 回落：描述的第一句，砍掉括号里的补充说明
+    first = (description or "").split("。")[0].split(".")[0].strip()
+    first = first.split("（")[0].strip()
+    return first[:12]
+
+
+def label(name: str, description: str = "") -> str:
+    """界面上一行该显示的样子：`list_dir  列目录`。中文拿不到就只给英文名。"""
+    text = zh(name, description)
+    return f"{name}  {text}" if text else name
+
+
+GROUPS = {
+    "ask": "提问",
+    "code": "代码",
+    "desktop": "桌面",
+    "ui": "控件",
+    "flow": "流程",
+    "job": "任务",
+    "fs": "文件",
+    "plan": "计划",
+    "shell": "命令",
+    "text": "文本",
+    "web": "联网",
+    "browser": "浏览器",
+    "demo": "样例",
+}
+
+
+def group(gname: str) -> str:
+    """分组标题的中文：`fs  文件` / `MCP · 浏览器（browser）`。
+
+    英文名留着——报错、日志、配置里全是英文，看得见才对得上。
+    """
+    if gname.startswith("mcp:"):
+        server = gname[4:]
+        zh_name = GROUPS.get(server)
+        return f"MCP · {zh_name}（{server}）" if zh_name else f"MCP · {server}"
+    zh_name = GROUPS.get(gname)
+    return f"{gname}  {zh_name}" if zh_name else gname
+

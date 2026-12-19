@@ -1,0 +1,463 @@
+"""Agent 循环：模型决策 → 调工具 → 回灌结果 → 继续。
+
+这里是整个程序唯一的控制流中枢。想改“怎么做任务”（并行工具、失败熔断、
+人工审批、子 Agent 分派），改这一个文件，界面不用动。
+
+两个"停下来等人"的通道都在这：
+    审批   _ask()       危险操作执行前，界面弹窗问放不放
+    提问   _ask_user()  模型主动把选项摆给用户（ask_user 工具）
+两者都让执行线程挂起，界面回话后唤醒。超时一律按保守处理。
+"""
+import json
+import re
+import threading
+import time
+
+from . import attach, config, context, events, ocr, tools
+from .client import LLMClient
+from .logging import log
+from .session import Session
+from .tools import registry as treg
+
+SYSTEM_TMPL = """你是一个运行在用户本机的桌面 Agent，靠工具真正把事做成，而不是描述怎么做。
+
+多步任务必须先列计划：凡是需要用三步以上才能做完的事（读多处文件、批量处理、分阶段推进），
+第一件事就是调 update_plan 把步骤写成清单；之后每完成一步立刻再调一次，
+把做完的标 done、正在做的标 doing。用户靠右侧「计划」面板看你走到哪，你不更新那里就是空的。
+这一条比省一步工具调用重要。
+
+规则：
+1. 需要真实数据（目录内容、文件内容、命令输出）时必须调工具，不要凭记忆编造。
+2. 一步一步来：调工具 → 看返回 → 再决定下一步。没看到结果前不要假设结果。
+3. 工具报错先读错误信息再改参数重试，同一件事最多重试两次；仍失败就停下说明原因，不要死循环。
+4. 回答用中文，简洁，先说结论。提到文件时给完整路径。
+5. 没有对应工具就直说做不到，并给出可行替代，不要假装完成。
+6. 遇到真的取决于用户偏好的选择（用哪个方案、覆盖还是另存、要不要继续），用 ask_user 把选项摆出来让用户点，不要替用户拍板。能自己查证的不要问。
+7. 要看效果就真看：操作浏览器时，只读到文字不算确认，该截图就截图（browser 的 shot，或 click/fill 加 verify=true），
+   看着画面判断对不对。截图会给你看到，别猜。但别每步都截——默认只有「出问题」和「必须确认」时才截，省 token。
+8. 摸索出来的东西要留下：这次为了找到某个站点的搜索框、提交按钮、或者绕过一个坑，花了好几步，
+   就把结论用 note_site 记下来（选择器 + 一句提示）。下次打开这个站会自动带上，不用再摸一遍。
+   同一个 key 再记就是改它；发现笔记和页面对不上，就地改掉，别将错就错。
+
+当前访问权限：{access}（{access_hint}）。权限不够时直接说明需要什么权限，不要假装做到。
+
+工作目录：{work_dir}
+单次任务最多 {max_steps} 步。"""
+
+# 不支持工具调用的模型走这一套：不给它幻想"我能读文件"，不然它会一本正经地编
+SYSTEM_CHAT_TMPL = """你是一个运行在用户本机的桌面助手。注意：当前使用的模型不支持工具调用，
+你没有任何读取文件、执行命令、搜索网页的能力，只能靠对话回答问题。
+
+规则：
+1. 凡是要看目录、读文件、跑命令、改文件的请求，直接说做不到，并说明原因是"当前模型不支持工具调用"，
+   建议用户切到支持工具的模型，或把文件内容贴给你。
+2. 绝不要编造任何文件内容、目录结构、命令输出。看不到就说看不到。
+3. 回答用中文，简洁，先说结论。
+4. 遇到取决于用户偏好的选择，把选项列清楚让用户挑，不要替用户拍板。
+
+工作目录：{work_dir}（只用来理解用户提到的路径，你无法读取）"""
+
+
+# 工具把图片回传给我时的标记。MCP server 的 image content 由 core/mcp.py
+# 存进附件仓库后只回一个 id，这里剥出来换成真正的图。
+ATTACH_RE = re.compile(r"\[\[attach:att://([0-9a-f]{16})\]\]")
+
+# 附件 id → OCR 出来的文字。纯文本模型看不懂图，只能靠这段字。
+# 缓存是必要的：一次对话要重拼好几遍消息，不能每遍都去认一遍字。
+_ocr_cache: dict = {}
+
+
+def images_text(ids) -> str:
+    """几张附件图 → 图里的文字（本机 OCR）。认不出来返回空串。"""
+    if ocr.available():
+        return ""
+    parts = []
+    for i in ids:
+        if i not in _ocr_cache:
+            text = ""
+            try:
+                p = attach.path_of(i)
+                if p is not None:
+                    text = ocr.ocr_image(p)
+            except Exception:                    # noqa: BLE001
+                text = ""
+            _ocr_cache[i] = text
+        t = _ocr_cache[i].strip()
+        if t:
+            parts.append(t[:1500])
+    return "\n---\n".join(parts)
+
+
+def wire_message(m: dict, can_see: bool) -> dict:
+    """存档形态 → 请求形态。带图的消息拼成多模态数组。
+
+    存档里 content 是字符串、images 是 id 列表（会话文件才好读、好压、好搜）；
+    到发请求时才换成 content 数组。模型看不见图时不能只说「内容未知」——
+    那等于把用户的截图当空气。先用本机 OCR 把字认出来喂给它，
+    认不出字（纯画面）才明说看不到。
+    """
+    imgs = m.get("images") or []
+    if not imgs:
+        return m
+    parts = []
+    if m.get("content"):
+        parts.append({"type": "text", "text": m["content"]})
+    if can_see:
+        for i in imgs:
+            parts.append({"type": "image_url", "image_url": {"url": f"att://{i}"}})
+    else:
+        seen = images_text(imgs)
+        if seen:
+            parts.append({"type": "text",
+                          "text": f"（用户附了 {len(imgs)} 张图，这个模型不能直接看图。"
+                                  f"下面是从图里 OCR 认出的文字，可能有个别错字：\n{seen}）"})
+        else:
+            parts.append({"type": "text",
+                          "text": f"（用户附了 {len(imgs)} 张图，但这个模型不能看图，"
+                                  "图里也没认出文字——纯画面，内容确实未知）"})
+    return {"role": m.get("role") or "user", "content": parts}
+
+
+class Agent:
+    def __init__(self, cfg: dict, emit, session: Session = None):
+        self.cfg = cfg
+        self.emit = emit
+        self.client = LLMClient(cfg)
+        self.session = session or Session()
+        self._stop = False
+
+        # 人工审批：危险工具执行前挂起，等界面回话
+        self._approval_event = threading.Event()
+        self._approval = None
+        self.approval_timeout = 120      # 没人理就按拒绝处理
+
+        # 模型提问：ask_user 工具执行时挂起，等界面把选择送回来
+        self._answer_event = threading.Event()
+        self._answer = None
+        self.answer_timeout = 600        # 十分钟没人理就当跳过
+
+        self._est = 0                    # 本次请求的估算 token，用来校正比例
+        self._pname = self._ratio_key()          # "服务商/模型"，比例按它存
+        self._pname_raw = config.active(cfg)["name"]
+        self.caps = config.model_caps(cfg)
+        self.has_tools = bool(self.caps.get("tools", True))
+        self.use_session(self.session)
+
+    def _ratio_key(self) -> str:
+        p = config.active(self.cfg)
+        return f"{p['name']}/{p['model']}" if p.get("model") else p["name"]
+
+    def use_session(self, session: Session) -> None:
+        """切到一个会话。空会话先接上次学到的衡量比例，别从 1.0 重新试错。"""
+        self.session = session
+        if not session.messages and abs(session.ctx_ratio - 1.0) < 1e-6:
+            session.ctx_ratio = context.load_ratio(self._pname, self._pname_raw)
+
+    # ---------- 外部控制 ----------
+
+    def stop(self) -> None:
+        self._stop = True
+        self._approval_event.set()       # 叫醒可能正在等确认的执行流
+        self._answer_event.set()         # 也叫醒可能在等选择的
+
+    def resolve_approval(self, call_id: str, allow: bool) -> None:
+        """界面调用：用户点了允许或拒绝。"""
+        self._approval = {"call_id": call_id, "allow": bool(allow)}
+        self._approval_event.set()
+
+    def resolve_answer(self, call_id: str, picks: list) -> None:
+        """界面调用：用户选完了，picks 是选中的 label 列表。"""
+        self._answer = {"call_id": call_id, "picks": list(picks or [])}
+        self._answer_event.set()
+
+    def add_user(self, text: str, images: list = None) -> None:
+        self.session.add_user(text, images)
+
+    def reset(self) -> None:
+        self.session.clear()
+
+    # ---------- 主循环 ----------
+
+    def run(self) -> None:
+        self._stop = False
+        self._pname = self._ratio_key()
+        self._pname_raw = config.active(self.cfg)["name"]
+
+        # 这个模型会不会调工具，不看它心情，看配置里怎么标的
+        self.caps = config.model_caps(self.cfg)
+        self.has_tools = bool(self.caps.get("tools", True))
+        schemas = tools.schemas() if self.has_tools else []
+
+        max_steps = int(self.cfg.get("max_steps", 8))
+        if not self.has_tools:
+            max_steps = 1                       # 没工具就没有第两步
+        cs = context.settings(self.cfg)
+        extra = len(json.dumps(schemas, ensure_ascii=False))
+
+        lvl = treg.ACCESS
+        system = {"role": "system", "content": (
+            SYSTEM_TMPL if self.has_tools else SYSTEM_CHAT_TMPL).format(
+            work_dir=tools.WORK_DIR, max_steps=max_steps,
+            access=treg.ACCESS_LABELS.get(lvl, lvl),
+            access_hint=treg.ACCESS_HINTS.get(lvl, ""))}
+
+        if not self.has_tools:
+            self.emit({"type": events.STATUS,
+                       "text": f"{config.active(self.cfg)['model']} 不支持工具调用 · 本轮只能纯对话"})
+
+        history = list(self.session.messages)   # 已完成的对话
+        turn = []                               # 本次任务内的工具往返
+
+        # 这个模型能不能看图，也看配置，别把图硬塞给睁眼瞎的模型白烧 token
+        self.can_see = bool(self.caps.get("vision", False))
+        n_img = sum(len(m.get("images") or []) for m in history)
+        if n_img and not self.can_see:
+            self.emit({"type": events.STATUS,
+                       "text": f"当前模型不看图 · {n_img} 张附件改用本机 OCR 认字给它读"})
+
+        def wire(m: dict) -> dict:
+            return wire_message(m, self.can_see)
+
+        def compose() -> list:
+            """每次请求前重新拼一遍，顺手按预算裁掉太老的。
+
+            裁的是"这次带什么"，会话文件不动，所以旧内容不会丢。
+            """
+            msgs = [system] + [wire(m) for m in history] + turn
+            trimmed, dropped = context.fit(
+                msgs, cs["budget"], extra,
+                self.session.ctx_ratio, cs["min_keep"])
+            est = context.estimate(trimmed, extra, self.session.ctx_ratio)
+            self._est = est
+            self._dropped = dropped
+            self.emit({"type": events.CONTEXT, "tokens": est,
+                       "budget": cs["budget"], "dropped": dropped,
+                       "total": len(msgs) - 1})
+            if dropped:
+                log(f"上下文超预算，本次省略最早的 {dropped} 条")
+            return trimmed
+
+        treg.ASK_HANDLER = self._ask_user
+        try:
+            for step in range(1, max_steps + 1):
+                if self._stop:
+                    self._finish("已停止")
+                    return
+
+                # 上一轮工具回传的图只给模型看一次，看完就撤——每步都背着
+                # 一张截图走，几轮下来 prompt 全被图占满，用户对这个很敏感。
+                # 留 _born==step-1 那条：它是上一步刚塞的，这一步正要给它看。
+                turn = [m for m in turn
+                        if not m.get("_img") or m.get("_born") == step - 1]
+
+                messages = compose()        # 先按预算裁好，再报状态
+                self.emit({"type": events.STEP, "index": step, "of": max_steps})
+                hint = (f" · 已省略最早 {self._dropped} 条"
+                        if getattr(self, "_dropped", 0) else "")
+                self.emit({"type": events.STATUS,
+                           "text": f"第 {step}/{max_steps} 步 · 推理中{hint}"})
+
+                thinking = self.thinking_on()
+                try:
+                    text, calls = self.client.stream(
+                        messages,
+                        schemas,
+                        on_delta=lambda p: self.emit(
+                            {"type": events.DELTA, "text": p}),
+                        should_stop=lambda: self._stop,
+                        on_usage=self._on_usage,
+                        thinking=thinking,
+                        on_reasoning=lambda p: self.emit(
+                            {"type": events.REASONING, "text": p}),
+                    )
+                except Exception as e:
+                    log(f"模型错误：{e}")
+                    self.emit({"type": events.ERROR, "message": str(e)})
+                    return
+
+                if not calls:
+                    self.session.add_assistant(text)
+                    self._finish("完成")
+                    return
+
+                turn.append(
+                    {"role": "assistant", "content": text or None,
+                     "tool_calls": calls}
+                )
+
+                for c in calls:
+                    if self._stop:
+                        self._finish("已停止")
+                        return
+                    out, imgs = self._exec_one(c, messages)
+                    turn.append(
+                        {"role": "tool", "tool_call_id": c["id"], "content": out}
+                    )
+                    if imgs:
+                        turn.append(self._image_turn(imgs, step))
+
+            self._finish(f"已达步数上限 {max_steps}，停在这里")
+        finally:
+            treg.ASK_HANDLER = None         # 线程收工，别留悬挂的回调
+
+    # ---------- 内部 ----------
+
+    def thinking_on(self) -> bool:
+        """UI 上的思考模式开关。关的时候显式发 disabled，
+        免得服务端按默认值（DeepSeek 默认开）偷偷思考。"""
+        return bool((self.cfg.get("ui") or {}).get("thinking"))
+
+    def _exec_one(self, call: dict, messages: list) -> tuple:
+        """执行一个工具调用，返回 (回灌给模型的文本, 要给它看的图片附件 id)。"""
+        name = call["function"]["name"]
+        raw = call["function"]["arguments"] or "{}"
+        try:
+            args = json.loads(raw)
+            if not isinstance(args, dict):
+                raise ValueError("arguments 必须是 JSON 对象")
+        except Exception as e:
+            out = f"工具参数解析失败（收到 {raw[:200]!r}）：{e}"
+            log(f"工具参数错误 {name}: {out}")
+            self.emit({"type": events.TOOL_RESULT, "name": name,
+                       "call_id": call["id"], "ok": False, "output": out,
+                       "elapsed": 0.0, "args": {}})
+            return out, []
+
+        self.emit({"type": events.TOOL_CALL, "name": name, "args": args,
+                   "call_id": call["id"]})
+
+        if self._need_confirm(name):
+            if not self._ask(name, args, call["id"]):
+                out = ("用户拒绝了这次操作，命令没有执行。"
+                       "如果你还有别的办法，可以换个不动用危险权限的做法。")
+                self.emit({"type": events.TOOL_RESULT, "name": name,
+                           "call_id": call["id"], "ok": False, "output": out,
+                           "elapsed": 0.0, "args": args})
+                log(f"审批拒绝 {name}：{json.dumps(args, ensure_ascii=False)[:200]}")
+                return out, []
+
+        t0 = time.time()
+        try:
+            out = tools.call(name, args)
+            ok = True
+        except Exception as e:
+            out = f"{type(e).__name__}: {e}"
+            ok = False
+        elapsed = time.time() - t0
+
+        if ok:
+            out = self._unwrap_plan(out)
+
+        imgs = ATTACH_RE.findall(out or "")
+        if imgs:
+            out = ATTACH_RE.sub("", out).strip()
+            if not self.can_see:                 # 塞给睁眼瞎的模型只烧 token
+                out += f"\n（工具回传了 {len(imgs)} 张图，当前模型不能看图，内容未知）"
+                imgs = []
+
+        log(f"工具 {name}({json.dumps(args, ensure_ascii=False)[:300]}) "
+            f"{'OK' if ok else 'FAIL'} {elapsed:.2f}s" + (f" +{len(imgs)}图" if imgs else ""))
+        self.emit({"type": events.TOOL_RESULT, "name": name, "call_id": call["id"],
+                   "ok": ok, "output": out, "elapsed": elapsed, "args": args})
+        return out, imgs
+
+    def _image_turn(self, ids: list, step: int = 0) -> dict:
+        """把工具回传的图拼成一条临时多模态消息。
+
+        不放 tool 消息里：tool 的 content 按规范是纯字符串，塞数组各家实现不一致；
+        单起一条 user 消息最稳，且它只活一轮（_born 记它是哪一步生的，
+        run() 开头据此清理）。
+        """
+        parts = [{"type": "text",
+                  "text": "（上面那个工具回传了图，附在下面——你看得到，直接照着回答，不要再截一次）"}]
+        for i in ids:
+            parts.append({"type": "image_url", "image_url": {"url": f"att://{i}"}})
+        return {"role": "user", "content": parts, "_img": True, "_born": step}
+
+    def _unwrap_plan(self, out: str) -> str:
+        """工具用 {"__plan__":…, "text":…} 申报计划时：结构转事件，文本回灌模型。
+
+        约定比在 agent 里硬编码工具名干净——以后任何工具想往界面上推结构，
+        照这个形状返回就行。
+        """
+        if not out.startswith('{"__plan__"'):
+            return out
+        try:
+            obj = json.loads(out)
+            plan = obj["__plan__"]
+        except Exception:
+            return out
+        self.emit({"type": events.PLAN, **plan})
+        return obj.get("text") or "计划已更新"
+
+    def _on_usage(self, u: dict) -> None:
+        """把这次请求的用量累进当前会话，并转给界面。"""
+        s = self.session
+        prompt = int(u.get("prompt_tokens") or 0)
+        completion = int(u.get("completion_tokens") or 0)
+        total = int(u.get("total_tokens") or (prompt + completion))
+        s.usage["prompt"] = s.usage.get("prompt", 0) + prompt
+        s.usage["completion"] = s.usage.get("completion", 0) + completion
+        s.usage["total"] = s.usage.get("total", 0) + total
+
+        # 拿真实值校正估算比例，估算越准，预算裁得越贴边
+        if prompt and self._est:
+            s.ctx_ratio = context.calibrate(s.ctx_ratio, prompt, self._est)
+            context.save_ratio(self._pname, s.ctx_ratio)
+
+        self.emit({"type": events.USAGE, "usage": u, "totals": dict(s.usage)})
+
+    def _need_confirm(self, name: str) -> bool:
+        """exec 类工具在标准档下逐次问；完全档直接放行。"""
+        if not self.cfg.get("confirm_danger", True):
+            return False
+        if treg.ACCESS == "full":
+            return False
+        t = treg.REGISTRY.get(name)
+        return bool(t and t.mode == "exec")
+
+    def _ask(self, name: str, args: dict, call_id: str) -> bool:
+        """挂起等界面确认；超时或被打断都算拒绝。"""
+        self._approval = None
+        self._approval_event.clear()
+        self.emit({"type": events.APPROVAL, "call_id": call_id,
+                   "name": name, "args": args})
+
+        answered = self._approval_event.wait(timeout=self.approval_timeout)
+        res = self._approval or {}
+        self._approval = None
+
+        if not answered:
+            log(f"审批超时 {name}，按拒绝处理")
+            return False
+        if self._stop:
+            return False
+        return bool(res.get("allow")) and res.get("call_id") == call_id
+
+    def _ask_user(self, question: str, options: list, multi: bool = False,
+                  hint: str = "") -> str:
+        """ask_user 工具的落地：把选项交给界面，挂起等用户点。"""
+        self._answer = None
+        self._answer_event.clear()
+        call_id = f"ask_{int(time.time() * 1000)}"
+        self.emit({"type": events.QUESTION, "call_id": call_id,
+                   "question": question, "options": options,
+                   "multi": multi, "hint": hint})
+
+        answered = self._answer_event.wait(timeout=self.answer_timeout)
+        res = self._answer or {}
+        self._answer = None
+
+        if self._stop:
+            return "用户中断了这次任务，不用继续了。"
+        if not answered or res.get("call_id") != call_id:
+            log("提问超时，没有拿到用户选择")
+            return ("用户没有在时限内选择。你可以按你判断的最佳方案继续，"
+                    "但要在回答里说明你替他做了哪个决定。")
+        picks = res.get("picks") or []
+        if not picks:
+            return "用户没有选择任何选项，只说「跳过」。"
+        return "用户选择了：" + "；".join(picks)
+
+    def _finish(self, reason: str) -> None:
+        self.emit({"type": events.DONE, "reason": reason})

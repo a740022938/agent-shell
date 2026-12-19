@@ -1,0 +1,691 @@
+"""会话视图：消息流样式（你的话靠右气泡，回复通栏）。
+
+不用单个 QTextBrowser 装整篇，而是 QScrollArea + 一条消息一个控件：
+气泡能用 QSS 画圆角和底色，流式只重绘最后一条，长对话也不会整篇重排。
+
+一条回复是一个 BotRow：正文 + 底部操作行（复制 / 重试 / 编辑）。
+代码块自带语言标签和「复制」，靠 href="copy:N" 由本文件接住。
+"""
+from PySide6.QtCore import Qt, QEvent, QTimer, QUrl, Signal
+from PySide6.QtGui import QDesktopServices, QFont, QFontMetrics, QPixmap
+from PySide6.QtWidgets import (
+    QApplication, QFrame, QHBoxLayout, QLabel, QPushButton, QScrollArea,
+    QSizePolicy, QTextBrowser, QVBoxLayout, QWidget,
+)
+
+from core.markdown import render
+from ui import theme
+
+import time
+
+USER_FONT_PX = 15
+BUBBLE_PAD = 34          # QSS 里左右 padding 共 28，再留点余量
+COLLAPSE_LINES = 60      # 超过这么多行的回复默认折起来
+
+WELCOME = (
+    "**Agent Shell** 已就绪。\n\n"
+    "把要做的事直接说给它，右侧会显示每一步工具调用。"
+)
+
+
+class _Thumb(QLabel):
+    """气泡里的小图，点一下拿系统看图打开原图。"""
+
+    def __init__(self, path: str, parent=None):
+        super().__init__(parent)
+        self.path = path
+        self.setObjectName("bubbleThumb")
+        self.setCursor(Qt.PointingHandCursor)
+        self.setToolTip("点开看原图" if path else "（文件已不在）")
+        pm = QPixmap(path) if path else QPixmap()
+        if not pm.isNull():
+            self.setPixmap(pm.scaled(230, 150, Qt.KeepAspectRatio,
+                                     Qt.SmoothTransformation))
+        else:
+            self.setText("图已丢失")
+            self.setObjectName("userText")
+
+    def mousePressEvent(self, event) -> None:
+        if self.path:
+            QDesktopServices.openUrl(QUrl.fromLocalFile(self.path))
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
+
+class UserBubble(QWidget):
+    """右对齐的一句话，圆角浅底。附图在上面，一行一张，多了折行。"""
+
+    THUMBS_PER_ROW = 3
+
+    def __init__(self, text: str, images: list = None, parent=None):
+        super().__init__(parent)
+        self.text = text
+        self.images = list(images or [])
+        h = QHBoxLayout(self)
+        h.setContentsMargins(0, 0, 0, 0)
+        h.addStretch(1)
+
+        col = QVBoxLayout()
+        col.setContentsMargins(0, 0, 0, 0)
+        col.setSpacing(6)
+        col.setAlignment(Qt.AlignRight)
+
+        if self.images:
+            from core import attach
+            row = None
+            for i, att_id in enumerate(self.images):
+                if i % self.THUMBS_PER_ROW == 0:
+                    row = QHBoxLayout()
+                    row.setContentsMargins(0, 0, 0, 0)
+                    row.setSpacing(6)
+                    row.addStretch(1)
+                    col.addLayout(row)
+                row.addWidget(_Thumb(attach.local_path(att_id)))
+
+        self.label = QLabel(text)
+        self.label.setObjectName("userText")
+        self.label.setWordWrap(True)
+        self.label.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        self.label.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Preferred)
+        f = QFont("Microsoft YaHei UI")
+        f.setPixelSize(USER_FONT_PX)
+        self.label.setFont(f)          # 字号写在这里而不是 QSS，方便按文字量算宽度
+        if text:
+            col.addWidget(self.label, 0, Qt.AlignRight)
+        else:
+            self.label.hide()          # 只发图时别留一个空气泡
+
+        h.addLayout(col)
+
+
+class BotMessage(QTextBrowser):
+    """一条回复的正文：透明底、通栏、按内容自动长高，不出滚动条。"""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setAcceptDrops(False)     # 拖文件要冒泡到会话区，别在这儿吃掉
+        self.setOpenLinks(False)       # 自己接 copy: / expand: 这两类伪链接
+        self.setOpenExternalLinks(False)
+        self.anchorClicked.connect(self._on_anchor)
+        self.setFrameShape(QFrame.NoFrame)
+        self.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.setFocusPolicy(Qt.NoFocus)
+        self.setStyleSheet("background: transparent; border: none; padding: 0px;")
+        self.viewport().setStyleSheet("background: transparent;")
+        self._md = ""
+        self._colors = theme.colors()
+        self._codes = []
+        self._collapsed = False
+
+    def set_md(self, md: str, colors: dict, cursor: bool = False,
+               collapsed: bool = None) -> None:
+        self._md = md
+        self._colors = colors
+        if collapsed is not None:
+            self._collapsed = collapsed
+        self._codes = []
+        text = md + ("▌" if cursor else "")     # 结尾那根竖线就是"正在打字"
+        self.setHtml(render(text, colors, codes=self._codes,
+                            collapsed=self._collapsed,
+                            max_lines=COLLAPSE_LINES))
+        self.fit_height()
+
+    def fit_height(self) -> None:
+        w = self.viewport().width()
+        if w <= 0:
+            return
+        doc = self.document()
+        doc.setTextWidth(w)
+        self.setFixedHeight(int(doc.size().height()) + 2)
+
+    def _on_anchor(self, url) -> None:
+        s = url.toString()
+        if s.startswith("copy:"):
+            i = int(s[5:])
+            if 0 <= i < len(self._codes):
+                QApplication.clipboard().setText(self._codes[i])
+        elif s.startswith("expand:"):
+            self.set_md(self._md, self._colors, collapsed=False)
+        elif s.startswith("http"):
+            QDesktopServices.openUrl(url)
+
+
+class ReasoningBox(QWidget):
+    """思考过程：流式时摊开跟着滚，写完自动收成一行，想看再点开。
+
+    思考内容不混进正文——它是给用户验收推理用的旁证，不是答案。
+    """
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._text = ""
+        self._open = True
+        self._used = False           # 有没有真收到内容（窗口没 show 时 isVisible 不可靠）
+
+        v = QVBoxLayout(self)
+        v.setContentsMargins(0, 0, 0, 2)
+        v.setSpacing(2)
+
+        self.head = QPushButton("💭 正在思考…")
+        self.head.setObjectName("reasonHead")
+        self.head.setCursor(Qt.PointingHandCursor)
+        self.head.setStyleSheet("text-align:left;")
+        self.head.clicked.connect(self.toggle)
+        v.addWidget(self.head)
+
+        self.body = QTextBrowser()
+        self.body.setObjectName("reasonBody")
+        self.body.setFrameShape(QFrame.NoFrame)
+        self.body.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+        self.body.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.body.setMaximumHeight(190)
+        self.body.setFixedHeight(96)
+        v.addWidget(self.body)
+        self.hide()
+
+    def append(self, piece: str) -> None:
+        self._text += piece
+        self._used = True
+        if not self.isVisible():
+            self.show()
+        self.body.setPlainText(self._text)
+        self._fit()
+        sb = self.body.verticalScrollBar()
+        sb.setValue(sb.maximum())
+
+    def _fit(self) -> None:
+        """内容多高就多高，封顶 190px 再出滚动条。"""
+        doc = self.body.document()
+        w = self.body.viewport().width() or 600
+        doc.setTextWidth(w)
+        h = int(doc.size().height()) + 10
+        self.body.setFixedHeight(max(34, min(190, h)))
+
+    def finish(self) -> None:
+        """写完：字数不多就留着，长了自动收起，标题带上字数。"""
+        n = len(self._text)
+        if n >= 220:
+            self.set_open(False)       # 标题由 set_open 一并改
+        else:
+            self.head.setText(f"💭 思考过程（{n} 字）▾")
+
+    def toggle(self) -> None:
+        self.set_open(not self._open)
+
+    def set_open(self, on: bool) -> None:
+        self._open = bool(on)
+        self.body.setVisible(self._open)
+        self.head.setText(
+            f"💭 思考过程（{len(self._text)} 字）{'▾' if self._open else '▸'}")
+
+
+class QuestionCard(QWidget):
+    """模型把选项摆出来让你点。点完变成"已选择"，不再可点。"""
+
+    picked = Signal(str, list)          # call_id, 选中的 label 列表
+
+    def __init__(self, call_id: str, question: str, options: list,
+                 multi: bool = False, hint: str = "", parent=None):
+        super().__init__(parent)
+        self.setObjectName("questionCard")
+        self.call_id = call_id
+        self.multi = multi
+        self.options = options
+        self._buttons = []
+        self._answered = False
+
+        v = QVBoxLayout(self)
+        v.setContentsMargins(14, 12, 14, 12)
+        v.setSpacing(8)
+
+        who = QLabel("需要你定一下")
+        who.setObjectName("qaWho")
+        v.addWidget(who)
+
+        q = QLabel(question)
+        q.setObjectName("qaQuestion")
+        q.setWordWrap(True)
+        v.addWidget(q)
+
+        for i, o in enumerate(options):
+            label = o.get("label") or f"选项 {i + 1}"
+            desc = o.get("description") or ""
+            b = QPushButton(f"{label}\n{desc}" if desc else label)
+            b.setObjectName("qaOption")
+            b.setCursor(Qt.PointingHandCursor)
+            b.setCheckable(bool(multi))
+            b.clicked.connect(lambda _=False, t=label: self._on_click(t))
+            v.addWidget(b)
+            self._buttons.append((label, b))
+
+        if multi:
+            self.ok = QPushButton("确定")
+            self.ok.setObjectName("qaOk")
+            self.ok.setCursor(Qt.PointingHandCursor)
+            self.ok.clicked.connect(self._on_ok)
+            v.addWidget(self.ok)
+        else:
+            self.ok = None
+
+        if hint:
+            h = QLabel(hint)
+            h.setObjectName("qaHint")
+            h.setWordWrap(True)
+            v.addWidget(h)
+
+        self.result = QLabel("")
+        self.result.setObjectName("qaResult")
+        self.result.setWordWrap(True)
+        self.result.hide()
+        v.addWidget(self.result)
+
+    def _on_click(self, label: str) -> None:
+        if self._answered:
+            return
+        if not self.multi:
+            self.picked.emit(self.call_id, [label])
+            self.mark([label])
+            return
+        picked = [t for t, b in self._buttons if b.isChecked()]
+        self.result.setText(f"已勾选 {len(picked)} 项，点「确定」提交")
+        self.result.show()
+
+    def _on_ok(self) -> None:
+        if self._answered:
+            return
+        picked = [t for t, b in self._buttons if b.isChecked()]
+        if not picked:
+            self.result.setText("至少选一项，或者等一会儿让它自己决定")
+            self.result.show()
+            return
+        self.picked.emit(self.call_id, picked)
+        self.mark(picked)
+
+    def mark(self, picks: list) -> None:
+        """把卡片定格成"已选择"，顺便撤回给内核的那个等待。"""
+        self._answered = True
+        for _, b in self._buttons:
+            b.setEnabled(False)
+            b.setCheckable(False)
+        if self.ok is not None:
+            self.ok.setEnabled(False)
+        self.result.setText("✅ 你选了：" + "、".join(picks))
+        self.result.show()
+
+
+class BotRow(QWidget):
+
+    """一条回复 = 正文 + 操作行。操作行常显但很淡，指上去变亮。"""
+
+    def __init__(self, md: str, colors: dict, user_text: str = "",
+                 on_retry=None, on_edit=None, ts: str = "", parent=None):
+        super().__init__(parent)
+        self.user_text = user_text
+        if ts:
+            self.setToolTip(f"{ts}")
+
+        v = QVBoxLayout(self)
+        v.setContentsMargins(0, 0, 0, 0)
+        v.setSpacing(3)
+
+        self.reason = ReasoningBox()     # 默认隐藏，思考模式有内容才露头
+        v.addWidget(self.reason)
+
+        self.body = BotMessage()
+        self.body.set_md(md, colors, collapsed=len(md.split("\n")) > COLLAPSE_LINES)
+        v.addWidget(self.body)
+
+        bar = QWidget()
+        h = QHBoxLayout(bar)
+        h.setContentsMargins(0, 0, 0, 0)
+        h.setSpacing(10)
+
+        def act(label, slot, tip):
+            b = QPushButton(label)
+            b.setObjectName("msgAction")
+            b.setCursor(Qt.PointingHandCursor)
+            b.setToolTip(tip)
+            b.clicked.connect(slot)
+            h.addWidget(b)
+            return b
+
+        act("复制", lambda: QApplication.clipboard().setText(self.body._md),
+            "复制这条回复的原文")
+        if user_text and on_retry:
+            act("重试", lambda: on_retry(user_text), "撤掉这条，把上一句话重发一遍")
+        if user_text and on_edit:
+            act("编辑", lambda: on_edit(user_text), "把上一句话填回输入框重改")
+
+        h.addStretch(1)
+        v.addWidget(bar)
+        self._bar = bar
+
+    def show_actions(self, on: bool) -> None:
+        """流式还在写的时候先别露操作行，写完再给。"""
+        self._bar.setVisible(on)
+
+    def append_reasoning(self, piece: str) -> None:
+        self.reason.append(piece)
+
+    def finish_reasoning(self) -> None:
+        if self.reason._used:
+            self.reason.finish()
+
+
+class NoticeLine(QLabel):
+    """一行提示（后台任务结果、出错、停止之类），不掺进对话正文。
+
+    红色是留给「出事了」的。后台任务跑成了也用红字，会让人以为炸了，
+    所以跑成的那些走 `ok=True`，用正常字色。
+    """
+
+    def __init__(self, text: str, ok: bool = False, parent=None):
+        super().__init__(text, parent)
+        self.setObjectName("noticeOk" if ok else "notice")
+        self.setWordWrap(True)
+        self.setTextInteractionFlags(Qt.TextSelectableByMouse)
+
+
+class ChatView(QScrollArea):
+    retry_requested = Signal(str)     # 用户想重发的那句
+    edit_requested = Signal(str)
+    files_dropped = Signal(list)      # 拖进来的本地路径
+    answer_ready = Signal(str, list)  # 用户在提问卡片上选完了：call_id, picks
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setObjectName("chatArea")
+        self.setWidgetResizable(True)
+        self.setFrameShape(QScrollArea.NoFrame)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+
+        self._host = QWidget()
+        self._host.setObjectName("chatHost")
+        self._v = QVBoxLayout(self._host)
+        self._v.setContentsMargins(20, 16, 20, 18)
+        self._v.setSpacing(16)
+        self._v.addStretch(1)            # 末尾留伸缩，消息往上堆
+        self.setWidget(self._host)
+
+        self._md = ""                    # 全文 Markdown，调试和导出用
+        self._bot = None                 # 正在流式写入的那条（BotRow）
+        self._last_user = ""             # 供重试/编辑定位
+        self._last_ts = ""
+        self._pending = ""
+        self._pending_reason = ""
+        self._cards = {}                 # call_id → QuestionCard
+
+        self._timer = QTimer(self)
+        self._timer.setSingleShot(True)
+        self._timer.setInterval(80)
+        self._timer.timeout.connect(self._flush)
+
+        # 回到底部的小圆钮，浮在右下角
+        self._jump = QPushButton("↓", self.viewport())
+        self._jump.setObjectName("jumpBottom")
+        self._jump.setFixedSize(34, 34)
+        self._jump.setCursor(Qt.PointingHandCursor)
+        self._jump.setToolTip("回到最新一条")
+        self._jump.clicked.connect(lambda: self._scroll_bottom(force=True))
+        self._jump.hide()
+
+        sb = self.verticalScrollBar()
+        sb.valueChanged.connect(self._sync_jump)
+        sb.rangeChanged.connect(self._sync_jump)
+
+        self.setAcceptDrops(True)
+        self.viewport().setAcceptDrops(True)
+        self.viewport().installEventFilter(self)
+
+        self.reset()
+
+    # ---------- 拖文件进来 ----------
+
+    def dragEnterEvent(self, event) -> None:
+        if event.mimeData().hasUrls():
+            event.acceptProposedAction()
+        else:
+            super().dragEnterEvent(event)
+
+    def dragMoveEvent(self, event) -> None:
+        if event.mimeData().hasUrls():
+            event.acceptProposedAction()
+        else:
+            super().dragMoveEvent(event)
+
+    def dropEvent(self, event) -> None:
+        paths = [u.toLocalFile() for u in event.mimeData().urls() if u.isLocalFile()]
+        if paths:
+            self.files_dropped.emit(paths)
+            event.acceptProposedAction()
+        else:
+            super().dropEvent(event)
+
+    def eventFilter(self, obj, event):
+        """滚动区的拖放落在 viewport 上，转给自己处理。"""
+        if obj is self.viewport():
+            t = event.type()
+            if t == QEvent.Drop:
+                self.dropEvent(event)
+                return True
+            if t == QEvent.DragEnter:
+                self.dragEnterEvent(event)
+                return event.isAccepted()
+            if t == QEvent.DragMove:
+                self.dragMoveEvent(event)
+                return True
+        return super().eventFilter(obj, event)
+
+    # ---------- 写入接口 ----------
+
+    def append_user(self, text: str, images: list = None) -> None:
+        self._finish()
+        if not self._md:                 # 还停在欢迎语上，说话前把它撤掉
+            self._clear()
+        tag = f"{len(images)} 张图 " if images else ""
+        self._md += f"**你 ▸** {tag}{text}\n\n"
+        self._last_user = text
+        self._last_ts = time.strftime("%H:%M")
+        bubble = UserBubble(text, images)
+        bubble.setToolTip(f"{self._last_ts}")
+        self._add(bubble)
+        self._scroll_bottom(force=True)
+
+    def _ensure_bot(self) -> None:
+        if self._bot is not None:
+            return
+        self._bot = BotRow("", theme.colors(), user_text=self._last_user,
+                           on_retry=self.retry_requested.emit,
+                           on_edit=self.edit_requested.emit,
+                           ts=getattr(self, "_last_ts", ""))
+        self._bot.show_actions(False)
+        self._add(self._bot)
+
+    def append_delta(self, piece: str) -> None:
+        self._ensure_bot()
+        self._pending += piece
+        if not self._timer.isActive():
+            self._timer.start()
+
+    def append_reasoning(self, piece: str) -> None:
+        """思考模式的推理片段。它先于正文到达，所以这里要先建壳。"""
+        self._ensure_bot()
+        self._pending_reason += piece
+        if not self._timer.isActive():
+            self._timer.start()
+
+    def append_question(self, call_id: str, question: str, options: list,
+                        multi: bool = False, hint: str = "") -> None:
+        """模型停下来问话：把选项做成卡片插进对话流里。"""
+        self._finish()
+        card = QuestionCard(call_id, question, options, multi, hint)
+        card.picked.connect(self._on_card_picked)
+        self._cards[call_id] = card
+        self._add(card)
+        self._scroll_bottom(force=True)
+
+    def _on_card_picked(self, call_id: str, picks: list) -> None:
+        card = self._cards.get(call_id)
+        if card is not None:
+            card.mark(picks)          # 点了就先定格，别等内核回来
+        self.answer_ready.emit(call_id, picks)
+
+    def resolve_question(self, call_id: str, picks: list) -> None:
+        """内核那边已经有结论了（比如超时跳过），把卡片一并定格。"""
+        card = self._cards.get(call_id)
+        if card is not None and not card._answered:
+            card.mark(picks or ["（跳过）"])
+
+    def finish_questions(self) -> None:
+        """这一轮跑完了，还没人点的卡片就别留着了，免得点了没反应。"""
+        for card in self._cards.values():
+            if not card._answered:
+                card.mark(["（未选，已跳过）"])
+
+    def append_error(self, message: str) -> None:
+        self._finish()
+        self._add(NoticeLine(f"⚠️ {message}"))
+        self._scroll_bottom(force=True)
+
+    def append_notice(self, text: str, ok: bool = False) -> None:
+        """一条独立提示（定时任务跑完、盯屏有变化），不掺进对话正文。"""
+        self._finish()
+        self._add(NoticeLine(text, ok=ok))
+        self._scroll_bottom(force=True)
+
+    def close_message(self) -> None:
+        self._finish()
+
+    def reset(self) -> None:
+        self._clear()
+        self._md = ""
+        self._bot = None
+        self._last_user = ""
+        self._pending = ""
+        self._pending_reason = ""
+        self._cards = {}
+        self._add(BotRow(WELCOME, theme.colors()))
+        self._scroll_bottom(force=True)
+
+    def render_history(self, messages: list) -> None:
+        self._clear()
+        self._md = ""
+        self._bot = None
+        self._last_user = ""
+        self._pending = ""
+        self._pending_reason = ""
+        self._cards = {}
+
+        rows = [(m.get("role"), (m.get("content") or "").strip(),
+                 list(m.get("images") or []))
+                for m in messages
+                if (m.get("content") or "").strip() or m.get("images")]
+        if not rows:
+            self._add(BotRow(WELCOME, theme.colors()))
+            return
+
+        last_user = ""
+        for role, text, imgs in rows:
+            if role == "user":
+                self._md += f"**你 ▸** {text}\n\n"
+                self._add(UserBubble(text, imgs))
+                last_user = text
+            elif role == "assistant":
+                self._md += f"**Agent ▸** {text}\n\n"
+                self._add(BotRow(text, theme.colors(), user_text=last_user,
+                                 on_retry=self.retry_requested.emit,
+                                 on_edit=self.edit_requested.emit))
+
+        QTimer.singleShot(0, lambda: self._scroll_bottom(force=True))
+
+    def restyle(self) -> None:
+        """系统换配色后重渲染（颜色是内联在 HTML 里的）。"""
+        for i in range(self._v.count()):
+            w = self._v.itemAt(i).widget()
+            if isinstance(w, BotRow):
+                w.body.set_md(w.body._md, theme.colors())
+
+    # ---------- 内部 ----------
+
+    def _add(self, widget) -> None:
+        self._v.insertWidget(self._v.count() - 1, widget)
+        QTimer.singleShot(0, self._relayout)
+
+    def _clear(self) -> None:
+        while self._v.count() > 1:
+            item = self._v.takeAt(0)
+            w = item.widget()
+            if w is not None:
+                w.setParent(None)
+                w.deleteLater()
+
+    def _flush(self) -> None:
+        stick = self._near_bottom()
+        if self._bot is not None:
+            if self._pending_reason:
+                self._pending_reason, piece = "", self._pending_reason
+                self._bot.append_reasoning(piece)
+            if self._pending:
+                self._pending, piece = "", self._pending
+                text = self._bot.body._md + piece
+                self._bot.body.set_md(text, theme.colors(), cursor=True)
+                self._md += piece
+        if stick:
+            self._scroll_bottom()
+
+    def _finish(self) -> None:
+        """收尾：把缓冲刷干净，顺手抹掉流式光标，露出操作行。"""
+        self._flush()
+        if self._bot is not None:
+            self._bot.finish_reasoning()
+            self._bot.body.set_md(self._bot.body._md, theme.colors())
+            self._bot.show_actions(True)
+            self._bot = None
+
+    def _near_bottom(self) -> bool:
+        sb = self.verticalScrollBar()
+        return sb.value() >= sb.maximum() - 80
+
+    def _scroll_bottom(self, force: bool = False) -> None:
+        if not force and not self._near_bottom():
+            return
+        sb = self.verticalScrollBar()
+        QTimer.singleShot(0, lambda: sb.setValue(sb.maximum()))
+
+    def _sync_jump(self) -> None:
+        if self._near_bottom():
+            self._jump.hide()
+        else:
+            self._place_jump()
+            self._jump.show()
+            self._jump.raise_()
+
+    def _place_jump(self) -> None:
+        """贴底居中，跟主流聊天工具一个位置。"""
+        vp = self.viewport()
+        self._jump.move((vp.width() - self._jump.width()) // 2,
+                        vp.height() - self._jump.height() - 14)
+
+    def _relayout(self) -> None:
+        avail = max(320, self.viewport().width() - 44)
+        maxw = int(avail * 0.74)
+        for i in range(self._v.count()):
+            w = self._v.itemAt(i).widget()
+            if isinstance(w, UserBubble):
+                if not w.text:
+                    continue
+                fm = QFontMetrics(w.label.font())
+                natural = fm.horizontalAdvance(w.text) + BUBBLE_PAD
+                w.label.setFixedWidth(max(90, min(natural, maxw)))
+            elif isinstance(w, BotRow):
+                w.body.fit_height()
+                if w.reason._used and w.reason._open:
+                    w.reason._fit()
+        self._place_jump()
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self._relayout()
+        self._sync_jump()

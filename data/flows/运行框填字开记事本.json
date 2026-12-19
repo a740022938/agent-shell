@@ -1,0 +1,36 @@
+{
+  "name": "运行框填字开记事本",
+  "note": "type_ui + expect_value 的验收流程",
+  "saved": "2026-12-19 15:40",
+  "steps": [
+    {
+      "do": "focus",
+      "window": "运行"
+    },
+    {
+      "do": "type_ui",
+      "window": "运行",
+      "name": "打开(O):",
+      "text": "notepad"
+    },
+    {
+      "do": "expect_value",
+      "window": "运行",
+      "name": "打开(O):",
+      "equals": "notepad"
+    },
+    {
+      "do": "click_ui",
+      "window": "运行",
+      "name": "确定"
+    },
+    {
+      "do": "wait",
+      "seconds": 1.8
+    },
+    {
+      "do": "expect_window",
+      "window": "记事本"
+    }
+  ]
+}

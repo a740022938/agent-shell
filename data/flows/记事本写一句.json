@@ -1,0 +1,38 @@
+{
+  "name": "记事本写一句",
+  "note": "示例：开记事本→打字→全选复制→核对剪贴板",
+  "saved": "2026-12-19 08:07",
+  "steps": [
+    {
+      "do": "shell",
+      "command": "notepad"
+    },
+    {
+      "do": "focus",
+      "window": "记事本",
+      "wait": 0.8
+    },
+    {
+      "do": "click",
+      "window": "记事本",
+      "dx": 320,
+      "dy": 220
+    },
+    {
+      "do": "type",
+      "text": "{{内容}}"
+    },
+    {
+      "do": "key",
+      "keys": "ctrl+a"
+    },
+    {
+      "do": "key",
+      "keys": "ctrl+c"
+    },
+    {
+      "do": "expect_clip",
+      "contains": "{{内容}}"
+    }
+  ]
+}

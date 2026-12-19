@@ -1,0 +1,21 @@
+"""事件契约：内核往界面抛的全部事件名，只有这一份定义。
+
+新增一种内核行为（比如“子任务开始”“审批请求”），先在这里加常量，
+再在 agent 里 emit，界面按需处理——不用改内核其它地方。
+"""
+
+STATUS = "status"            # 状态栏文字：{"text": str}
+DELTA = "delta"              # 流式文本片段：{"text": str}
+TOOL_CALL = "tool_call"      # 开始调工具：{"name": str, "args": dict, "call_id": str}
+TOOL_RESULT = "tool_result"  # 工具返回：{"name", "call_id", "ok", "output", "elapsed"}
+DONE = "done"                # 一轮任务结束：{"reason": str}
+ERROR = "error"              # 出错：{"message": str}
+USAGE = "usage"              # token 用量：{"usage": 本次, "totals": 累计}
+CONTEXT = "context"          # 上下文预算：{"tokens", "budget", "dropped", "total"}
+REASONING = "reasoning"      # 思考模式的推理片段：{"text": str}
+QUESTION = "question"        # 模型要用户拍板：{"call_id","question","options","multi","hint"}
+PLAN = "plan"                # 任务计划：{"steps":[{text,state}], "progress":"1/3", "note"}
+
+# 预留：未来加多步任务编排、人工审批、子 Agent 时的事件位
+STEP = "step"                # 第几轮：{"index": int, "of": int}
+APPROVAL = "approval"        # 需要用户确认：{"call_id", "name", "args"}
