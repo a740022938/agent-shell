@@ -23,7 +23,7 @@ from ..registry import tool
     "把只剩空壳的挑出来；own 给「这次卸的是哪一块」，**清只清 own 里面的**，"
     "不给 own 就不清（watch 的父键里可能还躺着别人，真机上就是这么误删过）。"
     "clean=true 才真删，而且只删空壳、只动 HKCU；删注册表前**先导出 .reg 备份**，"
-    "备份不成功就不删（备份在 data\\backups\\uninstall\\，后悔了一句 reg import 就回来）。",
+    "备份不成功就不删（备份在 data\\regbackups\\，后悔了一句 reg import 就回来）。",
     {
         "type": "object",
         "properties": {

@@ -1355,10 +1355,10 @@ NSIS 的 `uninstall.exe` → `/S`，按文件名认，认不出来就说「会�
 **删之前先备份（护栏）**
 
 清理只动 `HKCU`，而且**删一个键之前先把它整棵 `reg export` 成 `.reg`**，落到
-`data\backups\uninstall\<时间戳>-<键名>.reg`。备份不成功（键已经没了、权限不够）就**不删**，
+`data\regbackups\<时间戳>-<键名>.reg`。备份不成功（键已经没了、权限不够）就**不删**，
 只报告「导出备份失败，所以不动它」——宁可留个壳，也不留一个不可逆的动作。
 
-删过的空目录同样记账：`data\backups\uninstall\removed-dirs.log`，一行一条，
+删过的空目录同样记账：`data\regbackups\removed-dirs.log`，一行一条，
 `时间戳<TAB>路径`。事后要查「它到底动过我什么」，看这一个文件就够。
 
 后悔药是真吃得到的：真机演练过「删一个有子键、有值的键 → 拿备份 `reg import` 回来 →

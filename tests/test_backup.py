@@ -23,9 +23,15 @@ def check(name, ok, detail=""):
 
 def main():
     work = ROOT / "data" / "backup-test"
+    bak = ROOT / "data" / "backup-test-bak"
     shutil.rmtree(work, ignore_errors=True)
+    shutil.rmtree(bak, ignore_errors=True)
     work.mkdir(parents=True)
-    shutil.rmtree(fs.BACKUP_ROOT, ignore_errors=True)
+
+    # 备份根挪进自己的沙盒，**绝不碰 data/backups 这棵真树**。
+    # 第一版这里直接 `rmtree(fs.BACKUP_ROOT)`，等于每次跑回归都把真备份整棵删掉；
+    # 卸载护栏导出的 .reg 就住在那棵树里，一次全量回归全抹了（哨兵法抓出来的）。
+    fs.BACKUP_ROOT = bak
 
     cfg = config.load()
     cfg["work_dir"] = str(work)

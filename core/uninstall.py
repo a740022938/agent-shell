@@ -317,9 +317,15 @@ def is_user_scope(key: str) -> bool:
 
 
 def backup_root() -> Path:
-    """备份放哪儿：`data\\backups\\uninstall\\`（跟着工作区走，不散落在系统里）。"""
+    """备份放哪儿：`data\\regbackups\\`。
+
+    为什么不放 `data\\backups`（那里本来是给「覆盖写前备份」用的）：那棵树有保留策略
+    （只留最近 100 批），而且测试里会被整棵 `rmtree` 当沙盒清（`test_backup.py` 第一版
+    就是这么干的——一次全量回归把卸载护栏刚导出的 `.reg` 全抹了，连目录都没了）。
+    真备份不能住在随时会被清理的房子里，所以物理隔开。
+    """
     from . import config
-    return Path(config.data_dir("backups", "uninstall"))
+    return Path(config.data_dir("regbackups"))
 
 
 def backup_reg(key: str, base: Path | None = None) -> tuple[Path | None, str]:
