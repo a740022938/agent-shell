@@ -412,6 +412,7 @@ token 也按**固定 1024 一张**记，不看 base64 有多长——否则一�
 | `web_search` | web | 只读 | 联网搜索，走本机自建的 SearXNG，见下一节 |
 | `fetch_page` | web | 只读 | 打开网页读正文（纯文本），可分段续读 |
 | `http_request` | web | 写 | 往外发一次 HTTP 请求：调本机服务 / 公开 API，图片自动回灌，二进制可存盘 |
+| `download_file` | web | 写 | **把大文件完整搬下来**：断点续传、先探大小再比磁盘、下载中报进度，几个 G 也照搬 |
 | `list_windows` | desktop | 只读 | 列出开着的窗口：标题、程序名、位置大小、谁在前台 |
 | `screen_shot` | desktop | 只读 | 截屏给模型看，可只截某个窗口（会先激活它）；`region` 只截一块并放大两倍，`ocr=true` 附「文字 @(坐标)」清单 |
 | `click_text` | desktop | 写 | **按画面上的字点**，不用坐标；点前查遮挡，找不到列出画面上现有的字 |
@@ -1201,6 +1202,38 @@ http_request(url="https://httpbin.org/image/jpeg", save_to="D:\下载\a.jpg")
 - `GET https://httpbin.org/image/jpeg save_to=...` → 落盘 35588 字节，头两字节 `FF D8`（真 JPEG）
 - ComfyUI `8188` 当时没开 → 老实报「连不上：目标计算机积极拒绝」，不假装成功
 
+## 下大文件：download_file
+
+跟 `http_request` 的分界就一句话：**看答复**用 `http_request`（正文给模型读），**搬文件**用 `download_file`。
+两者的取舍正好相反——前者怕大（读 4MB 就截断），后者怕小（几个 G 也得搬完、断了还得能接）。
+合成一个工具，模型迟早会拿 `http_request` 去拖模型权重，然后被 4MB 截断坑得莫名其妙。
+
+```
+download_file(url="https://.../Qwen4-35B-A3B-UD-IQ2_XS-00001-of-00002.gguf",
+              save_to="D:\AI-Models\qwen\...gguf", expected_mb=9900)
+```
+
+**三条硬规矩，每条都是「不这样就会出事」**
+
+1. **先探大小再比磁盘**。下到 90% 才发现盘满，比压根不开始糟得多——那时你已经等了半小时，
+   而且留下一个半截文件。所以发请求前先 HEAD 探大小，算「还差多少 + 留 64MB 余量」，不够就直接说不下
+2. **写 `.part`，成功了才改名**。半截 `.gguf` 比没有更坑：下次当成好模型加载，症状是「加载成功但胡言乱语」
+3. **续传的判据是 206**。发 `Range` 回 206 才说明服务器认；回 200 说明它把 Range 忽略了、给的是整份，
+   这时旧 `.part` 一律作废从头下——不然新字节接在旧前缀后面，凑出一个大小对、内容坏的文件
+
+**进度**：下载过程中每 0.5 秒报一次，只写状态栏（`下载中 42% · 8.4 MB / 20.0 MB`），
+不进对话——模型看不见这一路，也就不会为「下载到 40% 了」烧 token，但人一眼能看到它在动。
+回调抛异常会被吞掉：界面挂了不许把下载本身带崩。
+
+**测试中抓到的一个真 bug（值得记）**：服务器忽略 Range 回 200 时，`Content-Length` 是「整份多大」，
+不是「剩下多少」。原代码无脑 `total = done + CL`，于是续传永远被判成「差一截」，一直重下——
+改成 `total = done + cl if code == 206 else cl` 才对。
+
+**真机数据**：本地起 2MB/s 节流服务（`scripts\serve_slow.py`）下 20MB，
+`big.bin` / `big2.bin` / `big5.bin` 三次都落地 20971520 字节，md5 `694CB21B07F7A87AE7345F4585A53954`
+与服务端逐字节一致，耗时均 10.2 秒（正好 20MB @ 2MB/s）。日志里进度从 5% 一路到 100%，最后
+`工具 download_file(...) OK 10.22s`。
+
 ## 接 MCP 服务：别人写好的工具，直接变成它的工具
 
 MCP（Model Context Protocol）就是「工具服务端」的通用接口。接进来之后，
@@ -1943,6 +1976,8 @@ venv\Scripts\python.exe tests\test_mcp_ui.py        # MCP 图形化管理：载�
 venv\Scripts\python.exe tests\test_browser.py       # 浏览器 server：WS 帧 / 工具参数 / 页面逻辑 / 协议 / 截图回传 / 失败取证 / 笔记对接 / 标签切换 / 下载上传，132 项
 venv\Scripts\python.exe tests\test_sites.py         # 站点笔记：host 归一 / 增改删 / 容量淘汰 / 注入文本 / 坏文件，35 项
 venv\Scripts\python.exe tests\test_imgfeed.py       # 截图回灌：图只活一轮 / 剥标记 / 不看图的模型降级，13 项
+venv\Scripts\python.exe tests\test_download.py      # 下载器：真起服务器演续传/忽略Range/断流/404/盘满/注错，38 项
+venv\Scripts\python.exe tests\test_progress_ui.py   # 进度显示：事件进状态栏 / 兜底 / 覆盖 / 回调不传染，19 项
 venv\Scripts\python.exe tests\test_deepseek.py     # 真实打 DeepSeek，验证 Key 与流式
 venv\Scripts\python.exe tests\test_deepseek_thinking.py  # 真实验证思考开/关的差别
 venv\Scripts\python.exe tests\test_deepseek_plan.py      # 真机看它会不会自己列计划、中途更新

@@ -334,6 +334,7 @@ class Agent:
             return trimmed
 
         treg.ASK_HANDLER = self._ask_user
+        treg.PROGRESS = self._on_progress
         try:
             for step in range(step0 + 1, max_steps + 1):
                 if self._stop:
@@ -417,6 +418,7 @@ class Agent:
             self._finish(f"已达步数上限 {max_steps}，停在这里")
         finally:
             treg.ASK_HANDLER = None         # 线程收工，别留悬挂的回调
+            treg.PROGRESS = None
 
     # ---------- 内部 ----------
 
@@ -424,6 +426,16 @@ class Agent:
         """UI 上的思考模式开关。关的时候显式发 disabled，
         免得服务端按默认值（DeepSeek 默认开）偷偷思考。"""
         return bool((self.cfg.get("ui") or {}).get("thinking"))
+
+    def _on_progress(self, name: str, done: int = 0, total: int = 0, text: str = "") -> None:
+        """工具执行中途报进度（下载百分比之类）。
+
+        只往界面送，不进对话、不进账本：模型等的是最终结果，中间过程喂给它只是烧 token。
+        """
+        self.emit({"type": events.PROGRESS, "name": name, "text": text,
+                   "done": done or 0, "total": total or 0})
+        if text:
+            log(f"进度 {name}: {text}")
 
     def _exec_one(self, call: dict, messages: list) -> tuple:
         """执行一个工具调用，返回 (回灌给模型的文本, 要给它看的图片附件 id)。"""

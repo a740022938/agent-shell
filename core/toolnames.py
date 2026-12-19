@@ -29,6 +29,7 @@ ZH = {
     "web_search": "联网搜索",
     "fetch_page": "读网页",
     "http_request": "发请求",
+    "download_file": "下文件",
     # ---- 桌面操作（core/tools/builtin/desktop.py）----
     "list_windows": "看窗口",
     "focus_window": "切窗口",

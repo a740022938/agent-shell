@@ -20,6 +20,7 @@ ACCESS = "standard"          # read / standard / full
 SETTINGS: dict = {}          # 工具自己的配置段（web 等），configure 时现取
 EXTRA_ROOTS: list = []       # 工作目录之外还允许碰的目录（下载夹等），configure 时现取
 ASK_HANDLER = None           # agent 每轮挂上：模型要问用户时走这个回调
+PROGRESS = None              # agent 每轮挂上：工具执行中上报进度，界面上要看得到
 
 # 每一档允许哪些 mode
 ALLOWED_MODES = {
@@ -150,6 +151,21 @@ def call(name: str, args: dict) -> str:
         raise PermissionError(why)
     out = t.func(**(args or {}))
     return out if isinstance(out, str) else str(out)
+
+
+def report(name: str, done: int = 0, total: int = 0, text: str = "") -> None:
+    """工具执行中途报一句进度（下载了多少、装到哪一步）。
+
+    工具是同步阻塞的，模型在等结果、看不到中间过程；这一路是给**人**看的。
+    没挂回调（纯脚本跑、测试里）就静默丢弃——进度永远不是必需品。
+    """
+    cb = PROGRESS
+    if cb is None:
+        return
+    try:
+        cb(name, done, total, text)
+    except Exception:            # noqa: BLE001
+        pass                     # 界面挂了也不许把工具带崩
 
 
 def schemas(group: str = None) -> list:

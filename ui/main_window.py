@@ -1163,6 +1163,10 @@ class MainWindow(QMainWindow):
             self._call_count += 1
             self.flow_panel.set_badge(str(self._call_count))
             self.flow.add_call(ev["name"], ev.get("args") or {}, ev["call_id"])
+        elif t == events.PROGRESS:
+            # 工具中途的进度（下载百分比、传了多少）。只占状态栏，不进对话：
+            # 模型看不到这一路，人看得见——这就是它的全部用途。
+            self.status.setText(ev.get("text") or "进行中…")
         elif t == events.TOOL_RESULT:
             self.flow.finish(ev["call_id"], ev.get("ok", False),
                              ev.get("output", ""), ev.get("elapsed", 0.0))
