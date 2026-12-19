@@ -93,6 +93,7 @@ PRESETS = {
         "temperature": 0.6,
         "request_timeout": 600,
         "thinking": False,
+        "no_think": True,           # 本地 Qwen3 系：软关思考，工具调用更快更干净
     },
     "custom": {
         "label": "自定义",
@@ -225,6 +226,21 @@ def active(cfg: dict) -> dict:
     p["name"] = name
     p["label"] = p.get("label") or name
     return p
+
+
+def no_think(cfg: dict) -> bool:
+    """要不要在 system 末尾挂一个 /no_think。
+
+    Qwen3 家族自带"思考开关"：默认先把推理写一大段再动手。Agent 每一步都在等，
+    这笔账很贵——实测同一道工具题（点「保存」）：
+        开着思考 6.4 秒 318 token，还顺手多调了一个没用的工具；
+        挂 /no_think 1.5 秒 32 token，调对了、只调一次。
+    多轮收尾也只要 0.4 秒。所以本地通道默认关掉。
+
+    只有认这个软开关的模型才该开：对不认的模型（Qwen2.5、DeepSeek 等），
+    "/no_think" 就是六个普通字符，会平白污染 system。所以做成一档配置，别自动猜。
+    """
+    return bool(active(cfg).get("no_think", False))
 
 
 # ---------- 每个模型各记一档窗口 ----------

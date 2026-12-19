@@ -201,6 +201,11 @@ class Agent:
             access=treg.ACCESS_LABELS.get(lvl, lvl),
             access_hint=treg.ACCESS_HINTS.get(lvl, ""))}
 
+        # Qwen3 系默认先写一大段推理再动手，每一步都要多等好几秒。
+        # 这个软开关挂在 system 末尾就整轮生效，只在配置明确要求时加（见 config.no_think）
+        if config.no_think(self.cfg):
+            system["content"] += "\n\n/no_think"
+
         if not self.has_tools:
             self.emit({"type": events.STATUS,
                        "text": f"{config.active(self.cfg)['model']} 不支持工具调用 · 本轮只能纯对话"})

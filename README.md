@@ -164,6 +164,79 @@ API Key 两种填法，都不用改代码：
 > 顺带一提：`llama-server` 起的窗口是**总量**，预留输出得自己从里面扣。
 > 接管时按 `max(1024, min(ctx//8, 16384))` 留 16K 给模型说话，剩下的才是上下文预算。
 
+### 本地模型选哪个：8B 顶得住，35B 顶不住
+
+同一台机器（31.9 GB 内存、3060 12G），同一个 llama-server（b13171），同一道题
+（「点开会话台里的目标按钮并确认」），三个底座的实测：
+
+| 底座 | 体积 | 常驻后可用内存 | 生成速度 | 同一道看图题 |
+|---|---|---|---|---|
+| Qwen4-35B-A3B (UD-Q4_K_M) | 35.5 GB | **1.4 GB** | 1.36 tok/s | 27.5s / 2 次调用 |
+| Qwen3-8B (Q4_K_M) | 4.68 GB | **25.9 GB** | 52.8 tok/s | 13.3s / 3 次调用 |
+| DeepSeek 云端 | — | — | — | 5.0s / 4 次调用 |
+
+35B 只用了 2 次调用，步数最省——它确实更"想得明白"。但那 1.4 GB 是要命的：
+这时候跑一次 PowerShell 直接崩（`页文件太小 0x800705AF`），Agent 最硬的
+那只手就废了。8B 慢一点想、多走一步，可它给系统留出 25 GB，
+`run_python` / `shell` / 开浏览器全都照常。
+
+**怎么选，三句话**：
+
+- **日常干活用 8B**：内存宽裕、速度是 35B 的 39 倍，多步任务不会等到人睡着。
+- **硬骨头切 35B**：题目绕、要它自己拆步骤时值得换，但换之前先关掉别的大内存程序。
+- **不想占本机就用云端**：最快，但要钱要网，且数据出门。
+
+切回去只要重启 llama-server 加载 35B 的 gguf，再点一次「一键接管」——
+两档窗口都还留在 `model_ctx` 里，不会互相覆盖。
+
+> 8B 是纯文本模型（`vision: false`），看图走本机 OCR 认字那条路；
+> 真要它**看**画面（认图标、认布局），还得 35B 带 `mmproj`。
+
+### Qwen3 的思考开关：一句 `/no_think`，快四倍
+
+Qwen3 系默认先写一大段推理再动手。人聊天无所谓，Agent 是每一步都在等，这笔账很贵。
+同一道题（点「记事本」里的「保存」），只差 system 末尾那六个字符：
+
+| | 用时 | 输出 token | 结果 |
+|---|---|---|---|
+| 开着思考 | 6.4s | 318 | 调对了，但**顺手多调了一个没用的工具** |
+| 挂 `/no_think` | **1.5s** | **32** | 调对了，只调一次 |
+
+多轮收尾（工具结果已经回来，让它说结论）：**0.4s / 14 token**。工具能力一点没掉，
+反而更干净——想太久容易给自己加戏。
+
+开关在配置里，不是一个隐藏魔法：
+
+```json
+"providers": { "local": { "no_think": true } }
+```
+
+`core/config.no_think()` 读它，`core/agent.py` 拼 system 时在末尾补一行 `/no_think`。
+**只对认这个软开关的模型开**：Qwen2.5、DeepSeek 这些会把 `/no_think` 当六个普通汉字
+读进上下文，白占 token 还添乱。所以做成一档配置，不按名字自动猜。
+
+### 下模型：一条命令，断了能续
+
+魔搭（ModelScope）比 HuggingFace 好连得多，5 GB 的 gguf 实测 32–37 MB/s。
+仓库文件清单和直链都走公开接口，不需要登录：
+
+```
+# 列文件（拿准确大小）
+https://modelscope.cn/api/v1/models/<repo>/repo/files?Revision=master
+# 直链
+https://modelscope.cn/models/<repo>/resolve/master/<file>
+```
+
+下载器是 `scripts/dl_gguf.py`，纯标准库、带 Range 断点续传：
+
+```powershell
+.\venv\Scripts\python.exe -X utf8 scripts\dl_gguf.py <url> <目标路径>
+```
+
+断了直接重跑同一条命令，接着下，不从头来；下完才把 `.part` 改成正式名，
+所以中途的文件永远不会被误当成模型加载。Qwen3-8B 是 2.1 分钟下完的，
+字节数和源站一致（5027783488）。
+
 ### 让它看图
 
 两种手势，都不用先存文件：
@@ -1565,6 +1638,7 @@ venv\Scripts\python.exe tests\test_approval.py     # 审批：允许 / 拒绝 / 
 venv\Scripts\python.exe tests\test_context.py      # 上下文估算 / 裁剪 / 校准，15 项
 venv\Scripts\python.exe tests\test_providers.py    # 服务商预设 / 多模型 / 新建删除 / 切模型，59 项
 venv\Scripts\python.exe tests\test_model_ctx.py    # 每模型一档窗口 / 切模型自动套 / 比例键，33 项
+venv\Scripts\python.exe tests\test_no_think.py     # 思考软开关：默认不挂 / 按服务商取 / 真值写法 / 追加位置，18 项
 venv\Scripts\python.exe tests\test_caps.py         # 能力标记 / 不支持工具时不发 tools / 探测，27 项
 venv\Scripts\python.exe tests\test_discover.py     # 一键接管：清单 / 窗口取证 / 工具实测，26 项
 venv\Scripts\python.exe tests\test_attach.py       # 看图通道：仓库 / 估算 / 存档 / 界面收发，43 项
