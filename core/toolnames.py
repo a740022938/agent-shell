@@ -46,6 +46,7 @@ ZH = {
     "ui_read": "读控件",
     "ui_type": "填控件",
     "ui_value": "读输入框",
+    "flow_batch": "批量跑",
     # ---- 后台任务（core/tools/builtin/jobs.py）----
     "job_flow": "定时跑流程",
     "job_watch": "盯窗口",

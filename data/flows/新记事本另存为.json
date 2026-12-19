@@ -1,0 +1,68 @@
+{
+  "name": "新记事本另存为",
+  "note": "带变量：{{content}} {{save_path}} {{stem}}；会先关掉现有记事本",
+  "saved": "2026-12-19 16:05",
+  "steps": [
+    {
+      "do": "shell",
+      "command": "Get-Process notepad -ErrorAction SilentlyContinue | Stop-Process -Force"
+    },
+    {
+      "do": "shell",
+      "command": "Start-Process notepad"
+    },
+    {
+      "do": "wait",
+      "seconds": 1.8
+    },
+    {
+      "do": "focus",
+      "window": "记事本"
+    },
+    {
+      "do": "key",
+      "keys": "ctrl+a"
+    },
+    {
+      "do": "type",
+      "text": "{{content}}"
+    },
+    {
+      "do": "key",
+      "keys": "ctrl+s"
+    },
+    {
+      "do": "wait",
+      "seconds": 1.4
+    },
+    {
+      "do": "expect_window",
+      "window": "另存为"
+    },
+    {
+      "do": "type_ui",
+      "window": "另存为",
+      "name": "文件名:",
+      "text": "{{save_path}}"
+    },
+    {
+      "do": "expect_value",
+      "window": "另存为",
+      "name": "文件名:",
+      "equals": "{{save_path}}"
+    },
+    {
+      "do": "click_ui",
+      "window": "另存为",
+      "name": "保存(S)"
+    },
+    {
+      "do": "wait",
+      "seconds": 1.0
+    },
+    {
+      "do": "expect_window",
+      "window": "{{stem}}"
+    }
+  ]
+}

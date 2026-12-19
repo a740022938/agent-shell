@@ -454,24 +454,25 @@ def _label(do: str, st: dict, vars: dict) -> str:
     """报告里每步怎么说。"""
     try:
         if do == "focus":
-            return f"激活「{st.get('window')}」"
+            return f"激活「{render(str(st.get('window') or ''), vars)}」"
         if do == "expect_window":
-            return f"确认「{st.get('window')}」在"
+            return f"确认「{render(str(st.get('window') or ''), vars)}」在"
         if do == "click_text":
             return f"点文字「{render(st.get('text', ''), vars)[:12]}」"
         if do == "click_ui":
-            return f"点控件「{st.get('name')}」"
+            return f"点控件「{render(str(st.get('name') or ''), vars)}」"
         if do == "expect_ui":
-            return f"确认控件里有「{st.get('contains') or st.get('name')}」"
+            return f"确认控件里有「{render(str(st.get('contains') or st.get('name') or ''), vars)}」"
         if do == "type_ui":
             t = render(st.get("text", ""), vars)
-            where = st.get("name") or "输入框"
+            where = render(str(st.get("name") or ""), vars) or "输入框"
             if not t:
                 return f"清空「{where}」"
             return f"往「{where}」填 {t[:16]!r}" + ("…" if len(t) > 16 else "")
         if do == "expect_value":
-            want = st.get("equals") or st.get("contains") or ""
-            return f"确认「{st.get('name') or '输入框'}」里是「{str(want)[:16]}」"
+            want = render(str(st.get("equals") or st.get("contains") or ""), vars)
+            where = render(str(st.get("name") or ""), vars) or "输入框"
+            return f"确认「{where}」里是「{want[:16]}」"
         if do == "type":
             t = render(st.get("text", ""), vars)
             return f"打字 {t[:20]!r}" + ("…" if len(t) > 20 else "")
