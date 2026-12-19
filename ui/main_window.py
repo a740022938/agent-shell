@@ -12,12 +12,12 @@ from PySide6.QtGui import (QGuiApplication, QImage, QKeySequence, QPixmap,
                            QShortcut, QTextCursor)
 from PySide6.QtWidgets import (
     QApplication, QComboBox, QDialog, QHBoxLayout, QLabel, QMainWindow,
-    QMessageBox, QPlainTextEdit, QPushButton, QScrollArea, QSplitter,
+    QMenu, QMessageBox, QPlainTextEdit, QPushButton, QScrollArea, QSplitter,
     QVBoxLayout, QWidget,
 )
 
-from core import (attach, config, context, events, flows, jobs, mcp, ocr,
-                  searxng, store, tools)
+from core import (attach, config, context, events, flows, jobs, llamasrv, mcp,
+                  ocr, searxng, store, tools)
 from core.agent import Agent
 from core.session import Session
 from ui import theme
@@ -28,6 +28,7 @@ from ui.panels.jobs import JobsPanel
 from ui.panels.plan import PlanPanel
 from ui.panels.tools_list import ToolsListPanel
 from ui.sidebar import Sidebar
+from ui.srv_worker import SrvWorker
 from ui.widgets.chat_view import ChatView
 from ui.widgets.panel import Panel
 from ui.widgets.tool_panel import ToolPanel
@@ -243,6 +244,16 @@ class MainWindow(QMainWindow):
             self.think_chip.setToolTip(
                 f"{self._active()['label']} 不支持 thinking 参数，换到支持的服务商才有用")
 
+        # 「本地服务」只对本地服务商有意义——云端没有"档位"这回事
+        if hasattr(self, "srv_chip"):
+            is_local = (self.cfg.get("provider") == "local")
+            self.srv_chip.setVisible(is_local)
+            if is_local and not getattr(self, "_srv_busy", False):
+                pf = llamasrv.profiles(self.cfg)
+                self.srv_chip.setToolTip(
+                    "换本地模型的档位：先停掉现在的服务，再起新的，等它真加载完才算成功\n"
+                    f"现有档位：{'、'.join(pf) or '（没配，去设置里加）'}")
+
         self.access_box.blockSignals(True)
         self.access_box.setCurrentIndex(
             max(0, self.access_box.findData(self.cfg.get("access") or "standard")))
@@ -407,6 +418,15 @@ class MainWindow(QMainWindow):
         self.model_box.currentIndexChanged.connect(self._on_model_changed)
         h.addWidget(self.model_box)
 
+        # 本地服务：换档 = 停旧起新，几秒到一两分钟，所以做成按钮 + 菜单，
+        # 切换时按钮变「加载中」，进度写到右边提示条上（后台线程跑，界面不冻）
+        self.srv_chip = QPushButton("⚡ 本地服务")
+        self.srv_chip.setObjectName("chip")
+        self.srv_chip.setCursor(Qt.PointingHandCursor)
+        self.srv_chip.clicked.connect(self._srv_menu)
+        self._srv_busy = False
+        h.addWidget(self.srv_chip)
+
         h.addStretch(1)
         self.composer_hint = QLabel("Enter 发送 · Shift+Enter 换行")
         self.composer_hint.setObjectName("composerHint")
@@ -415,6 +435,70 @@ class MainWindow(QMainWindow):
         return bar
 
     # ---------- 控制条 ----------
+
+    # ---------- 本地服务：换档 ----------
+    # 换档是「停旧的 → 起新的 → 等真就绪」，8B 十几秒、35B 一两分钟。
+    # 所以走后台线程（ui/srv_worker.py），进度写到右边提示条，界面不冻。
+
+    def _srv_menu(self) -> None:
+        """点「⚡ 本地服务」：看现在哪一档、换档、重启、停。"""
+        pf = llamasrv.profiles(self.cfg)
+        st = llamasrv.status(self.cfg, deep=False)
+        cur = st.get("profile") or ""
+
+        m = QMenu(self)
+        head = m.addAction(f"现在：{cur or '没匹配到档位'}"
+                           + (f" · 端口 {st['port']}" if st.get("procs") else ""))
+        head.setEnabled(False)
+        m.addSeparator()
+        for name, p in pf.items():
+            act = m.addAction(("✓ " if name == cur else "     ") + name
+                              + (f"  ·  {p.get('note')}" if p.get("note") else ""))
+            act.triggered.connect(lambda _=False, n=name: self._srv_switch(n))
+        if not pf:
+            a = m.addAction("（还没配档位）")
+            a.setEnabled(False)
+        m.addSeparator()
+        again = m.addAction("重启当前档位")
+        again.setEnabled(bool(cur))
+        again.triggered.connect(lambda: self._srv_switch(cur))
+        stp = m.addAction("停止服务")
+        stp.setEnabled(bool(st.get("procs")))
+        stp.triggered.connect(lambda: self._srv_switch("", "stop"))
+        m.exec(self.srv_chip.mapToGlobal(self.srv_chip.rect().bottomLeft()))
+
+    def _srv_switch(self, name: str, action: str = "switch") -> None:
+        if getattr(self, "_srv_busy", False):
+            self.composer_hint.setText("服务正在切换，等这一轮完")
+            return
+        self._srv_busy = True
+        self._srv_old_text = self.srv_chip.text()
+        self.srv_chip.setEnabled(False)
+        self.srv_chip.setText("⚡ 加载中…")
+        if action == "stop":
+            self.composer_hint.setText("正在停本地服务…")
+        else:
+            self.composer_hint.setText(f"正在切到 {name}…（35B 要一两分钟，别急着发消息）")
+
+        w = SrvWorker(self.cfg, name, action, self)
+        w.note.connect(self.composer_hint.setText)
+        w.done.connect(self._on_srv_done)
+        w.finished.connect(w.deleteLater)
+        self._srv_worker = w            # 留住引用，别让线程被回收
+        w.start()
+
+    def _on_srv_done(self, r: dict) -> None:
+        self._srv_busy = False
+        self.srv_chip.setEnabled(True)
+        self.srv_chip.setText(getattr(self, "_srv_old_text", "⚡ 本地服务"))
+        if r.get("ok"):
+            self.agent.cfg = self.cfg       # 换档改的是同一个 dict，这里只是明说
+            self._sync_bar()                # 模型名、窗口、思考开关一起对齐
+            self.composer_hint.setText(r.get("detail") or "好了")
+        else:
+            self.composer_hint.setText("本地服务：失败")
+            QMessageBox.warning(self, "本地服务",
+                                (r.get("detail") or "原因不明")[:1500])
 
     def _on_think_toggle(self, on: bool) -> None:
         self.cfg.setdefault("ui", {})["thinking"] = bool(on)

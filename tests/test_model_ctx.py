@@ -113,7 +113,13 @@ config.save = lambda c: saved.append(copy.deepcopy(c))
 try:
     w = MainWindow()
     if w.model_box.count() > 1:
-        target = w.model_box.itemText(1)
+        # 下拉里显示短名，真名在 itemData 里（本地 gguf 的模型名就是整条路径，
+        # 而 model_ctx 的键也用整条路径）。这里必须按界面同一个约定取真名，
+        # 否则查表查空、后面 rec["max_tokens"] 直接 KeyError。
+        shown = w.model_box.itemText(1)
+        target = w.model_box.itemData(1) or shown
+        chk("下拉显示短名、itemData 是真名",
+            shown != target or "/" not in target or "\\" in target, (shown, target))
         w.cfg["context"]["max_tokens"] = 11111        # 先弄个假值，看会不会被纠正
         w.model_box.setCurrentIndex(1)
         rec = config.model_ctx(w.cfg, w._active()["name"], target)
