@@ -377,6 +377,93 @@ def main() -> int:
         wait_state("j14", ("done", "failed"), 40)
         wait_state("j15", ("done", "failed"), 40)
 
+        print("== 14b. 失败了：第一处像错的地方 ==")
+        # 用 Path 不用 os：本函数后面第 15 节里有 `import os`，会把 os 变成局部变量
+        d = Path(tempfile.mkdtemp(prefix="errscan-"))
+
+        def log_of(name, text):
+            p = d / name
+            p.write_text(text, "utf-8")
+            return str(p)
+
+        check("文件不在就返回空", jobs.scan_error(str(d / "没有.txt")) == {}, "")
+        check("空路径返回空", jobs.scan_error("") == {}, "")
+        check("干净的日志不误报",
+              jobs.scan_error(log_of("ok.log", "$ echo hi\nhi\n全部完成\n")) == {}, "")
+
+        # 「0 errors」是在报平安
+        p = log_of("safe.log", "编译完成\n0 errors, 0 warnings\n")
+        check("0 errors 不算错", jobs.scan_error(p) == {}, jobs.scan_error(p))
+
+        # 命令回显里带 error 字样，不算（那是命令本身）
+        p = log_of("echo.log", '$ python -c "raise error"\n好了\n')
+        check("命令回显行不算错", jobs.scan_error(p) == {}, jobs.scan_error(p))
+
+        # 真正的错：python 的 traceback
+        body = "\n".join([
+            "$ python 坏脚本.py",
+            "开始跑",
+            "加载配置",
+            "Traceback (most recent call last):",
+            '  File "坏脚本.py", line 3, in <module>',
+            "ModuleNotFoundError: No module named 'foo'",
+            "后面还有一堆连锁反应",
+            "又一条 Error: 这是第二处，不该报它",
+        ]) + "\n"
+        p = log_of("py.log", body)
+        hit = jobs.scan_error(p)
+        check("Traceback 本身不作答案，翻到异常那一行",
+              bool(hit) and "ModuleNotFoundError" in str(hit.get("text")), hit)
+        check("行号是异常行的行号（第 6 行）", hit.get("line") == 6, hit)
+        check("只报第一处，不报后面那条 Error", "第二处" not in str(hit.get("text")), hit)
+        check("翻成人话带行号", "第一处像错的地方（第 6 行）" in jobs.explain_error(hit),
+              jobs.explain_error(hit))
+
+        # Traceback 后面要是没有顶格行（日志被截断），就退回报 Traceback 那行
+        p = log_of("cut.log", "跑起来\nTraceback (most recent call last):\n  File \"x.py\", line 1\n")
+        hit = jobs.scan_error(p)
+        check("Traceback 被截断时退回报它自己",
+              bool(hit) and hit.get("line") == 2, hit)
+
+        # 中文错误也要认（cmd / 中文系统的典型话）
+        p = log_of("zh.log", "开始\n'某某' 不是内部或外部命令，也不是可运行的程序\n")
+        hit = jobs.scan_error(p)
+        check("认得 cmd 的「不是内部或外部命令」", bool(hit) and hit.get("line") == 2, hit)
+
+        p = log_of("zh2.log", "开始\n复制文件：拒绝访问。\n")
+        check("认得「拒绝访问」", bool(jobs.scan_error(p)), jobs.scan_error(p))
+
+        # 只读前 max_bytes：截断之后的不看（不然一个几百 MB 的日志扫到天荒地老）
+        many = "\n".join([f"正常第 {i} 行" for i in range(1, 200)])
+        p = log_of("big.log", many + "\nError: 在后面很远的地方\n")
+        check("超过 max_bytes 就不再往后读",
+              jobs.scan_error(p, max_bytes=200) == {},
+              jobs.scan_error(p, max_bytes=200))
+        check("没限量时能找到那条", bool(jobs.scan_error(p, max_bytes=10 ** 6)),
+              jobs.scan_error(p, max_bytes=10 ** 6))
+
+        check("没找到时如实说没找到", "没找到像错的行" in jobs.explain_error({}),
+              jobs.explain_error({}))
+
+        # job_tail 在失败时把这一行带出来
+        jf = jobs.add("run", cmd='"cmd.exe" /c exit 3', timeout=60, title="故意失败")
+        fj = jf["id"]
+        flog = jobs.LOG_DIR / f"{fj}.log"
+        jobs.LOG_DIR.mkdir(parents=True, exist_ok=True)
+        flog.write_text("开始\nModuleNotFoundError: No module named 'foo'\n结尾\n", "utf-8")
+        jobs.patch(fj, state="failed", code=3, seconds=0.2,
+                   log=str(flog), started=time.time() - 1, ended=time.time())
+        out = jtools.job_tail(fj)
+        check("失败时 job_tail 带出第一处错", "第一处像错的地方（第 2 行）" in out, out)
+        check("带上原文", "No module named" in out, out)
+        jobs.patch(fj, state="failed", code=-1, log=str(log_of("empty.log", "跑着跑着被掐了\n")))
+        out = jtools.job_tail(fj)
+        check("日志里没错误行就明说没找到", "没找到像错的行" in out, out)
+        jobs.patch(fj, state="done", code=0)
+        out = jtools.job_tail(fj)
+        check("成功时不加这句（没坏就别吓人）", "第一处像错的地方" not in out, out)
+        jobs.remove(fj)
+
         print("== 15. 界面：通知进对话（真 _on_job_done）==")
         import os
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")

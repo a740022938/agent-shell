@@ -104,6 +104,85 @@ def peek_progress(text: str) -> dict:
     return {}
 
 
+# ---------- 失败时：第一处像错的地方 ----------
+# 只认「一眼看就是坏了」的样子。宁可漏，不要乱指——指错一行比不指更坏：
+# 人会照着那行去改，改完还是失败，然后开始怀疑整套东西。
+_ERR_WORDS = re.compile(
+    # \w*(error|exception) 是为了 `ModuleNotFoundError`、`PermissionError` 这种
+    # 贴在类名尾巴上的——单靠 \berror\b 一个都抓不到（前面是字母，没有词边界）
+    r"(?i)\b(traceback|fatal|failed|failure|panic|denied)\b"
+    r"|\w*(error|exception)\b"
+    r"|错误|失败|异常|无法|不能|被拒绝|拒绝访问|未找到|找不到|不是内部或外部命令"
+    r"|没有那个文件|权限不够|不允许"
+)
+# 「0 errors」「no errors」是在报平安，不能算错
+_ERR_SAFE = re.compile(r"(?i)\b0\s*(errors?|failures?)\b|\bno\s+errors?\b|0 个错误")
+
+
+def scan_error(path, max_bytes: int = 4 * 1024 * 1024) -> dict:
+    """在日志里找**第一处**像错的地方，一行一行读，不整份进内存。
+
+    为什么只找第一处：一次编译/安装失败，后面几百行多半是它的连锁反应。
+    人要知道的是「从哪儿开始坏的」，不是「有多少行带 error」。
+
+    Traceback 是特例：那行本身什么也没说，有用的是这堆栈的**最后一行**
+    （`ModuleNotFoundError: No module named 'foo'`）。所以见到 Traceback 就
+    往下找个顶格行交差。
+    """
+    p = Path(path) if path else None
+    if not p or not p.is_file():
+        return {}
+    seen = 0
+    no = 0
+
+    def next_line(fh):
+        """读一行，返回 (行号, 原文) 或 None（EOF / 超预算）。"""
+        nonlocal seen, no
+        raw = fh.readline()
+        if not raw:
+            return None
+        seen += len(raw)
+        if seen > max_bytes:
+            return None
+        no += 1
+        return no, raw
+
+    try:
+        with open(p, "rb") as fh:
+            while True:
+                got = next_line(fh)
+                if got is None:
+                    return {}
+                n, raw = got
+                s = raw.decode("utf-8", "replace").strip()
+                if not s or s.startswith("$ "):     # 命令回显里也可能带 error 字样
+                    continue
+                if not _ERR_WORDS.search(s) or _ERR_SAFE.search(s):
+                    continue
+                head = {"line": n, "text": s[:300]}
+                if not s.lower().startswith("traceback"):
+                    return head
+                while True:                        # 翻到异常那一行
+                    got = next_line(fh)
+                    if got is None:
+                        return head
+                    n2, raw2 = got
+                    s2 = raw2.decode("utf-8", "replace").rstrip("\r\n")
+                    if not s2.strip() or s2[:1] in (" ", "\t"):
+                        continue               # 空行、栈帧行，跳过
+                    return {"line": n2, "text": s2.strip()[:300]}
+    except Exception:                               # noqa: BLE001
+        return {}
+    return {}
+
+
+def explain_error(hit: dict) -> str:
+    """把 scan_error 的结果说成一句人话；没找到就老实说没找到，不编。"""
+    if not hit:
+        return "日志里没找到像错的行（要是被超时掐断的，就属于这种）"
+    return f"第一处像错的地方（第 {hit['line']} 行）：{hit['text']}"
+
+
 def add(kind: str, **kw) -> dict:
     """加一条任务，next_ts 立刻算好。"""
     if kind not in ("flow", "watch", "run"):

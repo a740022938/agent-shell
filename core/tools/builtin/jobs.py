@@ -263,6 +263,13 @@ def job_tail(id: str = "", lines: int = 12) -> str:
     out.append(f"命令：{cmd_brief}")
     if facts:
         out.append(" · ".join(facts))
+    # 失败了先说「从哪儿开始坏的」：真正的 ERROR 常夹在几千行中间，
+    # 只给末尾 12 行等于让人往回扒。没找到就明说没找到，不硬凑一行。
+    if state == "failed":
+        try:
+            out.append(jobs.explain_error(jobs.scan_error(log)))
+        except Exception:                                # noqa: BLE001
+            pass
     if prog_line:
         out.append(prog_line)
     if tail_rows:
