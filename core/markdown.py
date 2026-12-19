@@ -18,6 +18,9 @@ _BOLD = re.compile(r"\*\*(.+?)\*\*")
 _ITAL = re.compile(r"(?<!\*)\*([^*\n]+)\*(?!\*)")
 _STRIKE = re.compile(r"~~(.+?)~~")
 _LINK = re.compile(r"\[([^\]]+)\]\((https?://[^)\s]+)\)")
+# 裸网址：模型经常直接甩一条 URL，不写 [文字](url)。中文标点和括号当边界，
+# 不然「见 https://a.com，后面还有话」会把逗号吃进链接里。
+_BARE_URL = re.compile(r'https?://[^\s<>"\'“”‘’（）()\[\]{}，。；：！？、]+')
 _SEP = re.compile(r"^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$")
 _HEAD = re.compile(r"^(#{1,6})\s+(.*)$")
 _UL = re.compile(r"^(\s*)[-*+]\s+(.*)$")
@@ -35,8 +38,26 @@ def _code_html(text: str, c: dict) -> str:
             + html.escape(text) + "</span>")
 
 
+def _bare_html(raw: str, c: dict) -> str:
+    """裸网址 → 可点的链接。太长的只显示车头，完整地址放进 title 当提示。
+
+    句尾的标点要留在链接外面：「见 https://a.com.」里那个句号不该变蓝。
+    """
+    url, tail = raw, ""
+    while url and url[-1] in ".,:!?":
+        tail = url[-1] + tail
+        url = url[:-1]
+    shown = url if len(url) <= 64 else url[:61] + "…"
+    return (f'<a href="{url}" title="{url}" '
+            f'style="color:{c["accent"]};text-decoration:none;">{shown}</a>' + tail)
+
+
 def _inline(text: str, c: dict) -> str:
-    """行内语法。先把行内代码换成占位符，免得里面的 ** 被当成粗体。"""
+    """行内语法。先把行内代码换成占位符，免得里面的 ** 被当成粗体。
+
+    链接也走占位符：生成出来的 <a href="https://…"> 里就含网址，
+    不挡住的话裸网址那一遍会把 href 里的地址再包一层链接。
+    """
     tokens = []
 
     def stash(fragment: str) -> str:
@@ -45,9 +66,10 @@ def _inline(text: str, c: dict) -> str:
 
     s = html.escape(text)
     s = _CODE.sub(lambda m: stash(_code_html(m.group(1), c)), s)
-    s = _LINK.sub(
-        lambda m: f'<a href="{m.group(2)}" style="color:{c["accent"]};'
-                  f'text-decoration:none;">{m.group(1)}</a>', s)
+    s = _LINK.sub(lambda m: stash(
+        f'<a href="{m.group(2)}" style="color:{c["accent"]};'
+        f'text-decoration:none;">{m.group(1)}</a>'), s)
+    s = _BARE_URL.sub(lambda m: stash(_bare_html(m.group(0), c)), s)
     s = _BOLD.sub(r"<b>\1</b>", s)
     s = _STRIKE.sub(r"<s>\1</s>", s)
     s = _ITAL.sub(r"<i>\1</i>", s)
