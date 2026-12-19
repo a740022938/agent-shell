@@ -13,7 +13,7 @@ import re
 import threading
 import time
 
-from . import attach, config, context, events, handoff, ocr, tools
+from . import attach, config, context, events, handoff, ocr, tools, verify
 from .client import LLMClient
 from .logging import log
 from .session import Session
@@ -40,6 +40,9 @@ SYSTEM_TMPL = """你是一个运行在用户本机的桌面 Agent，靠工具真
 8. 摸索出来的东西要留下：这次为了找到某个站点的搜索框、提交按钮、或者绕过一个坑，花了好几步，
    就把结论用 note_site 记下来（选择器 + 一句提示）。下次打开这个站会自动带上，不用再摸一遍。
    同一个 key 再记就是改它；发现笔记和页面对不上，就地改掉，别将错就错。
+9. 说「已完成」之前要拿得出证据：文件写了就核一下在不在、内容对不对。核不了就照实说
+   "做了但没核实"，别把「应该成了」说成「成了」。系统在你收尾时会自动核一遍落盘的产物，
+   核不上会把你叫回来补——所以别急着宣布完成。
 
 当前访问权限：{access}（{access_hint}）。权限不够时直接说明需要什么权限，不要假装做到。
 
@@ -142,6 +145,10 @@ class Agent:
         # 撞墙计数：同一组参数（工具名 + 排序后的参数）连续失败几次。
         # 通了就清账；到 handoff.HARD_AT 次不再只给建议，把话说死。
         self._fails = {}
+
+        # 收尾自检：这轮落了盘的东西 + 已经被叫回来补过几次
+        self._artifacts = []
+        self._verifies = 0
         self._pname = self._ratio_key()          # "服务商/模型"，比例按它存
         self._pname_raw = config.active(cfg)["name"]
         self.caps = config.model_caps(cfg)
@@ -185,6 +192,9 @@ class Agent:
 
     def run(self) -> None:
         self._stop = False
+        self._fails = {}                    # 撞墙计数按"这一次任务"重算
+        self._artifacts = []                # 收尾自检要核的产物
+        self._verifies = 0
         self._pname = self._ratio_key()
         self._pname_raw = config.active(self.cfg)["name"]
 
@@ -286,8 +296,21 @@ class Agent:
                     return
 
                 if not calls:
+                    # 它准备收尾。先核一遍这轮落盘的东西——不核上就不让它收工，
+                    # 免得"写好了"只是它以为写好了（小模型最常见的假账）。
+                    v = verify.check(self._artifacts, tools.WORK_DIR)
+                    if not v["ok"] and self._verifies < verify.RETRY:
+                        self._verifies += 1
+                        log(f"收尾自检没过：{v['bad']}，叫它回来补"
+                            f"（第 {self._verifies} 次）")
+                        self.emit({"type": events.STATUS,
+                                   "text": f"自检没过：{v['brief']}，让它回去补"})
+                        turn.append({"role": "user",
+                                     "content": verify.retry_text(v)})
+                        continue
                     self.session.add_assistant(text)
-                    self._finish("完成")
+                    self._finish("完成" + (f" · 自检 {v['brief']}"
+                                          if v["lines"] or v["opaque"] else ""))
                     return
 
                 turn.append(
@@ -358,6 +381,7 @@ class Agent:
         if ok:
             out = self._unwrap_plan(out)
             self._fails.pop(self._call_key(name, args), None)   # 通了，账清掉
+            verify.note(self._artifacts, name, args)            # 记下产物，收尾时核
         else:
             # 错误现场贴一句"该换哪只手"：小模型的注意力全在这一条结果上，
             # 比在 system 里写十条规则都管用（见 core/handoff.py）

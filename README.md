@@ -1556,6 +1556,37 @@ csv 里 2026-12 的金额答对：是　页面认到上传的文件名：是
 加一条规则就是往 `core\handoff.py` 的 `RULES` 里加一行
 `((关键词...), "换哪只手")`，不用动 agent。
 
+## 收尾自检：它说"写好了"，得拿得出证据
+
+换手管的是**过程不放弃**，这里管**结果不许说谎**。
+
+小模型最常撒的谎不是编工具输出，而是**没核实就宣布完成**：文件写到了别的路径、
+只写了一半、被覆盖、或者压根没写。8B 就干过——`write_file` 报成功，
+它顺手把计划标成 done，然后说"已完成"，而文件其实在别处。
+
+所以收尾那一刻，**系统自己核一遍**，不问模型：
+
+| 它干过的事 | 怎么核 |
+|---|---|
+| `write_file` | 文件在不在、**内容逐字比**（大文件只核存在与规模）、报字数和首行 |
+| `restore_file` | 在不在、是不是 0 字节（恢复了但内容空 = 没救回来） |
+| `run_shell` / `run_python` / `fs_batch` | **核不了，就明说核不了**，不假装核过 |
+
+核不过它**收不了工**：把事实回灌给它（"没找到 D:\agent-work\x.txt，它说写了但文件不在"），
+让它回去补，最多叫回来 2 次。所以"它说成了"和"真成了"变成同一件事。
+
+核过了也不白核——证据直接挂在状态栏的"结束"后面：
+
+```
+结束 · 完成 · 自检 自检-B.txt 4 字，首行「补写成功」
+```
+
+真机验收（`scripts\try_selfcheck.py`，8B）：正常写一道 5/5；再来一道**写完从外部把文件删掉**，
+它被自检拦下、回灌"先别收尾"、重新写了一遍、这次核过——**5/5，全程 8.7 秒**。
+
+这道的黑盒手法值得记：只删**第一次** `write_file` 之后的那个文件。
+不删的话你永远不知道自检到底有没有在工作——它会一路"顺利"到底。
+
 ## 拦得住：危险操作要你点头
 
 `run_shell` 这类执行类工具真正执行**之前**会弹窗，把命令原文摆出来：
@@ -1768,6 +1799,7 @@ venv\Scripts\python.exe tests\test_model_ctx.py    # 每模型一档窗口 / 切
 venv\Scripts\python.exe tests\test_no_think.py     # 思考软开关：默认不挂 / 按服务商取 / 真值写法 / 追加位置，18 项
 venv\Scripts\python.exe tests\test_llamasrv.py     # 本地服务档位：拼命令 / 反查档位 / 就绪判定 / 配置四处对齐，46 项
 venv\Scripts\python.exe tests\test_handoff.py      # 撞墙换手：认错 / 不乱认 / 计数升级 / 成功清账，28 项
+venv\Scripts\python.exe tests\test_verify.py       # 收尾自检：核对与误判 / 空账本不吹牛 / 叫回来补，25 项
 venv\Scripts\python.exe tests\test_caps.py         # 能力标记 / 不支持工具时不发 tools / 探测，27 项
 venv\Scripts\python.exe tests\test_discover.py     # 一键接管：清单 / 窗口取证 / 工具实测，26 项
 venv\Scripts\python.exe tests\test_attach.py       # 看图通道：仓库 / 估算 / 存档 / 界面收发，43 项

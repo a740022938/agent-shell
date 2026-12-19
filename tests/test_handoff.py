@@ -69,6 +69,7 @@ a.emit = lambda e: None
 a.can_see = False
 a._fails = {}
 a._stop = False
+a._artifacts = []          # 成功调用会往这里登记产物（第十三刀加的）
 
 real_call = tls.call
 

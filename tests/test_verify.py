@@ -1,0 +1,152 @@
+"""收尾自检 单元测试（不联网、不起真模型）。"""
+import os
+import sys
+import tempfile
+from pathlib import Path
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from core import verify                                    # noqa: E402
+
+ok = 0
+bad_n = 0
+
+
+def chk(name, cond, extra=""):
+    global ok, bad_n
+    if cond:
+        ok += 1
+        print("  ok ", name)
+    else:
+        bad_n += 1
+        print("  FAIL", name, extra)
+
+
+tmp = Path(tempfile.mkdtemp(prefix="verify-"))
+work = tmp / "work"
+work.mkdir()
+
+print("— 登记：只记认识的，不瞎记 —")
+arts = []
+verify.note(arts, "write_file", {"path": "a.txt", "content": "你好"})
+verify.note(arts, "restore_file", {"path": "b.txt"})
+verify.note(arts, "read_file", {"path": "c.txt"})
+verify.note(arts, "write_file", {})                  # 没给路径，记不了
+chk("write_file 记下了", arts[0]["tool"] == "write_file" and arts[0]["content"] == "你好")
+chk("restore_file 记下了", arts[1]["tool"] == "restore_file")
+chk("read_file 不记", all(a["tool"] != "read_file" for a in arts))
+chk("没路径的不记", len(arts) == 2, arts)
+
+arts2 = []
+verify.note(arts2, "run_shell", {"command": "x"})
+verify.note(arts2, "run_python", {"code": "y"})
+chk("跑命令只记成「没法机核」",
+    len(arts2) == 2 and all(a.get("opaque") for a in arts2), arts2)
+
+print("— 核得对：写对了就是过 —")
+good = work / "good.txt"
+good.write_text("8B 干活了\n", encoding="utf-8")
+v = verify.check([{"tool": "write_file", "path": "good.txt",
+                   "content": "8B 干活了\n"}], str(work))
+chk("文件在、内容对 → 过", v["ok"] and len(v["lines"]) == 1, v)
+chk("证据里有字数", "7 字" in v["lines"][0], v["lines"][0])
+chk("证据里有首行", "8B 干活了" in v["lines"][0], v["lines"][0])
+chk("brief 能挂在结束后面", v["brief"] and "good.txt" in v["brief"], v["brief"])
+
+print("— 核得对：这些都得判不过 —")
+v = verify.check([{"tool": "write_file", "path": "missing.txt",
+                   "content": "x"}], str(work))
+chk("文件不在 → 不过", not v["ok"] and "没找到" in v["bad"][0], v)
+
+wrong = work / "wrong.txt"
+wrong.write_text("只有一行\n", encoding="utf-8")
+v = verify.check([{"tool": "write_file", "path": "wrong.txt",
+                   "content": "第一条\n第二条\n第三条\n"}], str(work))
+chk("内容对不上 → 不过", not v["ok"], v)
+chk("说清楚差在哪", "3" in v["bad"][0] or "对不上" in v["bad"][0], v["bad"][0])
+chk("报出盘上首行当证据", "只有一行" in v["bad"][0], v["bad"][0])
+
+empty = work / "empty.txt"
+empty.write_text("", encoding="utf-8")
+v = verify.check([{"tool": "restore_file", "path": "empty.txt"}], str(work))
+chk("恢复成 0 字节 → 不过", not v["ok"] and "0 字节" in v["bad"][0], v)
+
+d = work / "adir"
+d.mkdir()
+v = verify.check([{"tool": "restore_file", "path": "adir"}], str(work))
+chk("路径其实是目录 → 不过", not v["ok"] and "目录" in v["bad"][0], v)
+
+print("— 没产物时不吹牛 —")
+v = verify.check([], str(work))
+chk("空账本 → 过，但明说没产物", v["ok"] and "没有落盘产物" in v["brief"], v)
+v = verify.check([{"tool": "run_shell", "path": "", "opaque": True},
+                  {"tool": "run_python", "path": "", "opaque": True}], str(work))
+chk("只有跑命令 → 明说没法机核", "2 步跑命令" in v["brief"], v["brief"])
+
+print("— 同一文件写多次：按最后一次算 —")
+p = work / "twice.txt"
+p.write_text("第二版\n", encoding="utf-8")
+v = verify.check([
+    {"tool": "write_file", "path": "twice.txt", "content": "第一版\n"},
+    {"tool": "write_file", "path": "twice.txt", "content": "第二版\n"},
+], str(work))
+chk("不因旧记录误判", v["ok"], v)
+
+print("— 绝对路径也认 —")
+ap = tmp / "abs.txt"
+ap.write_text("abc", encoding="utf-8")
+v = verify.check([{"tool": "write_file", "path": str(ap), "content": "abc"}], str(work))
+chk("给绝对路径照样核", v["ok"], v)
+
+print("— 叫回来补的那句话 —")
+v = verify.check([{"tool": "write_file", "path": "missing.txt", "content": "x"}], str(work))
+t = verify.retry_text(v)
+chk("明说别收尾", "先别收尾" in t, t)
+chk("把事实列出来", "missing.txt" in t, t)
+chk("不许把应该成了写成已完成", "已完成" in t and "做不到" in t, t)
+
+print("— 接进 agent：收尾前真的会核、核不过会回灌 —")
+from core import agent as agt, tools as tls                # noqa: E402
+
+a = agt.Agent.__new__(agt.Agent)
+a.cfg = {"confirm_danger": False,
+         "providers": {"local": {"name": "local", "model": "m"}}}
+a.emit = lambda e: None
+a.can_see = False
+a._fails = {}
+a._stop = False
+a._artifacts = []
+a._verifies = 0
+
+real_call = tls.call
+real_dir = tls.WORK_DIR
+tls.WORK_DIR = str(work)
+
+
+def fake_write(name, args):
+    f = Path(work) / args["path"]
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text(args["content"], encoding="utf-8")
+    return f"已新建 {f}"
+
+
+tls.call = fake_write
+try:
+    a._exec_one({"id": "1", "function": {
+        "name": "write_file",
+        "arguments": '{"path": "hand.txt", "content": "写了"}'}}, [])
+    chk("成功写完登记进了账本", len(a._artifacts) == 1, a._artifacts)
+
+    v = verify.check(a._artifacts, tls.WORK_DIR)
+    chk("账本能核过", v["ok"], v)
+
+    # 有人在背后把文件删了：核不过
+    (work / "hand.txt").unlink()
+    v = verify.check(a._artifacts, tls.WORK_DIR)
+    chk("文件被删掉后核不过", not v["ok"], v)
+finally:
+    tls.call = real_call
+    tls.WORK_DIR = real_dir
+
+print(f"\n收尾自检测试 {ok}/{ok + bad_n}" + ("：通过" if bad_n == 0 else "：有失败"))
+sys.exit(0 if bad_n == 0 else 1)
