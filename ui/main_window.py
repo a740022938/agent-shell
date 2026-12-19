@@ -1298,12 +1298,25 @@ class MainWindow(QMainWindow):
             if ev.get("dropped"):
                 self.status.setText(
                     f"上下文超预算 · 本次省略最早 {ev['dropped']} 条（原话都还在）")
+        elif t == events.METRICS:
+            # 这一轮的速度账。流式里一直来，界面就地覆盖同一行。
+            # 只给数字，不给结论——T/s 是估的就标「（估）」，不装作精确。
+            act = self._active()
+            self.chat.append_metrics({
+                "model": config.short_model(act.get("model") or ""),
+                "where": "本地" if self._is_local(act) else "云端",
+                "ttft": ev.get("ttft"), "tps": ev.get("tps"),
+                "completion": ev.get("completion"),
+                "elapsed": ev.get("elapsed"),
+                "estimated": ev.get("estimated"),
+            })
         elif t == events.DELTA:
             self.chat.append_delta(ev["text"])
         elif t == events.TOOL_CALL:
             self._call_count += 1
             self.flow_panel.set_badge(str(self._call_count))
             self.flow.add_call(ev["name"], ev.get("args") or {}, ev["call_id"])
+            self.chat.append_step(ev["name"], ev.get("args") or {}, ev["call_id"])
         elif t == events.PROGRESS:
             # 工具中途的进度（下载百分比、传了多少）。只占状态栏，不进对话：
             # 模型看不到这一路，人看得见——这就是它的全部用途。
@@ -1311,6 +1324,8 @@ class MainWindow(QMainWindow):
         elif t == events.TOOL_RESULT:
             self.flow.finish(ev["call_id"], ev.get("ok", False),
                              ev.get("output", ""), ev.get("elapsed", 0.0))
+            self.chat.finish_step(ev["call_id"], ev.get("ok", False),
+                                  ev.get("elapsed", 0.0))
         elif t == events.ARTIFACT:
             # 文件真的落盘了：对话流里出一张能点的卡，别让人去文件夹里翻
             self.chat.append_artifact(ev.get("path", ""), ev.get("name", ""),

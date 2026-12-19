@@ -164,11 +164,11 @@
 
 ### 第二刀 · 内联（思考 + 流水进对话）
 
-- [ ] `ui/widgets/timeline.py` 新增：`StepLine`（圆点 + 中文名 + 灰字 id + 耗时）、`Timeline`（折叠头 + 展开体）
-- [ ] `BotRow` 加 `add_timeline()`，插在正文**之上**（思考块并进去作为首项）
-- [ ] `ChatView` 加 `append_step` / `finish_step` / `finish_timeline`
-- [ ] `_on_event` 的 `TOOL_CALL`/`TOOL_RESULT` **双写**：既喂 `chat` 也喂右侧 `flow`
-- [ ] `render_history` 能还原时间线
+- [x] `ui/widgets/timeline.py` 新增：`StepLine`（圆点 + 中文名 + 灰字 id + 耗时）、`Timeline`（折叠头 + 展开体）
+- [x] `BotRow` 加时间线，插在正文**之上**（思考块之下、正文之上）；思考块保持独立，不加进时间线（它的形态和工具行不一样，混排反而乱）
+- [x] `ChatView` 加 `append_step` / `finish_step` / `append_metrics`
+- [x] `_on_event` 的 `TOOL_CALL`/`TOOL_RESULT` **双写**：既喂 `chat` 也喂右侧 `flow`
+- [ ] `render_history` 能还原时间线 —— **没做**。历史消息里只存了正文，没存工具调用；要还原得先在会话落盘里加字段，那是另一件事（单独一刀，别和高铁一起开）。
 
 **不做**：不撤右侧 `ToolPanel`（双写观察一周再撤），不改工具内核。
 
@@ -178,10 +178,10 @@
 
 ### 第三刀 · 计量行
 
-- [ ] `client.stream()` 记 `t0` 与首字时刻，算 `ttft` / `elapsed` / `tps`
-- [ ] `events.USAGE` 扩字段：`ttft` / `elapsed` / `tps`
-- [ ] `ChatView.append_metrics()` 挂 footer
-- [ ] 流式中实时更新（`QTimer` 节流 200ms），结束定稿
+- [x] `client.stream()` 记 `t0` 与首字时刻，算 `ttft` / `elapsed` / `tps`
+- [x] 新增 `events.METRICS` 事件（不是扩 `USAGE` 的字段）：`USAGE` 管「用掉多少」，速度是另一件事，混在一个事件里迟早互相带累
+- [x] `ChatView.append_metrics()` 挂 footer
+- [x] 流式中实时更新，结束时定稿 —— 节流做在 `client.stream()` 里（250ms 一次），不起 `QTimer`：上报方自己节流，界面只管画
 
 **格式**：`本地 · 首字 2.1s · 23 tok/s · 312 tok · 13.2s`
 
@@ -271,6 +271,7 @@
 | 日期 | 刀 | 改了什么 | 回归 | 用户反馈 |
 |---|---|---|---|---|
 | 2026-12-20 | 第一刀 | `core/engine.py` 端点抽象；`ui/` 里 llamasrv 清零；选本机档位先问一句再动手；回车改用组字状态判断 | 66 脚本 / 103s 全绿 | 待验（界面零变化） |
+| 2026-12-20 | 第二+三刀 | 工具流水与思考搬进对话（`timeline.py` 新增）；新增 `events.METRICS` 与计量行；`_on_event` 双写 chat/flow；思考块去掉 💭 改纯色点 | 67 脚本 / 103s 全绿 | 待验 |
 
 ---
 

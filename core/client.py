@@ -8,6 +8,7 @@ DeepSeek V4 / V3.2 认这个字段，推理内容从 delta.reasoning_content 流
 不认这个字段的服务（比如本地 llama.cpp）会自动去掉再试一次，不会直接失败。
 """
 import json
+import time
 import urllib.error
 import urllib.request
 
@@ -16,18 +17,37 @@ class ModelError(RuntimeError):
     pass
 
 
+def _meta(t0: float, ttft: float, pieces: int, usage, final: bool) -> dict:
+    """这一轮的速度账。
+
+    服务端给了 `completion_tokens` 就用真值；没给就按流片数估——估的会带
+    `estimated` 标记，界面上写「（估）」，不装作精确。
+
+    tps 用**生成阶段**算（总耗时减首字等待），不是总耗时：首字慢的模型要是
+    按总时间除，速度会被冤枉成一半。
+    """
+    elapsed = time.monotonic() - t0
+    real = int((usage or {}).get("completion_tokens") or 0)
+    comp = real or pieces
+    span = max(0.05, elapsed - (ttft or 0.0))
+    return {"ttft": round(ttft, 2), "elapsed": round(elapsed, 2),
+            "completion": comp, "tps": round(comp / span, 1) if comp else 0.0,
+            "final": bool(final), "estimated": not bool(real)}
+
+
 class LLMClient:
     def __init__(self, cfg: dict):
         self.cfg = cfg
 
     def stream(self, messages, tool_schemas, on_delta=None, should_stop=None,
-               on_usage=None, thinking=None, on_reasoning=None):
+               on_usage=None, thinking=None, on_reasoning=None, on_metrics=None):
         """发一次请求，边流边回调。返回 (完整文本, tool_calls 列表)。
 
         每次调用都重新解析当前服务商，所以界面上切换服务商即时生效。
         on_usage(usage_dict) 在拿到用量时同步调用一次。
         thinking: True 开思考 / False 关 / None 不提（交给服务端默认）。
         on_reasoning(piece) 只在服务端返回推理内容时被调用。
+        on_metrics(meta) 报这一轮的速度账：流式里约 0.25s 一次，final=True 那次定稿。
         """
         from . import attach
         from . import config as cfgmod
@@ -86,6 +106,11 @@ class LLMClient:
         usage = None
         reasoning_seen = False
 
+        t0 = time.monotonic()
+        ttft = 0.0              # 首字延迟：从发请求到第一段正文，这段是预填充+排队
+        pieces = 0
+        pinged = 0.0            # 上次报账的时刻，用来节流
+
         try:
             try:
                 resp = post(payload)
@@ -134,9 +159,16 @@ class LLMClient:
 
                     piece = delta.get("content")
                     if piece:
+                        pieces += 1
+                        if not ttft:
+                            ttft = time.monotonic() - t0
                         text_parts.append(piece)
                         if on_delta:
                             on_delta(piece)
+                        now = time.monotonic()
+                        if on_metrics and now - pinged >= 0.25:
+                            pinged = now
+                            on_metrics(_meta(t0, ttft, pieces, usage, False))
 
                     for tc in delta.get("tool_calls") or []:
                         slot = calls.setdefault(
@@ -161,6 +193,9 @@ class LLMClient:
             raise ModelError(
                 f"请求超时（{p['request_timeout']}s），模型可能还在预填充") from None
 
+        # 先报账再报 usage：这样 agent 在 _on_usage 里能拿到这次的 meta 一起发出去
+        if on_metrics:
+            on_metrics(_meta(t0, ttft, pieces, usage, True))
         if usage and on_usage:
             on_usage(usage)
 

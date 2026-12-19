@@ -15,7 +15,9 @@ from PySide6.QtWidgets import (
 
 from core.markdown import render
 from ui import theme
+from ui.widgets.timeline import Timeline
 
+import html
 import time
 from pathlib import Path
 
@@ -37,9 +39,14 @@ def fold_head(md_text: str) -> int:
     """真折起来时露几行。"""
     return CODE_FOLD_HEAD if "```" in md_text else COLLAPSE_HEAD
 
+
+def _esc(s) -> str:
+    return html.escape(str(s or ""))
+
+
 WELCOME = (
     "**Agent Shell** 已就绪。\n\n"
-    "把要做的事直接说给它，右侧会显示每一步工具调用。"
+    "把要做的事直接说给它，每一步工具调用会跟在回答里。"
 )
 
 
@@ -184,10 +191,10 @@ class ReasoningBox(QWidget):
         v.setContentsMargins(0, 0, 0, 2)
         v.setSpacing(2)
 
-        self.head = QPushButton("💭 正在思考…")
+        self.head = QPushButton("● 正在思考…")
         self.head.setObjectName("reasonHead")
         self.head.setCursor(Qt.PointingHandCursor)
-        self.head.setStyleSheet("text-align:left;")
+        self.head.setProperty("state", "run")
         self.head.clicked.connect(self.toggle)
         v.addWidget(self.head)
 
@@ -221,11 +228,12 @@ class ReasoningBox(QWidget):
 
     def finish(self) -> None:
         """写完：字数不多就留着，长了自动收起，标题带上字数。"""
-        n = len(self._text)
-        if n >= 220:
-            self.set_open(False)       # 标题由 set_open 一并改
-        else:
-            self.head.setText(f"💭 思考过程（{n} 字）▾")
+        # 黄点转灰：还在想的时候是「进行中」，想完了就是个折叠标题，
+        # 没必要继续占着「黄=还在准备」这个意思。
+        self.head.setProperty("state", "done")
+        self.head.style().unpolish(self.head)
+        self.head.style().polish(self.head)
+        self.set_open(len(self._text) < 220)
 
     def toggle(self) -> None:
         self.set_open(not self._open)
@@ -234,7 +242,7 @@ class ReasoningBox(QWidget):
         self._open = bool(on)
         self.body.setVisible(self._open)
         self.head.setText(
-            f"💭 思考过程（{len(self._text)} 字）{'▾' if self._open else '▸'}")
+            f"● 思考过程（{len(self._text)} 字）{'▾' if self._open else '▸'}")
 
 
 class QuestionCard(QWidget):
@@ -349,9 +357,21 @@ class BotRow(QWidget):
         self.reason = ReasoningBox()     # 默认隐藏，思考模式有内容才露头
         v.addWidget(self.reason)
 
+        self.timeline = Timeline()       # 工具调用跟着这条回答走，不跨轮
+        v.addWidget(self.timeline)
+
         self.body = BotMessage()
         self.body.set_md(md, colors, collapsed=len(md.split("\n")) > fold_limit(md))
         v.addWidget(self.body)
+
+        # 这一轮的账：首字 / 速度 / token / 耗时。挂在正文和操作行之间，
+        # 用 add_footer 的东西会插在它上面，所以它永远紧贴按钮上方。
+        self.metrics = QLabel("")
+        self.metrics.setObjectName("metricsLine")
+        self.metrics.setTextFormat(Qt.RichText)
+        self.metrics.setWordWrap(False)
+        self.metrics.hide()
+        v.addWidget(self.metrics)
 
         bar = QWidget()
         h = QHBoxLayout(bar)
@@ -387,10 +407,48 @@ class BotRow(QWidget):
 
         操作行是「对这条回答做点什么」，卡是「回答里说到的东西」。
         东西得在按钮上面：反过来的话，那张卡看着像按钮的附属品。
+        锚点选 metrics 而不是操作行：这样卡永远落在计量行<b>上面</b>，
+        账贴底、东西在上，顺序不会因为插入先后颠倒。
         """
         v = self.layout()
-        i = v.indexOf(self._bar)
+        i = v.indexOf(self.metrics)
+        if i < 0:
+            i = v.indexOf(self._bar)
         v.insertWidget(i if i >= 0 else v.count(), widget)
+
+    def add_metrics(self, data: dict) -> None:
+        self._metrics = dict(data or {})
+        self._paint_metrics()
+
+    def _paint_metrics(self) -> None:
+        """把这一轮的账画成一行。颜色内联在 HTML 里，所以换主题要重画。"""
+        d = getattr(self, "_metrics", None) or {}
+        if not d:
+            self.metrics.hide()
+            return
+        c = theme.colors()
+        sep = f'<span style="color:{c.get("border")}">   ·   </span>'
+        bits = []
+        where = d.get("where") or ""
+        head = f'{_esc(d.get("model", ""))}'
+        if where:
+            head += f' · {_esc(where)}'
+        bits.append(f'<span style="color:{c.get("muted")}">{head}</span>')
+        for key, unit, fmt in (("ttft", "s", "{:.1f}"), ("tps", " tok/s", "{:.0f}"),
+                               ("completion", " tok", "{:.0f}"),
+                               ("elapsed", "s", "{:.1f}")):
+            v = d.get(key)
+            if not v:
+                continue
+            label = {"ttft": "首字", "tps": "速度",
+                     "completion": "出", "elapsed": "用时"}[key]
+            bits.append(f'<span style="color:{c.get("muted")}">{label} </span>'
+                        f'<span style="color:{c.get("fg")}">'
+                        f'{fmt.format(float(v))}{unit}</span>')
+        if d.get("estimated"):
+            bits.append(f'<span style="color:{c.get("muted")}">（估）</span>')
+        self.metrics.setText(sep.join(bits))
+        self.metrics.show()
 
     def append_reasoning(self, piece: str) -> None:
         self.reason.append(piece)
@@ -703,6 +761,35 @@ class ChatView(QScrollArea):
             self._add(card)
         self.stick_bottom()
 
+    # ---------- 时间线与计量 ----------
+
+    def append_step(self, name: str, args: dict, call_id: str) -> None:
+        """开始调一个工具：进这条回答的时间线。
+
+        不往全局面板走——工具调用是「这一轮的过程」，人看回答时顺手就该看见。
+        """
+        self._ensure_bot()
+        self._bot.timeline.add_call(name, args or {}, call_id)
+        self.stick_bottom()
+
+    def finish_step(self, call_id: str, ok: bool, elapsed: float = 0.0) -> None:
+        row = self._bot if self._bot is not None else self._round_bot
+        if row is not None:
+            row.timeline.finish(call_id, ok, elapsed)
+
+    def append_metrics(self, data: dict) -> None:
+        """这一轮的账。流式里会一直来，就地覆盖同一行，不会堆成一片。
+
+        必须优先挂回**这一轮已经收口的那条**（`_round_bot`）：METRICS 的最后
+        一次（final）常常在 DONE 之后才到，那时 `_bot` 已经交棒了。这里要是
+        无脑 `_ensure_bot()`，就会凭空多出一条空回复，把账和产物卡一起拖出正文。
+        """
+        row = self._bot if self._bot is not None else self._round_bot
+        if row is None:
+            self._ensure_bot()
+            row = self._bot
+        row.add_metrics(data)
+
     def reset(self) -> None:
         self._clear()
         self._md = ""
@@ -758,6 +845,8 @@ class ChatView(QScrollArea):
             w = self._v.itemAt(i).widget()
             if isinstance(w, BotRow):
                 w.body.set_md(w.body._md, theme.colors())
+                w.timeline.restyle()
+                w._paint_metrics()
 
     # ---------- 内部 ----------
 
@@ -792,6 +881,7 @@ class ChatView(QScrollArea):
         self._flush()
         if self._bot is not None:
             self._bot.finish_reasoning()
+            self._bot.timeline.close_run()      # 这一轮的工具流水定稿并收起
             self._bot.body.set_md(self._bot.body._md, theme.colors())
             self._bot.show_actions(True)
             # 记下这一轮的回复：产物卡可能有好几张，第一张收口之后还得插回同一个地方，

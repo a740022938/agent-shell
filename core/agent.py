@@ -491,6 +491,7 @@ class Agent:
                         thinking=thinking,
                         on_reasoning=lambda p: self.emit(
                             {"type": events.REASONING, "text": p}),
+                        on_metrics=self._on_metrics,
                     )
                 except Exception as e:
                     log(f"模型错误：{e}")
@@ -720,6 +721,15 @@ class Agent:
             return out
         self.emit({"type": events.PLAN, **plan})
         return obj.get("text") or "计划已更新"
+
+    def _on_metrics(self, m: dict) -> None:
+        """这一轮的速度账，转给界面。
+
+        流式里约 0.25s 来一次（实时刷速度），`final=True` 那次定稿。
+        界面就地覆盖同一行，不会堆成一片。
+        """
+        self._last_metrics = m
+        self.emit({"type": events.METRICS, **m})
 
     def _on_usage(self, u: dict) -> None:
         """把这次请求的用量累进当前会话，并转给界面。"""

@@ -57,7 +57,7 @@ class FakeClient:
         self.requests = []
 
     def stream(self, messages, schemas=None, on_delta=None, should_stop=None,
-               on_usage=None, thinking=None, on_reasoning=None):
+               on_usage=None, thinking=None, on_reasoning=None, on_metrics=None):
         self.requests.append(json.loads(json.dumps(messages, default=str)))
         text, calls = SCRIPT[min(len(self.requests) - 1, len(SCRIPT) - 1)]
         if on_delta and text.get("content"):
