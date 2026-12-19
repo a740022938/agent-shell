@@ -70,6 +70,7 @@ ZH = {
     "read_session": "读旧会话",
     # ---- 元信息（core/tools/builtin/catalog.py）----
     "list_tools": "看工具",
+    "enable_group": "挂工具组",
     "tidy_memory": "整记忆",
     # ---- 浏览器（mcp/browser_server.py）----
     "browser:open": "打开网址",
@@ -148,4 +149,20 @@ def group(gname: str) -> str:
         return f"MCP · {zh_name}（{server}）" if zh_name else f"MCP · {server}"
     zh_name = GROUPS.get(gname)
     return f"{gname}  {zh_name}" if zh_name else gname
+
+
+def group_brief(gname: str, names, limit: int = 6) -> str:
+    """一行说清一组挂起的工具：`【桌面】截屏、点文字、动鼠标 等 8 个`。
+
+    只报中文名、不报英文名——这一段是给模型「知道有这回事」用的，
+    真要调的时候它会先 enable_group 把整组揽过来，那时才需要英文名。
+    """
+    if gname.startswith("mcp:"):
+        server = gname[4:]
+        title = f"MCP·{GROUPS.get(server, server)}"
+    else:
+        title = GROUPS.get(gname, gname)
+    picks = [zh(n) or n for n in names[:limit]]
+    tail = f" 等 {len(names)} 个" if len(names) > limit else f"（{len(names)} 个）"
+    return f"【{title}】{'、'.join(picks)}{tail}"
 

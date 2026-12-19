@@ -16,6 +16,12 @@ REGISTRY: dict = {}
 WORK_DIR = Path.cwd()
 SHELL_ALLOWED = False
 DISABLED: set = set()
+# 懒加载：只下发这些组，其余挂起。None = 全量下发（老行为，测试和界面照旧）。
+# 69 个工具的说明书本身就是 15.7K token，占 57K 窗口的 27.5%，而且每轮请求
+# 都要重新预填充一遍——本地 35B 慢，有一截就慢在这里。
+ACTIVE_GROUPS = None
+# 元工具永远下发：否则模型手上没有「把别的组挂上来」这个动作，全挂起就等于瞎了
+ALWAYS_GROUPS = {"meta"}
 ACCESS = "standard"          # read / standard / full
 SETTINGS: dict = {}          # 工具自己的配置段（web 等），configure 时现取
 EXTRA_ROOTS: list = []       # 工作目录之外还允许碰的目录（下载夹等），configure 时现取
@@ -174,9 +180,45 @@ def report(name: str, done: int = 0, total: int = 0, text: str = "") -> None:
         pass                     # 界面挂了也不许把工具带崩
 
 
+def set_active(groups) -> None:
+    """懒加载开关：只下发这些组的工具。传 None 恢复全量（老行为）。
+
+    ALWAYS_GROUPS 会被并进来——元工具不在，模型就没法把挂起的组唤回来。
+    """
+    global ACTIVE_GROUPS
+    ACTIVE_GROUPS = None if groups is None else (set(groups) | ALWAYS_GROUPS)
+
+
+def active() -> set | None:
+    return ACTIVE_GROUPS
+
+
+def is_active(group: str) -> bool:
+    if ACTIVE_GROUPS is None:
+        return True
+    return group in ACTIVE_GROUPS
+
+
+def parked() -> dict:
+    """挂起中（没下发）的工具，按组汇总：{组名: [工具名]}。
+
+    给 system prompt 里那句「还有这些没挂上」用——不说这一句，
+    模型会以为手上没有这些能力，直接告诉用户「做不到」。
+    """
+    if ACTIVE_GROUPS is None:
+        return {}
+    out = {}
+    for t in REGISTRY.values():
+        if t.blocked_reason() is None and not is_active(t.group):
+            out.setdefault(t.group, []).append(t.name)
+    return {k: sorted(v) for k, v in out.items()}
+
+
 def schemas(group: str = None) -> list:
     return [t.schema() for t in REGISTRY.values()
-            if t.blocked_reason() is None and (group is None or t.group == group)]
+            if t.blocked_reason() is None
+            and (group is None or t.group == group)
+            and is_active(t.group)]
 
 
 def groups() -> dict:

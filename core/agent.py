@@ -14,7 +14,7 @@ import threading
 import time
 
 from . import (attach, config, context, events, handoff, journal, memory, ocr,
-               store, tools, verify)
+               store, toolnames, tools, verify)
 from .client import LLMClient
 from .logging import log
 from .session import Session
@@ -72,7 +72,7 @@ SYSTEM_TMPL = """你是一个运行在用户本机的桌面 Agent，靠工具真
 当前访问权限：{access}（{access_hint}）。权限不够时直接说明需要什么权限，不要假装做到。
 
 工作目录：{work_dir}
-单次任务最多 {max_steps} 步。
+单次任务最多 {max_steps} 步。{pending}
 
 {memory}"""
 
@@ -345,30 +345,58 @@ class Agent:
         # 这个模型会不会调工具，不看它心情，看配置里怎么标的
         self.caps = config.model_caps(self.cfg)
         self.has_tools = bool(self.caps.get("tools", True))
-        schemas = tools.schemas() if self.has_tools else []
 
         max_steps = int(self.cfg.get("max_steps", 8))
         if not self.has_tools:
             max_steps = 1                       # 没工具就没有第两步
         cs = context.settings(self.cfg)
-        extra = len(json.dumps(schemas, ensure_ascii=False))
 
+        # 工具懒加载：默认只挂常用几组，其余挂起，用到再 enable_group 揽过来。
+        # 69 个工具的说明书 15.7K token，占 57K 窗口 27.5%，每轮还要重新预填充——
+        # 本地 35B 慢，有一截就慢在这里。配置写 false 就回到全量下发的老样子。
+        treg.set_active(config.lazy_groups(self.cfg) if self.has_tools else None)
+        mem_txt = memory_digest(self.session.id, self.cfg)
+        nothink = config.no_think(self.cfg)
         lvl = treg.ACCESS
-        system = {"role": "system", "content": (
-            SYSTEM_TMPL if self.has_tools else SYSTEM_CHAT_TMPL).format(
-            work_dir=tools.WORK_DIR, max_steps=max_steps,
-            access=treg.ACCESS_LABELS.get(lvl, lvl),
-            access_hint=treg.ACCESS_HINTS.get(lvl, ""),
-            memory=memory_digest(self.session.id, self.cfg))}
 
-        # Qwen3 系默认先写一大段推理再动手，每一步都要多等好几秒。
-        # 这个软开关挂在 system 末尾就整轮生效，只在配置明确要求时加（见 config.no_think）
-        if config.no_think(self.cfg):
-            system["content"] += "\n\n/no_think"
+        # schemas / extra / system 三者都必须每步现算：模型中途 enable_group 挂上
+        # 一组后，这一步的工具表、预算、以及「还有哪些没挂」那段话全都要跟着变。
+        def schemas_now() -> list:
+            return tools.schemas() if self.has_tools else []
+
+        def pending_text() -> str:
+            pk = treg.parked()
+            if not pk:
+                return ""
+            lines = ["", "还有这些组没挂上（省上下文，用到再说）："]
+            for g, names in pk.items():
+                lines.append("  " + toolnames.group_brief(g, names))
+            lines.append("要用其中某类功能，先调 enable_group(组名) 把它挂上，"
+                         "挂上后下一步就能直接调；传 all 一次全挂。")
+            return "\n".join(lines)
+
+        def system_now() -> dict:
+            text = (SYSTEM_TMPL if self.has_tools else SYSTEM_CHAT_TMPL).format(
+                work_dir=tools.WORK_DIR, max_steps=max_steps,
+                access=treg.ACCESS_LABELS.get(lvl, lvl),
+                access_hint=treg.ACCESS_HINTS.get(lvl, ""),
+                memory=mem_txt,
+                pending=pending_text() if self.has_tools else "")
+            # Qwen3 系默认先写一大段推理再动手，每一步都要多等好几秒。
+            # 这个软开关挂在 system 末尾就整轮生效，只在配置明确要求时加（见 config.no_think）
+            if nothink:
+                text += "\n\n/no_think"
+            return {"role": "system", "content": text}
 
         if not self.has_tools:
             self.emit({"type": events.STATUS,
                        "text": f"{config.active(self.cfg)['model']} 不支持工具调用 · 本轮只能纯对话"})
+        else:
+            n_sch = len(schemas_now())
+            n_park = sum(len(v) for v in treg.parked().values())
+            if n_park:
+                self.emit({"type": events.STATUS,
+                           "text": f"工具按需挂载 · 本轮先给 {n_sch} 个，另有 {n_park} 个挂起待唤"})
 
         # note 是留给用户看的历史证据（自检结论），不回灌模型——
         # 它不是对话内容，塞进上下文只会白烧 token
@@ -411,8 +439,12 @@ class Agent:
             """每次请求前重新拼一遍，顺手按预算裁掉太老的。
 
             裁的是"这次带什么"，会话文件不动，所以旧内容不会丢。
+            工具表也在这里现取——模型上一步可能刚 enable_group 挂了一组，
+            这一步的说明书和上下文预算都得跟着变。
             """
-            msgs = [system] + [wire(m) for m in history] + turn
+            self._sch = schemas_now()
+            extra = len(json.dumps(self._sch, ensure_ascii=False))
+            msgs = [system_now()] + [wire(m) for m in history] + turn
             trimmed, dropped = context.fit(
                 msgs, cs["budget"], extra,
                 self.session.ctx_ratio, cs["min_keep"])
@@ -451,7 +483,7 @@ class Agent:
                 try:
                     text, calls = self.client.stream(
                         messages,
-                        schemas,
+                        self._sch,
                         on_delta=lambda p: self.emit(
                             {"type": events.DELTA, "text": p}),
                         should_stop=lambda: self._stop,
@@ -505,7 +537,11 @@ class Agent:
                         {"role": "tool", "tool_call_id": c["id"], "content": out}
                     )
                     if imgs:
-                        turn.append(self._image_turn(imgs, step))
+                        # 不看图的模型（本地纯文本档）绝对不能塞多模态消息：
+                        # llama.cpp 会直接 500「image input is not supported」，
+                        # 整轮断在截屏这一步。改走本机 OCR，把图里的字给它。
+                        turn.append(self._image_turn(imgs, step) if self.can_see
+                                    else self._img_note(imgs, step))
                     # 每跑完一个工具就记一笔：正好在这儿被拔电，回来还能接着走
                     self._save(step, max_steps, turn)
 
@@ -513,6 +549,7 @@ class Agent:
         finally:
             treg.ASK_HANDLER = None         # 线程收工，别留悬挂的回调
             treg.PROGRESS = None
+            treg.set_active(None)           # 懒加载只管这一轮，别带进下一次任务
 
     # ---------- 内部 ----------
 
@@ -617,6 +654,20 @@ class Agent:
         for i in ids:
             parts.append({"type": "image_url", "image_url": {"url": f"att://{i}"}})
         return {"role": "user", "content": parts, "_img": True, "_born": step}
+
+    def _img_note(self, ids: list, step: int = 0) -> dict:
+        """工具回传了图，但这个模型不看图：改走本机 OCR，把图里的字交给它。
+
+        坐标、按钮文字这类关键信息都在字里，OCR 够用；图本身留在附件仓库，
+        界面上人照样看得到。
+        """
+        text = images_text(ids)
+        body = text or "（本机 OCR 没从这张图里认出字）"
+        return {"role": "user",
+                "content": "（上面那个工具回传了图。当前模型不看图，"
+                           "下面是本机 OCR 认出来的字，照着这个回答，不要再截一次）\n"
+                           + body,
+                "_img": True, "_born": step}
 
     def _unwrap_plan(self, out: str) -> str:
         """工具用 {"__plan__":…, "text":…} 申报计划时：结构转事件，文本回灌模型。

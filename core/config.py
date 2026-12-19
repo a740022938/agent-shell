@@ -162,7 +162,7 @@ DEFAULTS = {
     },
     # 工具开关按服务商各存一份：本地小模型工具少反而选得准，云端可以全开。
     # 结构是 {服务商名: [停用的工具名]}，没配过的那档就是全开。
-    "tools": {"disabled": {}},
+    "tools": {"disabled": {}, "lazy": True},
     "mcp": {                    # 外部 MCP server：命令 + 参数，见 core/mcp.py
         "servers": {},
     },
@@ -175,6 +175,27 @@ DEFAULTS = {
     },
     "ui": {"font_size": 13, "window": [1240, 780], "thinking": False},
 }
+
+# 工具懒加载的默认基础组：一轮里最常动的几组。
+# 挂起那几组（desktop / ui / flow / job / mcp:browser / mcp:demo）合计 8.1K token，
+# 占全部工具说明书的 52%，却是一轮里最少用到的——真要用了 enable_group 一句话揽回来。
+LAZY_BASE = ("fs", "ask", "plan", "code", "meta", "text", "memory", "web", "shell")
+
+
+def lazy_groups(cfg: dict, name: str = None):
+    """这一轮先下发哪几组工具。None = 全量下发（老行为）。
+
+    config.json → tools.lazy 的三种写法：
+        false            关掉懒加载，69 个全下发
+        ["fs", "ask"]    自己定基础组
+        不写 / true      用 LAZY_BASE
+    """
+    raw = (cfg.get("tools") or {}).get("lazy", True)
+    if raw is False:
+        return None
+    if isinstance(raw, (list, tuple)) and raw:
+        return {str(x) for x in raw}
+    return set(LAZY_BASE)
 
 
 def _read(path: Path) -> dict:
