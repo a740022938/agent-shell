@@ -59,6 +59,12 @@ def main() -> int:
     h = md.render("```\nhttps://in.code\n```", c)
     chk("代码块里的网址不动", "<a href=" not in h, h)
 
+    print("— 加粗包网址 —")
+    h = md._inline("**https://www.google.com** 打开即可", c)
+    chk("粗体包网址能正常加粗", "<b>" in h and "</b>" in h, h)
+    chk("网址尾部的星号没被吃进 href", 'href="https://www.google.com"' in h, h)
+    chk("加粗标记没漏在外面", "**" not in h, h)
+
     print("— 原有语法没退化 —")
     h = md.render("**粗** 和 `code` 和 ~~删~~", c)
     chk("粗体还在", "<b>粗</b>" in h, h)

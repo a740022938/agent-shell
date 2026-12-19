@@ -20,10 +20,12 @@ _STRIKE = re.compile(r"~~(.+?)~~")
 _LINK = re.compile(r"\[([^\]]+)\]\((https?://[^)\s]+)\)")
 # 裸网址：模型经常直接甩一条 URL，不写 [文字](url)。中文标点和括号当边界，
 # 不然「见 https://a.com，后面还有话」会把逗号吃进链接里。
-_BARE_URL = re.compile(r'https?://[^\s<>"\'“”‘’（）()\[\]{}，。；：！？、]+')
+# 星号也算边界——`**https://a.com**` 这种「加粗包着网址」太常见，
+# 不挡住的话尾部的 ** 会被吃进 href，粗体标记就露在外面了。
+_BARE_URL = re.compile(r'https?://[^\s<>"\'“”‘’（）()\[\]{}，。；：！？、*]+')
 _SEP = re.compile(r"^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$")
 _HEAD = re.compile(r"^(#{1,6})\s+(.*)$")
-_UL = re.compile(r"^(\s*)[-*+]\s+(.*)$")
+_UL = re.compile(r"^(\s*)[-*+•·]\s+(.*)$")
 _OL = re.compile(r"^(\s*)\d+[.)]\s+(.*)$")
 _QUOTE = re.compile(r"^>\s?(.*)$")
 
