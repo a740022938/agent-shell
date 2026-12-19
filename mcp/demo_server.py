@@ -84,6 +84,14 @@ def reply(mid, result=None, error=None):
 
 
 def main():
+    # Windows 上 sys.stdin / sys.stdout 默认走系统码页（GBK），而客户端
+    # core/mcp.py 收发钉的是 UTF-8。不校对的话，工具描述里的中文到了界面
+    # 和模型手里就是「♦♦♦♦�」——模型看得见工具名、读不懂它是干什么的。
+    for _s in (sys.stdin, sys.stdout):
+        try:
+            _s.reconfigure(encoding="utf-8")
+        except Exception:                              # noqa: BLE001
+            pass
     print("demo MCP server 起来了", file=sys.stderr, flush=True)
     for line in sys.stdin:
         line = line.strip()

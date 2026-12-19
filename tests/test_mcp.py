@@ -9,6 +9,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, ".")
+ROOT = Path(__file__).resolve().parent.parent
 
 from core import mcp                                        # noqa: E402
 from core import attach                                      # noqa: E402
@@ -231,6 +232,27 @@ mgr.close()
 time.sleep(0.4)
 chk("close 之后进程都没了", all(not s.alive() for s in mgr.servers.values()) or not mgr.servers)
 chk("日志里记下了 stderr", any(TMP.glob("mcp-*.log")))
+
+print("— 中文描述（真起 demo server）—")
+# 真机症状：MCP 工具的中文描述在设置页和模型手里全是「♦♦♦♦�」。
+# 客户端 pinned UTF-8，server 却用 sys.stdin/stdout 的默认系统码页（GBK）。
+_demo = mcp.Server("demo", {
+    "command": sys.executable,
+    "args": [str(ROOT / "mcp" / "demo_server.py")],
+    "enabled": True, "mode": "read", "timeout": 60,
+}, TMP)
+try:
+    _demo.start()
+    _demo.handshake()
+    _dts = _demo.request("tools/list", {}).get("tools") or []
+    _desc = " ".join((t.get("description") or "") for t in _dts)
+    chk("demo server 起得来、有工具", len(_dts) >= 3, len(_dts))
+    chk("描述里没有乱码替换符", "\ufffd" not in _desc, _desc[:80])
+    chk("描述里没有 ♦ 这类碎字节", "♦" not in _desc, _desc[:80])
+    chk("描述是真中文", "磁盘" in _desc or "时间" in _desc, _desc[:80])
+finally:
+    _demo.close()
+time.sleep(0.3)
 
 print(f"\nMCP 测试 {OK}/{OK + BAD}: {'通过' if BAD == 0 else '有失败'}")
 sys.exit(1 if BAD else 0)
