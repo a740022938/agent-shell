@@ -49,10 +49,23 @@ agent-shell\
 ├─ tools\            你的工具，一个 .py 一项能力，子目录即分类
 ├─ ui\               界面：三栏（导航 / 会话 / 右五个可折叠面板）
 ├─ data\             运行时产物：sessions\ 会话、backups\ 写前备份、logs\ 日志、flows\ 流程、jobs.json 后台任务
+├─ runtime\          自带的 PowerShell 7（282MB，**不在库里**，见下）
 ├─ tests\            自检脚本
 ├─ scripts\          辅助脚本（出界面快照、真机验证、生成图标）
 └─ docs\             架构文档
 ```
+
+`runtime\pwsh\` 是 `run_shell` 用的 PowerShell 7，**282MB，故意不进 git**。
+换机器 / 重新克隆后 `run_shell` 会失效（报「起不了 shell：找不到 PowerShell 解释器」），
+补回二选一：
+
+1. **复制**：从任意已装 pwsh 7 的机器把整个目录拷到 `runtime\pwsh\`（要 pwsh.exe、pwsh.dll、
+   runtimeconfig 那些全在一起，少一个都起不来）；
+2. **装官方版**：装 PowerShell 7 到 `C:\Program Files\PowerShell\7`，代码会自动用它，
+   根本不需要 `runtime\`（找的顺序：`config.shell_exe` → `runtime\pwsh` → PATH → 常见安装位）。
+
+两个都没有时它会退到系统自带的 Windows PowerShell 5.1——能跑，但 `&&` / `||` 这类
+pwsh 7 语法会报错。`test_shell.py` 会把 PATH 剥干净验一遍，正是为了这条。
 
 界面分三栏：左侧会话导航、中间对话、右侧五个面板（计划 / 任务 / 工具流水 / 工具开关 / 运行信息）。
 面板可折叠，加新面板只需在 `_build_panels` 里加一行。详见 `docs\架构.md`。
