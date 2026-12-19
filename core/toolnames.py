@@ -64,6 +64,8 @@ ZH = {
     # ---- 跨会话记忆（core/tools/builtin/memory.py）----
     "remember": "记一条",
     "recall": "翻记忆",
+    # ---- 元信息（core/tools/builtin/catalog.py）----
+    "list_tools": "看工具",
     # ---- 浏览器（mcp/browser_server.py）----
     "browser:open": "打开网址",
     "browser:read": "读正文",
@@ -123,6 +125,7 @@ GROUPS = {
     "shell": "命令",
     "text": "文本",
     "memory": "记忆",
+    "meta": "元信息",
     "web": "联网",
     "browser": "浏览器",
     "demo": "样例",

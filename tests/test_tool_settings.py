@@ -90,7 +90,7 @@ def main() -> int:
     after = len([n for n in tools.REGISTRY if n in tools.DISABLED])
     chk("关掉的计数 +1", after == before + 1, f"{before} → {after}")
     chk("卡片标记成 off", bool(card.property("off")), str(card.property("off")))
-    chk("总账跟着减一", "开 44" in page.summary.text(), page.summary.text())
+    chk("总账跟着减一", f"开 {len(tools.REGISTRY) - after}" in page.summary.text(), page.summary.text())
 
     QTest.mouseClick(card.toggle, Qt.LeftButton)
     chk("再点回去", card.toggle.is_on() and name not in tools.DISABLED)
