@@ -84,12 +84,17 @@ def main() -> int:
     chk("最近更新的排前面", rows[0]["id"] == b.id, [r["id"] for r in rows])
 
     rows = store.search("脚本 regress")
-    chk("多词是 AND，不是越搜越多", len(rows) == 1 and rows[0]["id"] == a.id,
+    chk("全中的排最前", bool(rows) and rows[0]["id"] == a.id,
         [r["id"] for r in rows])
+    chk("只中一个词的也不丢", any(r["id"] == b.id for r in rows),
+        [r["id"] for r in rows])
+    chk("记下命中了哪几个词", rows[0]["matched"] == ["脚本", "regress"],
+        rows[0]["matched"])
 
-    hit = rows[0]["hits"][0] if rows else {"text": "", "role": ""}
-    chk("命中片段带关键词", "regress" in hit["text"], hit["text"])
-    chk("片段带角色", hit["role"] in ("user", "assistant"), hit["role"])
+    chk("片段里含它自己的命中词",
+        all(h["word"] in h["text"] for h in rows[0]["hits"]), rows[0]["hits"])
+    chk("片段带角色", rows[0]["hits"][0]["role"] in ("user", "assistant"),
+        rows[0]["hits"][0]["role"])
 
     print("— 片段不吐整份 —")
     big = Session()
@@ -129,6 +134,10 @@ def main() -> int:
     chk("回命中片段", "regress.ps1" in out, out[:400])
     chk("告诉接下来读哪个", "read_session" in out, out[-200:])
     chk("空关键词不硬搜", "给个关键词" in hist.find_sessions(""))
+    out = hist.find_sessions("脚本 绝不存在的词")
+    chk("没全中时明说，别让人以为搜到了", "没有同时出现" in out, out[:200])
+    chk("没全中时把命中词列出来", "命中词：" in out, out[:400])
+    chk("一个都没有的词要点名，让它别再换词硬搜", "都没出现过" in out, out[:400])
     out = hist.find_sessions("绝对不存在的词zzz")
     chk("搜不到就照实说", "没找到" in out, out)
     chk("搜不到也给下一步", "recall" in out, out)

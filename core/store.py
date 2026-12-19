@@ -40,9 +40,14 @@ def path_of(sid: str) -> Path:
 
 
 def _gist(d: dict) -> str:
-    """文件里存过就用存的；升级前的老文件没这个字段，现算一份。"""
-    g = (d.get("gist") or "").strip()
-    return g or gist_of(d.get("messages") or [])
+    """摘要以正文为准：每次读都从消息现算。
+
+    文件里存的 `gist` 只是**给人看的快照**（打开 JSON 能一眼看到这轮干了什么），
+    不作为读取来源——摘要的规则一改（比如这次洗掉 markdown 记号），
+    存下来的旧摘要就成了脏数据，还得等每条会话被重新保存才更新。
+    现算的代价是扫一遍消息、遇到最后一条答复就停，几十个会话也就几毫秒。
+    """
+    return gist_of(d.get("messages") or []) or (d.get("gist") or "").strip()
 
 
 def list_meta(limit: int = 200) -> list:
@@ -83,47 +88,57 @@ def _snip(text: str, word: str, pad: int = SNIP_PAD) -> str:
 
 
 def search(query: str = "", limit: int = 6, per: int = 2) -> list:
-    """按关键词翻旧会话，返回 [{id, title, gist, updated, count, hits}]，按最近更新倒序。
+    """按关键词翻旧会话，返回 [{id, title, gist, updated, count, matched, hits}]。
 
-    多个词用空格分开，得**全都在**同一个会话里出现才算命中（AND）。
-    「名单 脚本」这种组合，命中一个词就回一堆不相关的会话，比不搜还费劲。
-    hits 里每条最多 per 条，带角色，正文是命中点附近的片段。
+    多词**先严后宽**，不是死板的 AND：全都命中的排前面；一个都没全中也不会空手而归。
+    实测本地 35B 第一句就会堆三四个词（「list_tools 元工具 提交 测试」），
+    严格 AND 直接回「没找到」，它只好换个词再来一遍——白烧两步。
+    `matched` 记着这个会话命中了哪几个词，上层据此提示「没有全中」。
     """
     words = [w for w in (query or "").lower().split() if w]
     if not words:
         return []
 
-    out = []
+    rows = []
     for p in _dir().glob("*.json"):
         try:
             d = json.loads(p.read_text(encoding="utf-8"))
         except Exception:
             continue
-        meta_text = ((d.get("title") or "") + " " + _gist(d)).lower()
-        meta_hit = all(w in meta_text for w in words)
+        gist = _gist(d)
+        head_low = ((d.get("title") or "") + " " + gist).lower()
 
-        hits = []
-        for m in d.get("messages") or []:
-            txt = m.get("content") or ""
-            low = txt.lower()
-            if all(w in low for w in words):
-                hits.append({"role": m.get("role") or "", "text": _snip(txt, words[0])})
-                if len(hits) >= per:
-                    break
-
-        if not hits and not meta_hit:
+        matched, hits = [], []
+        for w in words:
+            found = w in head_low
+            for m in d.get("messages") or []:
+                txt = m.get("content") or ""
+                if w not in txt.lower():
+                    continue
+                found = True
+                if len(hits) < per:
+                    hits.append({"role": m.get("role") or "",
+                                 "text": _snip(txt, w), "word": w})
+                break                      # 一个词只取第一条，别让同一个词刷满名额
+            if found:
+                matched.append(w)
+        if not matched:
             continue
-        out.append({
+
+        rows.append({
             "id": d.get("id") or p.stem,
             "title": d.get("title") or "未命名",
-            "gist": _gist(d),
+            "gist": gist,
             "updated": d.get("updated") or d.get("created") or 0,
             "count": len(d.get("messages") or []),
+            "matched": matched,
             "hits": hits,
         })
 
-    out.sort(key=lambda x: x["updated"], reverse=True)
-    return out[:limit]
+    # 全中的一组在前；组内按命中词数、再按最近更新。同分时时间说了算。
+    rows.sort(key=lambda r: (len(r["matched"]) == len(words),
+                             len(r["matched"]), r["updated"]), reverse=True)
+    return rows[:limit]
 
 
 def load(sid: str) -> Session:

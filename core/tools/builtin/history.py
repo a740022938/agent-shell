@@ -54,13 +54,30 @@ def find_sessions(query: str = "", limit: int = 6) -> str:
         return (f"没找到含「{q}」的会话。"
                 "试试只留一个词（词越多越难命中），或者这条其实该用 recall 翻记忆。")
 
+    words = q.lower().split()
+    partial = [m for m in rows if len(m.get("matched") or []) < len(words)]
+    # 结果没被 limit 截断时，才敢说「这个词一个会话都没有」——截断时说这话是骗人
+    missing = []
+    if len(rows) < n:
+        seen = {w for m in rows for w in (m.get("matched") or [])}
+        missing = [w for w in words if w not in seen]
+
     lines = [f"按「{q}」翻到 {len(rows)} 个会话（最近更新在前）："]
+    if partial:
+        lines.append("（这几个词没有同时出现在同一个会话里，下面是分别命中的，命中词多的排前面）")
+    if missing:
+        # 这句是给模型踩刹车的：没有它，它会一直换词重搜，把步数烧光
+        lines.append(f"注意：{'、'.join(missing)} 在所有会话里都没出现过——"
+                     "会话里没记过这些，别再换词硬搜了：要么去问用户，要么去文件里找。")
+
     for i, m in enumerate(rows, 1):
         lines.append("")
         lines.append(f"{i}) {_when(m['updated'])} · {m['count']} 条 · id {m['id']}")
         lines.append(f"   标题：{m['title']}")
         if m.get("gist"):
             lines.append(f"   结果：{m['gist']}")
+        if m in partial:
+            lines.append(f"   命中词：{'、'.join(m.get('matched') or [])}")
         for h in m.get("hits") or []:
             who = ROLE_ZH.get(h["role"], h["role"] or "?")
             lines.append(f"   〔{who}〕{h['text']}")

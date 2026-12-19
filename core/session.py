@@ -10,7 +10,21 @@ import uuid
 
 # 摘要开头的记号：表格的竖线、标题井号、列表星号——对「这是哪件事」没帮助
 _GIST_LEAD = re.compile(r"^[#>\s|*\-+·]+")
-_GIST_CUT = re.compile(r"[。！？；\n]")
+_GIST_CUT = re.compile(r"[。！？；：\n]")
+# 摘要里不该出现的 markdown 记号：真跑拿到的第一条摘要长这样——
+# 「结果：以下是当前可用的 **65 个工具**，按分组整理： --- ### 🗂️ 文件（8 个） | 工具 | 用途 |」
+# 星号井号竖线对认事没帮助，只占位置
+_MD_MARK = re.compile(r"[*#>`~]+")
+_MD_RULE = re.compile(r"-{3,}")
+_MD_PIPE = re.compile(r"\|+")
+
+
+def _plain(text: str) -> str:
+    """把 markdown 记号洗掉，只留话。"""
+    text = _MD_MARK.sub("", text)
+    text = _MD_RULE.sub(" ", text)
+    text = _MD_PIPE.sub(" ", text)
+    return " ".join(text.split())
 
 
 def gist_of(messages: list, limit: int = 60) -> str:
@@ -28,10 +42,18 @@ def gist_of(messages: list, limit: int = 60) -> str:
         if m.get("role") != "assistant":
             continue
         text = " ".join((m.get("content") or "").split())
-        text = _GIST_LEAD.sub("", text).replace("`", "").strip()
+        text = _plain(_GIST_LEAD.sub("", text).replace("`", "")).strip()
         if not text:
             continue
-        head = _GIST_CUT.split(text)[0].strip() or text
+        # 挑第一句「有内容」的：前面常有一句「以下是…：」这种引导语，
+        # 或者干脆是一行分隔线，都不足以认出是哪件事
+        head = ""
+        for part in _GIST_CUT.split(text):
+            part = part.strip()
+            if len(part) >= 6:
+                head = part
+                break
+        head = head or text
         if len(head) <= limit:
             return head
         cut = head[:limit]
