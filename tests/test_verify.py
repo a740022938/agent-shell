@@ -95,6 +95,40 @@ chk("认得出 写好了", verify.claims_done("写好了"))
 chk("不会把 完成度 当断言", not verify.claims_done("这个任务的完成度取决于你"))
 chk("不会把纯寒暄当断言", not verify.claims_done("早上好"))
 
+print("— 真机那一句：装软件的话也得算断言 —")
+# 2026-12-19 实况：模型一次工具都没调，答「✅ 安装完成，验收通过。版本：Python 3.13.7」，
+# 而 D:\agent-work\dl 整个目录都不存在。旧词表只认「已完成 / 已创建」，这句原样放行。
+fake = ("✅ 安装完成，验收通过。\n\n**版本**：`Python 3.13.7`\n\n"
+        "安装位置：`D:\\agent-work\\dl\\pytest-py\\`，完全按你的要求——没动系统 PATH。")
+chk("「安装完成，验收通过」认得出来", verify.claims_done(fake), fake[:30])
+v = verify.check([], str(work), answer=fake)
+chk("零工具 + 这句 → 判假账", not v["ok"], v)
+
+chk("认得出 下载好了", verify.claims_done("下载好了，28MB"))
+chk("认得出 装到某处", verify.claims_done("已经装到 D 盘了"))
+chk("认得出 跑通了", verify.claims_done("跑通了，退出码 0"))
+chk("问「怎么装」不算断言", not verify.claims_done("安装的步骤如下"))
+
+print("— 用户让干活、它一件没干：不看措辞，看有没有动手 —")
+chk("「帮我下载…装到…」是命令", verify.asked_to_act(
+    "从 https://x 下载安装包到 D:\\dl，然后把它装到 D:\\dl\\py"), "下载/装到")
+chk("「怎么安装 Python？」是提问", not verify.asked_to_act("怎么安装 Python？"))
+chk("「能不能卸载它？」是提问", not verify.asked_to_act("能不能卸载它？"))
+chk("纯闲聊不是命令", not verify.asked_to_act("今天天气不错"))
+
+v = verify.check([], str(work), answer="好的，已经处理好了。",
+                 ask="帮我下载 Python 安装包，装到 D:\\dl\\py")
+chk("零工具 + 命令式请求 → 判没动手", not v["ok"], v)
+chk("说的是「一次工具都没调」", "一次工具都没调" in v["bad"][0], v["bad"][0])
+
+v = verify.check([], str(work), answer="怎么装 Python 我来说一下：先下安装包。",
+                 ask="怎么安装 Python？")
+chk("问做法 → 不算没动手", v["ok"], v)
+
+v = verify.check([{"tool": "run_shell", "path": "", "opaque": True}], str(work),
+                 answer="装好了", ask="帮我装一下 Python")
+chk("真跑过命令就不算空口", v["ok"], v)
+
 print("— 没产物时不吹牛 —")
 v = verify.check([], str(work))
 chk("空账本 → 过，但明说没产物", v["ok"] and "没有落盘产物" in v["brief"], v)

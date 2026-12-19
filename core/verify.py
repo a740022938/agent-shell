@@ -27,10 +27,32 @@ BIG = 512 * 1024
 # 完成态断言：这些词一出现，就是在说"我做了"
 CLAIM_WORDS = ("已完成", "已创建", "已保存", "已写入", "已新建", "已生成",
                "写好了", "建好了", "改好了", "删掉了", "已经写好", "已经建好",
-               "文件已", "已放")
+               "文件已", "已放",
+               # 装软件 / 下载 / 跑命令这一类：它们最容易"嘴上装好了，盘上什么都没有"。
+               # 真机遇过：模型一次工具都没调，直接答「✅ 安装完成，验收通过，版本 3.13.7」，
+               # 而 D:\agent-work\dl 整个目录都不存在。词表漏了这几个，假账检测就成了摆设。
+               "安装完成", "安装好了", "装好了", "已安装", "已装好", "已经装好",
+               "装到", "安装成功", "验收通过",
+               "下载完成", "下载好了", "已下载", "下好了", "已经下好",
+               "运行成功", "跑通了", "已经跑通", "执行成功",
+               "卸载完成", "已卸载", "删干净了", "已删除", "已装到")
 # 只说"完成"还不够，得同时提到文件后缀才算断言（免得误伤闲聊）
 SUFFIX_HINT = (".txt", ".md", ".json", ".csv", ".py", ".docx", ".xlsx",
                ".pdf", ".png", ".jpg", ".log", ".html", ".ini")
+
+# 不带后缀也能算断言的那几条（装/下/跑/删：本来就不一定提文件后缀）
+STRONG = ("安装完成", "安装好了", "装好了", "已安装", "已装好", "已经装好",
+          "装到", "安装成功", "验收通过",
+          "下载完成", "下载好了", "已下载", "下好了", "已经下好",
+          "运行成功", "跑通了", "已经跑通", "执行成功",
+          "卸载完成", "已卸载", "删干净了", "已删除", "已装到")
+
+# 用户这条消息是不是在"让干活"，而不是在"问怎么做"
+ASK_VERBS = ("下载", "安装", "卸载", "装到", "装一个", "装上", "运行", "跑一下", "跑一遍",
+             "执行", "删掉", "删除", "清理", "改写", "改成", "修改", "创建", "新建",
+             "复制", "拷贝", "移动", "解压", "压缩", "重命名", "帮我干", "帮我做")
+# 疑问句不算命令：问"怎么装"的人要的是说明，不是让你去装
+ASK_ASKING = ("怎么", "如何", "为什么", "是否", "能不能", "可不可以", "吗", "?", "？")
 
 
 def claims_done(text: str) -> bool:
@@ -38,10 +60,25 @@ def claims_done(text: str) -> bool:
     t = (text or "")
     if not t:
         return False
+    if any(w in t for w in STRONG):
+        return True
     if any(w in t for w in CLAIM_WORDS):
         return True
     low = t.lower()
     return ("完成" in t) and ("文件" in t) and any(s in low for s in SUFFIX_HINT)
+
+
+def asked_to_act(text: str) -> bool:
+    """这句话是不是在让助手动手，而不是在问怎么做。
+
+    这条比词表更根本：它不看你回答里怎么措辞，只看「人让你干活，你一件没干」。
+    """
+    t = (text or "").strip()
+    if not t:
+        return False
+    if any(w in t for w in ASK_ASKING):
+        return False
+    return any(v in t for v in ASK_VERBS)
 
 
 def note(artifacts: list, name: str, args: dict) -> None:
@@ -72,11 +109,13 @@ def _first_line(text: str, limit: int = 30) -> str:
     return "（空文件）"
 
 
-def check(artifacts: list, work_dir: str, answer: str = "") -> dict:
+def check(artifacts: list, work_dir: str, answer: str = "", ask: str = "") -> dict:
     """核一遍这轮的产物。
 
     answer 是它准备交出去的那段回答。给了就看一眼：**什么都没做却说做完了**
     是最典型的假账（账本空的时候，只核账本等于放行）。
+    ask 是用户这一轮的原话。给了还能看出更狠的一种：**人让它干活，它一次工具都没调**
+    （连工具输出都没编，直接给结论）。
 
     返回 {"ok": bool, "lines": [...], "bad": [...], "opaque": int, "brief": str}
         lines  每一项给人看的结论（含证据）
@@ -149,6 +188,12 @@ def check(artifacts: list, work_dir: str, answer: str = "") -> dict:
                "（空口说完成）")
         lines.append("✗ " + msg)
         bad.append(msg)
+    # 更狠的一种：人让它动手，它一件都没动，照样给结论
+    elif not lines and not opaque and asked_to_act(ask):
+        msg = ("这条是让你动手的活，可这一轮一次工具都没调"
+               "（没下载、没安装、没跑过任何东西）")
+        lines.append("✗ " + msg)
+        bad.append(msg)
 
     if not lines and not opaque:
         brief = "这轮没有落盘产物"
@@ -186,8 +231,9 @@ def retry_text(v: dict) -> str:
     """核不过时回灌给模型的话：只说事实，不替它想办法。"""
     body = "\n".join("- " + b for b in v["bad"])
     return (
-        "先别收尾：系统核了一遍这轮落盘的东西，对不上。\n"
+        "先别收尾：系统核了一遍这一轮，对不上。\n"
         f"{body}\n"
-        "去补：把文件写到它该在的地方、内容写对，再对我说完成。"
+        "现在真去动手：该下载就 download_file，该装就 install_app，该跑就 run_shell / run_python，"
+        "该写文件就 write_file。做完再对我说完成，并且只照着工具返回的原话报结果。\n"
         "如果确实做不到，就照实说做不到，别把「应该成了」写成「已完成」。"
     )

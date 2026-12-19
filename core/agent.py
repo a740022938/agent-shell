@@ -304,6 +304,12 @@ class Agent:
             self.session.add_note(line)         # 人和将来的自己都能看见这一轮是接的
             self.emit({"type": events.NOTE, "ok": True, "text": line})
 
+        # 这一轮人到底说了什么：收尾自检用它判断「是不是让干活的活」。
+        # 只看历史里最后一条 user（本轮提问），不看往轮。
+        # 名字不能叫 _ask——那是审批回调的方法名，覆盖了会让危险工具直接崩。
+        self._ask_text = next((m.get("content") or "" for m in reversed(history)
+                               if m.get("role") == "user"), "")
+
         # 这个模型能不能看图，也看配置，别把图硬塞给睁眼瞎的模型白烧 token
         self.can_see = bool(self.caps.get("vision", False))
         n_img = sum(len(m.get("images") or []) for m in history)
@@ -375,7 +381,8 @@ class Agent:
                 if not calls:
                     # 它准备收尾。先核一遍这轮落盘的东西——不核上就不让它收工，
                     # 免得"写好了"只是它以为写好了（小模型最常见的假账）。
-                    v = verify.check(self._artifacts, tools.WORK_DIR, answer=text)
+                    v = verify.check(self._artifacts, tools.WORK_DIR, answer=text,
+                                     ask=getattr(self, "_ask_text", ""))
                     if not v["ok"] and self._verifies < verify.RETRY:
                         self._verifies += 1
                         log(f"收尾自检没过：{v['bad']}，叫它回来补"

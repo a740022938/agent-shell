@@ -65,4 +65,15 @@ def install_app(path: str, silent: str = "", verify: str = "",
     if not (verify or "").strip():
         lines.append("提醒：没给 verify，装完我只能转述安装器的退出码，"
                      "没法证明软件真的在。下次建议带上 file: / cmd: / reg: 里的一条。")
+    elif "验收没通过" in out:
+        # 真机踩过两次，都长这个样：退出码 0、安装器「成功」、目标目录空的。
+        # 这不是玄学，是安装器的两种既定行为，得把话说在验收结果旁边。
+        lines.append(
+            "⚠️ 退出码 0 不等于装上了，先按这两条查：\n"
+            "1. **这台机器上可能已经装过同一个版本**——安装器会走「修复/沿用既有安装」，"
+            "你给的 TargetDir 被静默忽略，文件落回老地方，而退出码照样是 0。"
+            "（真例：Python 3.12.10 装到 D:\\...\\pytest-py，实际落到了 FreeDL\\tools\\python）\n"
+            "2. 参数名写错被安装器忽略，于是装回了默认位置。"
+            "用 find_files 按 exe 名搜一下，看它到底在哪儿。\n"
+            "查到真位置就别硬报成功——把「装到哪儿了」照实说。")
     return "\n".join(lines)

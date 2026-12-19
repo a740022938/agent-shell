@@ -219,13 +219,26 @@ def download(url: str, save_to, *, expected_bytes: int = 0, timeout: float = 60,
                 "total": expected_bytes or total, "seconds": time.time() - t0,
                 "attempts": attempts, "resumed_from": resumed_from, "speed": 0.0,
                 "error": error or "一个字节都没下到"}
-    want = expected_bytes or total
-    if want and size != want:
+    # 谁说了算：服务器给的 Content-Length 是**事实**，expected_bytes 是**估计**。
+    # 拿估计当尺子去精确比对，就会把下全的文件判成没下（真机踩过：模型把 28808040 字节
+    # 按 1MB=1000000 估成 27.2，实际 27.47 MiB，差 1% 就整份判失败）。
+    real = total or 0
+    if real and size != real:
         return {"ok": False, "path": str(dst), "part": str(part), "size": size,
-                "total": want, "seconds": time.time() - t0, "attempts": attempts,
+                "total": real, "seconds": time.time() - t0, "attempts": attempts,
                 "resumed_from": resumed_from, "speed": 0.0,
-                "error": error or f"大小不对：下到 {human(size)}，应该是 {human(want)}"
+                "error": error or f"没下完：下到 {human(size)}，服务器说是 {human(real)}"
                                   f"（.part 留着，再跑一次会接着下）"}
+    if not real and expected_bytes:
+        # 没真实大小、只有估计：比量级，不给字节级要求（差 5% 或 1MB 以内都算对得上）
+        slack = max(int(expected_bytes * 0.05), 1 << 20)
+        if abs(size - expected_bytes) > slack:
+            return {"ok": False, "path": str(dst), "part": str(part), "size": size,
+                    "total": expected_bytes, "seconds": time.time() - t0,
+                    "attempts": attempts, "resumed_from": resumed_from, "speed": 0.0,
+                    "error": error or f"大小差太多：下到 {human(size)}，你说的是 "
+                                      f"{human(expected_bytes)}（差超过 5%）"}
+    want = real or expected_bytes
 
     try:
         part.replace(dst)

@@ -64,6 +64,11 @@ class H(BaseHTTPRequestHandler):
     def do_HEAD(self):                                # noqa: N802
         if self.path.startswith("/lying"):
             self._head(3 << 20)
+        elif self.path.startswith("/nosize"):
+            # 服务器不报大小：只能靠"连接关掉"界定结尾
+            self.send_response(200)
+            self.send_header("Connection", "close")
+            self.end_headers()
         elif self.path.startswith("/404"):
             self.send_response(404)
             self.end_headers()
@@ -94,6 +99,16 @@ class H(BaseHTTPRequestHandler):
             self.send_header("Content-Length", str(3 << 20))
             self.end_headers()
             self.wfile.write(PAYLOAD[: 1 << 20])
+            self.close_connection = True
+            return
+
+        if p == "/nosize":
+            # 报头里不给大小（HTTP/1.0 靠关连接界定结尾）——真实世界里对着
+            # 某些 CDN / 流式接口就是这个样子，这时只能拿人给的估计去比量级
+            self.send_response(200)
+            self.send_header("Connection", "close")
+            self.end_headers()
+            self.wfile.write(PAYLOAD)
             self.close_connection = True
             return
 
@@ -216,11 +231,29 @@ def main() -> int:
         ok(len(HITS) <= 2, f"没反复重试（共 {len(HITS)} 次请求，HEAD 探大小那 1 次也算）")
 
         # ---------------------------------------------------- 7. 大小核对
-        print("\n[7] 大小核对")
+        # 谁是事实、谁是估计，得分清楚：服务器报的 Content-Length 是事实，
+        # expected_bytes 是人（或模型）按 MB 估出来的数，会差个 1%。
+        # 真机踩过：模型把 28808040 字节估成 27.2MB，实际 27.47MiB，差 1% 就整份判失败，
+        # 可文件明明下全了 —— 拿估计当尺子，就会把好文件判成坏文件。
+        print("\n[7] 大小核对：服务器说的算，估计的只比量级")
         dst6 = tmp / "f" / "file.bin"
         r = dl.download(f"{base}/file", dst6, expected_bytes=len(PAYLOAD) + 4096)
-        ok(not r["ok"], "声明的大小对不上判失败")
-        ok(not dst6.exists() and Path(r["part"]).exists(), "半成品没改名、留成 .part")
+        ok(r["ok"], "服务器给了真实大小 → 下完了就算成，估计差 4KB 不判死")
+        ok(dst6.exists() and md5(dst6) == PAYLOAD_MD5, "落盘内容也对得上")
+
+        dst6b = tmp / "f1" / "file.bin"
+        r = dl.download(f"{base}/file", dst6b, expected_bytes=len(PAYLOAD) * 3)
+        ok(r["ok"], "服务器给了真实大小 → 估计差 3 倍也不判死（以服务器为准）")
+
+        # 服务器不报大小，只剩估计：比量级，差 1% 算对，差 3 倍算错
+        dst7 = tmp / "f2" / "file.bin"
+        r = dl.download(f"{base}/nosize", dst7, expected_bytes=int(len(PAYLOAD) * 1.01))
+        ok(r["ok"], "没给大小时，估差 1% 仍算下完了")
+
+        dst8 = tmp / "f3" / "file.bin"
+        r = dl.download(f"{base}/nosize", dst8, expected_bytes=len(PAYLOAD) * 3)
+        ok(not r["ok"], "没给大小时，差 3 倍要判死")
+        ok(not dst8.exists() and Path(r["part"]).exists(), "判死时半成品留成 .part")
 
         # ---------------------------------------------------- 8. 磁盘预检
         print("\n[8] 磁盘预检")
