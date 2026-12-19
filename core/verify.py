@@ -21,6 +21,12 @@ RETRY = 2
 # 别的工具（run_shell / run_python / fs_batch）效果不透明，一律记为"没核"。
 VERIFIABLE = ("write_file", "restore_file")
 
+# 改跨会话记忆的这几个：也落盘（data/memory.md），但不是"写一段我指定的内容"，
+# 得换一种核法——remember/forget 的参数里就带着那句话，直接去文件里找它还在不在。
+# 真机撞过的假账：一轮只删了一条记忆、别的什么都没干，账本空着，
+# 回答里一句「已删除」就被判成"空口说完成"，白叫回来补两步还留了个"自检没过"。
+MEMORY_TOOLS = ("remember", "forget")
+
 # 太大的文件不逐字比，只核存在和规模（避免把几 MB 读进内存）
 BIG = 512 * 1024
 
@@ -83,6 +89,15 @@ def asked_to_act(text: str) -> bool:
 
 def note(artifacts: list, name: str, args: dict) -> None:
     """记下一个成功的调用，等收尾时核。认不出来的工具直接忽略。"""
+    if name in MEMORY_TOOLS:
+        txt = (args.get("text") or "").strip()
+        if txt:                             # 记下这句原文，收尾时去 memory.md 里找
+            artifacts.append({"tool": name, "memory": txt})
+        return
+    if name == "tidy_memory":
+        # 合并/淘汰的结果没法从参数推出来，只能记"动过记忆"，明说没核
+        artifacts.append({"tool": name, "opaque": True, "kind": "memory"})
+        return
     if name not in VERIFIABLE:
         if name in ("run_shell", "run_python", "fs_batch"):
             artifacts.append({"tool": name, "path": "", "opaque": True})
@@ -100,6 +115,63 @@ def note(artifacts: list, name: str, args: dict) -> None:
 def _abs(path: str, work_dir: str) -> Path:
     p = Path(path)
     return p if p.is_absolute() else Path(work_dir) / p
+
+
+def _squash(s: str) -> str:
+    """去掉所有空白再比：同一句话换行/缩进不同，不该算两句话。"""
+    return "".join((s or "").split())
+
+
+def _show(text: str, n: int = 18) -> str:
+    """截一段给人看，别切在英文/路径中间。
+
+    真机出过「记忆里已经没有『预设 presets.jso』」——少一个 n 看着像另一个词；
+    切得太狠也不行（「本地引擎 …」等于没说），所以给 18 个字再按词回退。
+    """
+    s = (text or "").strip()
+    if len(s) <= n:
+        return s
+    cut = s[:n]
+    if cut[-1:].isascii() and (cut[-1:].isalnum() or cut[-1:] in "._-\\/"):
+        while cut and cut[-1:].isascii() and (cut[-1:].isalnum() or cut[-1:] in "._-\\/"):
+            cut = cut[:-1]
+    cut = cut.rstrip()
+    if len(cut) < 6:                     # 回退得太狠，宁可硬切
+        cut = s[:n]
+    return cut + "…"
+
+
+def _check_memory(a: dict, lines: list, bad: list) -> None:
+    """核一条改记忆的调用：那句话现在还在不在 memory.md 里。
+
+    forget 说删了 → 文件里就不该再有；remember 说记了 → 文件里该有。
+    措辞被改过（remember 有时会顺手改写）不算假账，记一笔「没核」就够。
+    """
+    from . import memory        # 放在函数里：别让 verify 和 memory 在导入期互相牵
+
+    want = _squash(a.get("memory"))
+    if not want:
+        return
+    try:
+        body = _squash(memory.PATH.read_text(encoding="utf-8", errors="replace"))
+    except OSError:
+        body = ""
+    show = _show(a["memory"])
+    found = want in body
+
+    if a.get("tool") == "forget":
+        if found:
+            msg = f"记忆里还有「{show}」——它说删了，但这句话仍在 memory.md 里"
+            lines.append("✗ " + msg)
+            bad.append(msg)
+        else:
+            lines.append(f"✓ 记忆里已经没有「{show}」")
+        return
+
+    if found:
+        lines.append(f"✓ 记忆里已记下「{show}」")
+    else:
+        lines.append(f"? 记忆里没逐字找到「{show}」（可能改了措辞），当没核")
 
 
 def _first_line(text: str, limit: int = 30) -> str:
@@ -123,12 +195,19 @@ def check(artifacts: list, work_dir: str, answer: str = "", ask: str = "") -> di
         brief  一句话结论，挂在"结束 · ..."后面
     """
     lines, bad, opaque = [], [], 0
+    memo = 0                    # 动了记忆但核不了的步数（tidy_memory）
     # 同一个文件写了几次，按**最后一次**说（前面的都被后面覆盖了）
     last = {}
 
     for a in artifacts:
         if a.get("opaque"):
-            opaque += 1
+            if a.get("kind") == "memory":
+                memo += 1
+            else:
+                opaque += 1
+            continue
+        if a.get("memory"):                 # 改记忆的，去文件里核那句话
+            _check_memory(a, lines, bad)
             continue
         path = a.get("path") or ""
         f = _abs(path, work_dir)
@@ -183,19 +262,19 @@ def check(artifacts: list, work_dir: str, answer: str = "", ask: str = "") -> di
             lines.append(f"✓ {f.name} 在（{size} 字节，首行「{_first_line(head)}」）")
 
     # 账本空、却说做完了：这不是"没东西可核"，这是最典型的假账
-    if not lines and not opaque and claims_done(answer):
+    if not lines and not opaque and not memo and claims_done(answer):
         msg = ("它说完成了，但这一轮没调过工具、也没有任何落盘动作"
                "（空口说完成）")
         lines.append("✗ " + msg)
         bad.append(msg)
     # 更狠的一种：人让它动手，它一件都没动，照样给结论
-    elif not lines and not opaque and asked_to_act(ask):
+    elif not lines and not opaque and not memo and asked_to_act(ask):
         msg = ("这条是让你动手的活，可这一轮一次工具都没调"
                "（没下载、没安装、没跑过任何东西）")
         lines.append("✗ " + msg)
         bad.append(msg)
 
-    if not lines and not opaque:
+    if not lines and not opaque and not memo:
         brief = "这轮没有落盘产物"
     elif bad:
         brief = f"{len(bad)} 项没核过"
@@ -204,9 +283,12 @@ def check(artifacts: list, work_dir: str, answer: str = "", ask: str = "") -> di
     if opaque:
         brief += f"（另有 {opaque} 步跑命令，效果没法机核）" if brief else \
             f"{opaque} 步跑命令，效果没法机核"
+    if memo:
+        brief += f"（另有 {memo} 步整理记忆，效果没法机核）" if brief else \
+            f"{memo} 步整理记忆，效果没法机核"
 
     return {"ok": not bad, "lines": lines, "bad": bad,
-            "opaque": opaque, "brief": brief}
+            "opaque": opaque, "memo": memo, "brief": brief}
 
 
 def note_text(v: dict, exhausted: bool = False) -> str:
@@ -221,9 +303,13 @@ def note_text(v: dict, exhausted: bool = False) -> str:
         s = " · ".join(["自检通过"] + [x.lstrip("✓ ").strip() for x in v["lines"]])
         if v["opaque"]:
             s += f"（另有 {v['opaque']} 步跑命令，效果没法机核）"
+        if v.get("memo"):
+            s += f"（另有 {v['memo']} 步整理记忆，效果没法机核）"
         return s
     if v["opaque"]:
         return f"自检：这轮没走可核的落盘工具，{v['opaque']} 步命令的效果没法机核"
+    if v.get("memo"):
+        return f"自检：{v['memo']} 步整理记忆（合并/淘汰），结果没法机核"
     return ""
 
 

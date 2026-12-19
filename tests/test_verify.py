@@ -201,5 +201,48 @@ finally:
     tls.call = real_call
     tls.WORK_DIR = real_dir
 
+print("\n— 改记忆的也要有账（真机踩过：一轮只删一条记忆，被判成「空口说完成」）—")
+from core import memory as memmod                            # noqa: E402
+
+real_mem = memmod.PATH
+memmod.PATH = tmp / "memory.md"
+memmod.PATH.write_text(
+    "# 记忆\n\n## 测试\n\n- 2026-01-01 · 端口是 8686，预设三条\n"
+    "- 2026-01-01 · 另一条不相干的事实\n", encoding="utf-8")
+
+arts = []
+verify.note(arts, "forget", {"text": "预设三条", "confirm": True})
+chk("forget 记进账本", arts and arts[0].get("memory") == "预设三条", arts)
+v = verify.check(arts, str(work), answer="已删掉那条")
+chk("还没删就核不过", not v["ok"], v)
+
+# 真把它删了
+memmod.PATH.write_text(
+    "# 记忆\n\n## 测试\n\n- 2026-01-01 · 另一条不相干的事实\n", encoding="utf-8")
+v = verify.check(arts, str(work), answer="已删掉那条")
+chk("删掉之后核得过", v["ok"], v)
+chk("结论里说清找不到了", "已经没有" in v["brief"], v["brief"])
+
+arts = []
+verify.note(arts, "remember", {"text": "无关的一句话不在里面", "section": "测试"})
+v = verify.check(arts, str(work), answer="记住了")
+chk("remember 但文件里没有 → 记为没核、不判假账", v["ok"] and "当没核" in v["brief"], v["brief"])
+
+arts = []
+verify.note(arts, "remember", {"text": "另一条不相干的事实", "section": "测试"})
+v = verify.check(arts, str(work), answer="记住了")
+chk("remember 且文件里有 → 核过", v["ok"] and "已记下" in v["brief"], v["brief"])
+
+arts = []
+verify.note(arts, "tidy_memory", {"apply": True})
+v = verify.check(arts, str(work), answer="整理完成")
+chk("tidy 记成「整理过、没法核」，不算空口说完成", v["ok"] and v["memo"] == 1, v)
+chk("tidy 的 brief 说清是整理记忆", "整理记忆" in v["brief"], v["brief"])
+
+arts = []
+verify.note(arts, "find_sessions", {"query": "x"})
+chk("查会话不记账（只是读）", arts == [], arts)
+memmod.PATH = real_mem
+
 print(f"\n收尾自检测试 {ok}/{ok + bad_n}" + ("：通过" if bad_n == 0 else "：有失败"))
 sys.exit(0 if bad_n == 0 else 1)
