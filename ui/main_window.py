@@ -221,14 +221,22 @@ class MainWindow(QMainWindow):
         """配置变了（比如换了服务商）就把控制条状态对齐，别让界面骗人。"""
         if not hasattr(self, "think_chip"):
             return
-        supported = bool(self._active().get("thinking"))
-        on = bool((self.cfg.get("ui") or {}).get("thinking"))
+        # 软关思考（no_think）：这家每一步都在 system 里挂 /no_think，思考按钮说了不算。
+        # 不置灰的话，用户点开、按钮亮着、模型照样不推理——界面就成了假账。
+        hard_off = config.no_think(self.cfg)
+        supported = bool(self._active().get("thinking")) and not hard_off
+        on = bool((self.cfg.get("ui") or {}).get("thinking")) and not hard_off
 
         self.think_chip.blockSignals(True)
         self.think_chip.setChecked(on)
         self.think_chip.blockSignals(False)
         self.think_chip.setEnabled(supported)
-        if supported:
+        if hard_off:
+            self.think_chip.setToolTip(
+                "这家服务商配了 no_think：system 末尾挂 /no_think，思考已被关掉。\n"
+                "Qwen3 默认先写一大段推理再动手，Agent 每步都在等；实测关掉快四倍、"
+                "工具调用还更干净。\n想恢复：设置里去掉这家的 no_think")
+        elif supported:
             self.think_chip.setToolTip(
                 "打开后模型先推理再回答，慢一些但更稳；推理过程显示在回复上方")
         else:
