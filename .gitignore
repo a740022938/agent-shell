@@ -12,3 +12,4 @@ data/*
 # 配置里有 api_key，不进库；模板看 defaults.json
 config/config.json
 config/*.bak*
+runtime/

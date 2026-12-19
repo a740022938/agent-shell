@@ -1848,7 +1848,7 @@ csv 里 2026-12 的金额答对：是　页面认到上传的文件名：是
   下一条命令自动开新会话，不用你管
 - 退出时 `atexit` 收拾干净，不留野进程
 
-三条实现上的硬道理（改这里之前先看这段）：
+四条实现上的硬道理（改这里之前先看这段）：
 
 1. **stdin 必须按系统码页发命令**。pwsh 从 stdin 读命令用 `InputEncoding`，默认就是系统码页
    （中文 Windows 是 936/GBK）。我按 UTF-8 发过去、它按 GBK 解，中文当场变「涓枃娴嬭瘯」。
@@ -1860,6 +1860,14 @@ csv 里 2026-12 的金额答对：是　页面认到上传的文件名：是
    导致永远等不到结束标记。文件用 `utf-8-sig`（带 BOM），pwsh 才认得出编码。
    同一个路径也兜住 emoji 这类系统码页装不下的字符。
    代价：走文件的命令 `cd` 不会留在会话里（脚本是子作用域），单行命令不受影响。
+4. **解释器不能只写 `pwsh`**。这台机器根本没装 PowerShell 7，PATH 里只有
+   `WindowsPowerShell\v1.0`（5.1）。写死 `["pwsh", ...]` 时界面进程一调就是
+   `FileNotFoundError [WinError 2]`，模型只看见「系统找不到指定的文件」，
+   连试 `echo` / `cmd /c` 三条白烧 3 步（真机踩过）。找的顺序现在是：
+   `config.shell_exe` → 项目自带 `runtime\pwsh\pwsh.exe`（282MB，已 gitignore）
+   → PATH 里的 `pwsh` → `Program Files\PowerShell\7` → 商店别名 → 系统自带 5.1。
+   全都没有才报「起不了 shell：找不到 PowerShell 解释器（…）」，不再裸抛 WinError 2。
+   `test_shell.py` 会把 PATH 里的 pwsh 剥干净再跑一遍，锁的就是这条。
 
 临时脚本放在 `data\tmp\shell-<pid>-<n>.ps1`，跑完就删；启动时顺手清一天前的残留。
 嫌常驻有副作用（比如要绝对干净的环境），设环境变量 `AGENT_SHELL_EPHEMERAL=1` 就退回

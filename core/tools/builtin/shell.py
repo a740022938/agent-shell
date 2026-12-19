@@ -11,6 +11,7 @@ import atexit
 import io
 import itertools
 import os
+import shutil
 import subprocess
 import threading
 import time
@@ -29,11 +30,54 @@ def _ephemeral() -> bool:
     return os.environ.get("AGENT_SHELL_EPHEMERAL") == "1"
 
 
+def _pick_shell(cands) -> str:
+    """从候选里挑第一个真实存在的；都不在就退到系统自带的 Windows PowerShell 5.1。
+
+    单独抽出来是为了能测：真机上「PATH 里没有 pwsh」不是假设，是现状。
+    """
+    for c in cands:
+        c = str(c or "").strip()
+        if not c:
+            continue
+        try:
+            if os.path.exists(c):
+                return c
+            if os.sep not in c and shutil.which(c):
+                return shutil.which(c)
+        except OSError:
+            continue
+    return str(Path(os.environ.get("SystemRoot", r"C:\Windows"))
+               / "System32" / "WindowsPowerShell" / "v1.0" / "powershell.exe")
+
+
+def _shell_exe() -> str:
+    """PowerShell 解释器：配置 > 项目自带 > PATH > 常见安装位 > 系统自带 5.1。
+
+    为什么不能只写 "pwsh"：本机没装 PowerShell 7，PATH 里只有
+    WindowsPowerShell\\v1.0。直接写 "pwsh" 时 Popen 抛 FileNotFoundError
+    [WinError 2]，模型只看见「系统找不到指定的文件」，猜不透是 shell 本身
+    没找到——真机里它连试 echo hello / cmd /c reg add 三条，白烧了 3 步才放弃。
+    """
+    cands = []
+    try:
+        cands.append(config.load().get("shell_exe"))
+    except Exception:
+        pass
+    cands.append(str(config.ROOT / "runtime" / "pwsh" / "pwsh.exe"))
+    cands.append("pwsh")
+    cands.append(r"C:\Program Files\PowerShell\7\pwsh.exe")
+    la = os.environ.get("LOCALAPPDATA")
+    if la:
+        cands.append(str(Path(la) / "Microsoft" / "WindowsApps" / "pwsh.exe"))
+    return _pick_shell(cands)
+
+
 class _Session:
     """一条常驻 pwsh。stdout 由读线程收进缓冲区，主线程等标记行出现。"""
 
     def __init__(self):
         self.lock = threading.RLock()
+        self.exe = _shell_exe()
         self.p = None
         self.out = None
         self.buf = []
@@ -44,15 +88,19 @@ class _Session:
     # ---- 进程 / 线程 ----
 
     def _start(self):
-        self.p = subprocess.Popen(
-            ["pwsh", "-NoProfile", "-NonInteractive", "-Command", "-"],
-            cwd=str(registry.WORK_DIR),
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,          # 终端里 stderr 也是混着看的
-            bufsize=0,                         # 二进制自己管编码，见 _write / _read
-            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-        )
+        try:
+            self.p = subprocess.Popen(
+                [self.exe, "-NoProfile", "-NonInteractive", "-Command", "-"],
+                cwd=str(registry.WORK_DIR),
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,          # 终端里 stderr 也是混着看的
+                bufsize=0,                         # 二进制自己管编码，见 _write / _read
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+        except (FileNotFoundError, OSError) as e:
+            self.p = None
+            raise RuntimeError(f"找不到 PowerShell 解释器（{self.exe}）：{e}") from None
         # 输出侧统一按 UTF-8 读；pwsh 那一头用 OutputEncoding 钉死成 UTF-8
         self.out = io.TextIOWrapper(self.p.stdout, encoding="utf-8",
                                    errors="replace", newline="")
@@ -247,16 +295,20 @@ atexit.register(_shutdown)
 
 def _run_once(command: str, timeout: int) -> str:
     """老路子：每条一个新进程。干净、互不影响，但 cd 和变量留不下来。"""
-    p = subprocess.run(
-        ["pwsh", "-NoProfile", "-NonInteractive", "-Command", command],
-        cwd=str(registry.WORK_DIR),
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        timeout=timeout,
-        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-    )
+    exe = _shell_exe()
+    try:
+        p = subprocess.run(
+            [exe, "-NoProfile", "-NonInteractive", "-Command", command],
+            cwd=str(registry.WORK_DIR),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=timeout,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+    except (FileNotFoundError, OSError) as e:
+        return f"起不了 shell（{exe}）：{e}"
     out = p.stdout or ""
     if p.stderr:
         out += "\n[stderr]\n" + p.stderr
@@ -285,10 +337,13 @@ def _run_once(command: str, timeout: int) -> str:
     group="shell",
 )
 def run_shell(command: str, timeout: int = 120, reset: bool = False) -> str:
-    if _ephemeral():
-        return _run_once(command, timeout)
-    s = _session()
-    if reset:
-        with s.lock:
-            s.restart()
-    return s.run(command, timeout)
+    try:
+        if _ephemeral():
+            return _run_once(command, timeout)
+        s = _session()
+        if reset:
+            with s.lock:
+                s.restart()
+        return s.run(command, timeout)
+    except RuntimeError as e:
+        return f"起不了 shell：{e}"
