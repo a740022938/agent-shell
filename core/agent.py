@@ -13,7 +13,8 @@ import re
 import threading
 import time
 
-from . import attach, config, context, events, handoff, ocr, tools, verify
+from . import (attach, config, context, events, handoff, journal, ocr, tools,
+               verify)
 from .client import LLMClient
 from .logging import log
 from .session import Session
@@ -188,6 +189,59 @@ class Agent:
     def reset(self) -> None:
         self.session.clear()
 
+    def _pickup(self) -> dict:
+        """这一轮是不是从断点接上的。
+
+        能接的前提都在 journal.usable 里：会话没变长、最后一条还是当初那句 user。
+        对不上就说明那一轮其实已经答完了（或者用户改了问题、点了重试），
+        旧账直接扔——串线的危害比不续大得多。
+
+        自动接是有上限的（journal.MAX_AUTO）：接不动多半是模型自己卡死，
+        无限自动续只会把电费烧在一个坏循环上。
+        """
+        rec = journal.load(self.session.id)
+        if not rec:
+            return {}
+        if not journal.usable(rec, self.session):
+            journal.clear(self.session.id)
+            return {}
+        n = int(rec.get("resumes") or 0)
+        if n >= journal.MAX_AUTO:
+            journal.clear(self.session.id)
+            log(f"这一轮已经自动接过 {n} 次，不再硬接")
+            self.emit({"type": events.STATUS,
+                       "text": f"上次那轮接过 {n} 次还没跑完，不再自动接（可以重新发一次）"})
+            return {}
+        rec["resumes"] = n + 1
+        log(f"接着上次的断点跑：{journal.summary(rec)}")
+        self.emit({"type": events.STATUS,
+                   "text": f"接着上次的断点 · {journal.summary(rec)}"})
+        return rec
+
+    def _save(self, step: int, of: int, turn: list) -> None:
+        """把"走到哪了"落到盘上。正常收工由 _finish 删掉。"""
+        try:
+            msgs = self.session.messages
+            last_user = ""
+            for m in reversed(msgs):
+                if m.get("role") == "user":
+                    last_user = (m.get("content") or "").strip()
+                    break
+            journal.save(self.session.id, {
+                "step": step,
+                "of": of,
+                "turn": turn,
+                "artifacts": self._artifacts,
+                "fails": self._fails,
+                "verifies": self._verifies,
+                "answered": len(msgs),
+                "user_text": last_user,
+                "resumes": int(getattr(self, "_resumes", 0)),
+                "started": getattr(self, "_started", time.time()),
+            })
+        except Exception as e:      # 记进度失败不该把任务带下水
+            log(f"断点落盘失败：{e}")
+
     # ---------- 主循环 ----------
 
     def run(self) -> None:
@@ -228,7 +282,23 @@ class Agent:
         # note 是留给用户看的历史证据（自检结论），不回灌模型——
         # 它不是对话内容，塞进上下文只会白烧 token
         history = [m for m in self.session.messages if m.get("role") != "note"]
-        turn = []                               # 本次任务内的工具往返
+
+        # 断点续跑：上次没跑完的那一轮，把已经跑完的工具往返原样接回来。
+        # 接回来的都是"已成事实"，不重放——write_file 不会写两遍，run_shell 不会跑两遍。
+        pick = self._pickup()
+        turn = list(pick.get("turn") or [])     # 本次任务内的工具往返
+        step0 = int(pick.get("step") or 0)
+        self._resumes = int(pick.get("resumes") or 0)
+        self._started = pick.get("started") or time.time()
+        if pick:
+            self._artifacts = list(pick.get("artifacts") or [])
+            self._fails = dict(pick.get("fails") or {})
+            self._verifies = int(pick.get("verifies") or 0)
+            if step0 >= max_steps:              # 上次卡在上限边上，给它两步收尾
+                max_steps = step0 + 2
+            line = f"接上上次的断点 · {journal.summary(pick)}"
+            self.session.add_note(line)         # 人和将来的自己都能看见这一轮是接的
+            self.emit({"type": events.NOTE, "ok": True, "text": line})
 
         # 这个模型能不能看图，也看配置，别把图硬塞给睁眼瞎的模型白烧 token
         self.can_see = bool(self.caps.get("vision", False))
@@ -261,7 +331,7 @@ class Agent:
 
         treg.ASK_HANDLER = self._ask_user
         try:
-            for step in range(1, max_steps + 1):
+            for step in range(step0 + 1, max_steps + 1):
                 if self._stop:
                     self._finish("已停止")
                     return
@@ -337,6 +407,8 @@ class Agent:
                     )
                     if imgs:
                         turn.append(self._image_turn(imgs, step))
+                    # 每跑完一个工具就记一笔：正好在这儿被拔电，回来还能接着走
+                    self._save(step, max_steps, turn)
 
             self._finish(f"已达步数上限 {max_steps}，停在这里")
         finally:
@@ -522,4 +594,10 @@ class Agent:
         return "用户选择了：" + "；".join(picks)
 
     def _finish(self, reason: str) -> None:
+        """收工。走到这儿说明这一轮有了结论（答完、停了、到上限），断点账要销掉——
+        留着它，下次开机会拿旧账去套新问题。"""
+        try:
+            journal.clear(self.session.id)
+        except Exception:
+            pass
         self.emit({"type": events.DONE, "reason": reason})

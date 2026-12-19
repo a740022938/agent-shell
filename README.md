@@ -1625,6 +1625,68 @@ csv 里 2026-12 的金额答对：是　页面认到上传的文件名：是
 现在改成"贴底一段时间"（0 / 200 / 700 毫秒各跟一次，1.6 秒后把手交还给你），
 内容还在长高就跟到不长为止。顺带把提示行高度按真实折行算死——换行的 QLabel 交给布局，会被压成一行甚至 0 高。
 
+## 挂了能接着跑：断点续跑
+
+跑到一半被关掉、崩掉、断电——重开软件，它会**从断的地方接着走**，做完的工具**不会再跑一遍**。
+
+为什么"不重放"是硬要求：Agent 干的活多半有副作用。`write_file` 重跑顶多覆盖一次，但 `run_shell` 里一句
+`git push`、往报表里追加一行、批量改一百个文件名，重跑就是事故。所以账本记的不是"重来"，是**接着走**。
+
+### 账落在哪
+
+`data\runs\<会话id>.json`，每跑完一个工具落一次盘：
+
+```json
+{
+  "turn": ["assistant", "tool", "assistant", "tool"],
+  "step": 2, "of": 8, "answered": 4,
+  "artifacts": [{"tool": "write_file", "path": "Z2.txt"}]
+}
+```
+
+- `turn` 是**已经发生的那几轮**，接上时原样塞回上下文，模型自己看得见"我干过什么"
+- `step` 是**下一个该跑的步号**，循环从 `step+1` 起，不是从 1
+- `artifacts` 是自检账本，跟着一起恢复——上一轮写的文件这轮收尾照样核（真机里就核到了上一轮的 Z2.txt）
+- 落盘走临时文件 + `os.replace` 原子替换，断电不会留下半截 JSON
+
+### 什么时候敢接
+
+`journal.usable()` 四道关，任一不过就**作废删掉**：
+
+1. `turn` 非空
+2. `answered == len(session.messages)`（会话没被别人动过）
+3. 跳过尾部 note 后，最后一条发言必须是 `user`
+4. 那句 user 的话与账本里记的**逐字一致**
+
+第 3、4 条是防串线：同一份会话被重新问了一句别的，旧账绝对不能接——**接错线的危害比不续大得多**。
+第 3 条里"跳过尾部 note"是后来补的洞：接上时会写一条 note，它排在 user 后面；
+不跳过的话，接上之后再崩一次就永远接不上了。
+
+还有一条同等重要：**模型异常分支不清账**。`except` 里只报错、不调 `_finish()`，账才留得下来——
+这就是可续的前提。反之走到收工说明这轮有结论了，账必须销，否则下次重开会莫名其妙"接上"一个早干完的活。
+
+同一个会话连续自动接 `MAX_AUTO = 3` 次还崩，就不再接了，清账并提示：无限自动重试只会把同一个坑踩烂。
+
+### 真机两次
+
+**一、真杀进程。** 派"建 C1–C5 五个文件"，7 秒后 `Stop-Process -Force`。账留下 `step: 2 of 8`；
+重开后界面确实接上了（提示 + 状态栏），但 8B 自己把 8 步耗光 → 「已达步数上限 8，停在这里」。
+机制对，模型效率是另一回事。
+
+**二、造场景（决定性证据）。** 造会话 + 账本（`step 1 of 8`，`turn` 里是已经成功的 `write_file Z2.txt`），
+磁盘上真写 `D:\agent-work\Z2.txt`，然后重启：
+
+```
+│ 接上上次的断点 · 停在 第 1/8 步，已经跑完 1 个工具
+已完成。
+│ 自检通过 · Z2.txt 2 字，首行「二号」 · Z1.txt 2 字，首行「一号」
+```
+
+工具流水里**只有一次 `write_file`**（写 Z1）——Z2 没被重放；自检却把两轮的文件都核了。
+这就是"接着走"该长的样子。
+
+不想要就 `config.json` 里 `"resume_auto": false`，账留着不自动接。
+
 ## 拦得住：危险操作要你点头
 
 `run_shell` 这类执行类工具真正执行**之前**会弹窗，把命令原文摆出来：
@@ -1808,6 +1870,22 @@ csv 里 2026-12 的金额答对：是　页面认到上传的文件名：是
 
 ## 自检
 
+整个本地组一条命令跑完（**不碰云端、不花一分钱**）：
+
+```
+pwsh -File tests\regress.ps1            # 43 个脚本，约 70 秒，末行给"全绿"
+pwsh -File tests\regress.ps1 -Only resume,verify   # 只跑指定的几个
+pwsh -File tests\regress.ps1 -Cloud    # 连 *_deepseek* / *_restore_live 一起跑（会烧线上余额，想清楚再敲）
+```
+
+会连云端、会烧 token 的那 5 个脚本写在脚本里的跳过名单里。以前这份名单只存在人脑子里，
+漏过一次——一晚上把余额烧掉一截。现在机器替你记。
+
+判定只看两个硬信号：进程退出码、明确的 `FAIL n`（n>0）。不看 "Traceback" 字样——
+`test_browser.py` 专门测异常分支，正文里本来就打印堆栈。
+
+单独跑某一个：
+
 ```
 venv\Scripts\python.exe tests\smoke_ui.py          # 工具加载 + 窗口构建
 venv\Scripts\python.exe tests\test_composer.py     # 输入区：Enter/Shift+Enter/两个开关，13 项
@@ -1839,6 +1917,7 @@ venv\Scripts\python.exe tests\test_llamasrv.py     # 本地服务档位：拼命
 venv\Scripts\python.exe tests\test_handoff.py      # 撞墙换手：认错 / 不乱认 / 计数升级 / 成功清账，28 项
 venv\Scripts\python.exe tests\test_verify.py       # 收尾自检：核对与误判 / 空账本不吹牛 / 叫回来补，34 项
 venv\Scripts\python.exe tests\test_notes.py        # 自检留痕：note 存读 / 不回灌 / 历史重绘 / 贴底，25 项
+venv\Scripts\python.exe tests\test_resume.py       # 断点续跑：账存读销 / 七种作废判定 / 断电不重放 / 接上再崩 / 上限，29 项
 venv\Scripts\python.exe tests\test_caps.py         # 能力标记 / 不支持工具时不发 tools / 探测，27 项
 venv\Scripts\python.exe tests\test_discover.py     # 一键接管：清单 / 窗口取证 / 工具实测，26 项
 venv\Scripts\python.exe tests\test_attach.py       # 看图通道：仓库 / 估算 / 存档 / 界面收发，43 项

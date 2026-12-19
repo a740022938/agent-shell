@@ -1,0 +1,90 @@
+# 本地回归：一条命令把该跑的都跑一遍。
+#
+#   .\tests\regress.ps1            只跑本地组（不花一分钱、不联网）
+#   .\tests\regress.ps1 -Cloud     连云端脚本一起跑（会消耗线上余额，想清楚再敲）
+#   .\tests\regress.ps1 -Only resume,verify    只跑某几个（按文件名匹配）
+#
+# 为什么要有这个：跳过名单写在人脑子里，迟早漏。漏一个云端脚本，
+# 一晚上就把线上余额烧掉一截（真发生过）。名单写进脚本，机器替你记。
+param(
+    [switch]$Cloud,
+    [string[]]$Only = @()
+)
+
+$ErrorActionPreference = "Stop"
+$root = Split-Path -Parent $PSScriptRoot
+Set-Location $root
+
+try {
+    [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+    $OutputEncoding = [System.Text.Encoding]::UTF8
+} catch { }
+
+$py = Join-Path $root "venv\Scripts\python.exe"
+if (-not (Test-Path $py)) {
+    Write-Host "找不到 venv，先把环境装好：$py" -ForegroundColor Red
+    exit 2
+}
+
+# 会连云端、会烧 token 的，默认一律不碰
+$cloudScripts = @(
+    "test_deepseek.py",
+    "test_deepseek_plan.py",
+    "test_deepseek_tools.py",
+    "test_deepseek_thinking.py",
+    "test_restore_live.py"
+)
+
+# -Only 允许 "resume,verify" 这种写法
+$picks = @()
+foreach ($o in $Only) {
+    $picks += ($o -split "," | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+}
+
+$files = @(Get-ChildItem (Join-Path $root "tests") -Filter "test_*.py" | Sort-Object Name)
+if (-not $Cloud) {
+    $files = @($files | Where-Object { $cloudScripts -notcontains $_.Name })
+}
+if ($picks.Count -gt 0) {
+    $files = @($files | Where-Object {
+        $n = $_.Name
+        @($picks | Where-Object { $n -like "*$_*" }).Count -gt 0
+    })
+}
+
+Write-Host ""
+Write-Host "本地回归：$($files.Count) 个脚本" -ForegroundColor Cyan
+if ($Cloud) { Write-Host "  · -Cloud 已开：会连云端，会花钱" -ForegroundColor Yellow }
+Write-Host ""
+
+$bad = @()
+$t0 = Get-Date
+foreach ($f in $files) {
+    $out = & $py -X utf8 $f.FullName 2>&1
+    $code = $LASTEXITCODE
+    $txt = ($out -join "`n")
+    $tail = (@($out) | Where-Object { "$_".Trim() } | Select-Object -Last 1)
+
+    $n = [regex]::Match($txt, "FAIL\s*(\d+)")
+    # 只看两个硬信号：进程退出码、明确的 FAIL 计数。
+    # 别拿 "Traceback" 当失败依据——有脚本专门测异常分支，正文里就会打印堆栈
+    # （test_browser.py 就是），真崩了进程必然非 0 退出，跑不掉。
+    $failed = ($code -ne 0) -or ($n.Success -and [int]$n.Groups[1].Value -gt 0)
+
+    if ($failed) {
+        $bad += $f.Name
+        Write-Host ("  FAIL  {0}  {1}" -f $f.Name, $tail) -ForegroundColor Red
+    } else {
+        Write-Host ("  ok    {0}  {1}" -f $f.Name, $tail) -ForegroundColor DarkGray
+    }
+}
+
+$sec = [int]((Get-Date) - $t0).TotalSeconds
+Write-Host ""
+if ($bad.Count -eq 0) {
+    Write-Host "全绿：$($files.Count) 个脚本，用时 ${sec}s" -ForegroundColor Green
+    exit 0
+}
+Write-Host "有失败（$($bad.Count) 个，用时 ${sec}s）：" -ForegroundColor Red
+$bad | ForEach-Object { Write-Host "  - $_" -ForegroundColor Red }
+exit 1

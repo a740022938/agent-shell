@@ -16,9 +16,10 @@ from PySide6.QtWidgets import (
     QVBoxLayout, QWidget,
 )
 
-from core import (attach, config, context, events, flows, jobs, llamasrv, mcp,
-                  ocr, searxng, store, tools)
+from core import (attach, config, context, events, flows, jobs, journal,
+                  llamasrv, mcp, ocr, searxng, store, tools)
 from core.agent import Agent
+from core.logging import log
 from core.session import Session
 from ui import theme
 from ui.dialogs.approval import build as build_approval
@@ -132,6 +133,10 @@ class MainWindow(QMainWindow):
         # MCP：拉 server 进程也要时间，同样丢后台，拉完再刷工具面板
         self.mcp_ready.connect(self._on_mcp_ready)
         QTimer.singleShot(400, self._warm_mcp)
+
+        # 断点续跑：开机先看一眼上次有没有跑了一半的一轮。
+        # 等一会儿再查——工具得先注册齐、本地服务也得有时间起来
+        QTimer.singleShot(3000, self._pickup_run)
 
         # 后台任务：定时跑流程 / 盯窗口。跑在独立线程，有结果 emit 回来插一条提示
         self.job_done.connect(self._on_job_done)
@@ -926,6 +931,10 @@ class MainWindow(QMainWindow):
 
         self.agent.add_user(text, images)
         self._save_session()        # 先落盘，模型那边挂了提问也不丢
+        self._spawn_worker()
+
+    def _spawn_worker(self) -> None:
+        """起一个执行线程跑 agent.run()。发新消息和断点续跑共用这一段。"""
         self.worker = AgentWorker(self.agent, self)
         self.agent.emit = self.worker.event.emit
         self.worker.event.connect(self._on_event)
@@ -934,6 +943,30 @@ class MainWindow(QMainWindow):
 
         self.send_btn.setEnabled(False)
         self.stop_btn.setEnabled(True)
+
+    def _pickup_run(self) -> None:
+        """开机时看看有没有没跑完的一轮，有就接着跑。
+
+        这是"能放手"的那一半：夜里跑长任务，程序被关掉/崩了/机器睡了，
+        第二天打开它自己接着干，而不是让你重发一遍——重发一遍对
+        run_shell 这类有副作用的工具是有风险的（删两次、发两遍）。
+        """
+        if self._busy():
+            return
+        if not (self.cfg.get("resume_auto", True)):
+            return
+        rec = journal.load(self.agent.session.id)
+        if not journal.usable(rec, self.agent.session):
+            journal.clear(self.agent.session.id)     # 对不上就扔掉，别拿旧账套新问题
+            return
+
+        log(f"开机接上断点：{journal.summary(rec)}")
+        # 提示由 agent 那边发（NOTE 事件），它还会同时记进会话；
+        # 这里不再自己加一条，免得屏幕上出现两行一模一样的话
+        self.flow.reset()
+        self.flow_panel.set_badge("")
+        self._call_count = 0
+        self._spawn_worker()
 
     def _cut_from_user(self, text: str):
         """把这个用户回合（含之后的回复）从会话里砍掉，返回 (位置, 那轮的图)。"""
