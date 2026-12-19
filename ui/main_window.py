@@ -247,26 +247,36 @@ class MainWindow(QMainWindow):
         old = served.get(base)
         served[base] = text
         self._served = served
-        if old != text:
-            self._refresh_status()
-
-    def _model_text(self) -> str:
-        """界面上那行模型名：配置写的 + 服务端真跑的。
-
-        两者对不上时必须写出来。否则用户在启动器里换了档、界面还挂着
-        "Q4 主力"，看到的人（包括模型自己复盘时）全跟着错——这一轮就是
-        这么误判的：真跑 IQ2_XS，界面写着 Q4。
-        """
+        if old == text:
+            return
+        self._refresh_status()
+        # 对不上时提一句就够——模型名那一行不掺探测结果，跟设置走
         p = self._active()
-        base = f"{p['label']} / {config.short_model(p['model'])}"
+        name = f"{p['label']} / {config.short_model(p['model'])}"
+        if text and str(p.get("base_url") or "") == base \
+                and not discover.same_quant(name, text.split(" · ")[0]):
+            self.composer_hint.setText(f"服务端实跑 {text}（和设置里的档不一致）")
+
+    def _served_text(self) -> str:
+        """服务端自述：量化档 / 窗口 / 有没有视觉。云端没有这一套，不探。"""
+        p = self._active()
+        if not self._is_local(p):
+            return "云端 API（不探测）"
         served = (getattr(self, "_served", None) or {}).get(
             str(p.get("base_url") or ""))
-        if not served:
-            return base
-        quant = served.split(" · ")[0]
-        if not discover.same_quant(base, quant):
-            return f"{base}　⚠ 实跑 {served}"
-        return base
+        return served or "—"
+
+    def _model_text(self) -> str:
+        """界面上那行模型名：就是设置里写的那个，只多标一下跑在哪。
+
+        用户拍板：以后换什么模型都可能，界面别自己改口径——名字跟着设置走。
+        「本地 / 云端」按 base_url 自动认，不靠人填；label 里已经写着的就不重复标。
+        服务端真跑什么，单独放「运行信息 → 服务端」那一行，不往名字里掺。
+        """
+        p = self._active()
+        name = f"{p['label']} / {config.short_model(p['model'])}"
+        where = "本地" if self._is_local(p) else "云端"
+        return name if where in str(p.get("label") or "") else f"[{where}] {name}"
 
     # ---------- 配置 ----------
 
@@ -719,6 +729,7 @@ class MainWindow(QMainWindow):
             tool_txt = "不可用（该模型不支持工具调用）"
         self.info.update_info({
             "模型": self._model_text(),
+            "服务端": self._served_text(),
             "工作目录": str(tools.WORK_DIR),
             "认字": ocr.status(),
             "消息": f"{len(self.agent.session.messages)} 条",

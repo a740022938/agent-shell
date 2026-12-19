@@ -1,7 +1,7 @@
 """运行信息面板：一眼看到「现在连的是谁、在哪干活、跑了多少」。"""
 from PySide6.QtWidgets import QFormLayout, QLabel, QVBoxLayout, QWidget
 
-FIELDS = ("模型", "工作目录", "认字", "消息", "Token", "上下文", "工具", "任务", "配色")
+FIELDS = ("模型", "服务端", "工作目录", "认字", "消息", "Token", "上下文", "工具", "任务", "配色")
 
 
 class InfoPanel(QWidget):
