@@ -22,6 +22,7 @@ UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) agent-shell/0.1"
 FETCH_MAX_BYTES = 3_000_000        # 单页最多读 3MB，超了就是下载不是读网页
 FETCH_CHARS = 6000                 # 默认给模型多少字正文
 FETCH_CHARS_MAX = 20000
+MIN_SEG = 30                       # 短于这个字数的段，并进上一段再打分
 
 
 def _endpoint() -> str:
@@ -262,21 +263,106 @@ def _fetch(url: str) -> tuple:
     return title, body, "；".join(note), ctype
 
 
+def _terms(q: str) -> list:
+    """把问题拆成要找的词：英文/数字按整词，中文按二字切。
+
+    不引分词库：中文二字组对「价格」「续航」「保修」这类关键词足够，
+    多切一点只会多几个 0 分项，不会把路走歪。
+    """
+    q = (q or "").lower()
+    words = re.findall(r"[a-z0-9_]+", q)
+    zh = "".join(re.findall(r"[\u4e00-\u9fff]", q))
+    grams = [zh[i:i + 2] for i in range(len(zh) - 1)]
+    seen, out = set(), []
+    for t in words + grams:
+        if t and t not in seen:
+            seen.add(t)
+            out.append(t)
+    return out
+
+
+def _segments(body: str) -> list:
+    """切段：优先按空行，没有空行就按行。
+
+    只有**过短的段**才贴到上一段（网页正文常被 <p> 切得稀碎，一段三五个字，
+    单独拎出来读不懂也打不准分）。正常长度的段必须各自独立——合并得越狠，
+    一段里混进的不相干内容越多，摘出来就越像根本没筛过。
+    """
+    raw = re.split(r"\n\s*\n", body) if "\n\n" in body else body.splitlines()
+    segs, buf = [], ""
+    for s in (x.strip() for x in raw):
+        if not s:
+            continue
+        if len(s) < MIN_SEG:
+            buf = (buf + "\n" + s) if buf else s
+            continue
+        if buf:
+            segs.append(buf)
+            buf = ""
+        segs.append(s)
+    if buf:
+        segs.append(buf)
+    return segs
+
+
+def _pick(body: str, query: str, limit: int) -> tuple:
+    """按问题挑相关段落，返回 (拼好的文本, 段数)。
+
+    打分故意做得土：命中次数 ÷ 段长平方根。除以长度是必须的——
+    不除的话最长的那个段落几乎总赢，因为它字多、撞词的机会也多，
+    最后摘出来还是一大坨不相干的东西，等于没筛。
+    """
+    terms = _terms(query)
+    segs = _segments(body)
+    if not terms or not segs:
+        return "", 0
+    scored = []
+    for i, s in enumerate(segs):
+        low = s.lower()
+        hit = sum(low.count(t) for t in terms)
+        if not hit:
+            continue
+        score = hit / (len(s) ** 0.5)
+        if i < len(segs) * 0.3:
+            score *= 1.15                 # 靠前的段落通常更切题
+        scored.append((score, i))
+    if not scored:
+        return "", 0
+    scored.sort(reverse=True)
+
+    keep, used = set(), 0
+    for _, i in scored:
+        # 装不下就停：宁可少给一段，也别为了「填满预算」硬塞一个八倍长的段，
+        # 那一段里九成是不相干的话，等于把刚筛掉的东西又请回来
+        if keep and used + len(segs[i]) > limit:
+            break
+        keep.add(i)
+        used += len(segs[i])
+    parts = [f"〔第 {i + 1} 段〕\n{segs[i]}" for i in sorted(keep)]
+    return "\n\n".join(parts)[:limit], len(keep)
+
+
 @tool(
     "fetch_page",
     "打开一个网页，把正文读成纯文本。搜索只给摘要，需要细节、原文、数据、"
-    "代码或完整段落时用它。一个链接一次，读完再决定要不要读下一页。",
+    "代码或完整段落时用它。一个链接一次，读完再决定要不要读下一页。"
+    "长页面别整篇读：把你要找的东西写进 query，它只把相关那几段摘给你。",
     {
         "type": "object",
         "properties": {
             "url": {"type": "string", "description": "http/https 链接，一般来自 web_search 的结果"},
+            "query": {
+                "type": "string",
+                "description": "要找什么（几个关键词就行，如「价格和保修」）。"
+                               "给了就按相关度摘段、不再从头截；长页面优先用它",
+            },
             "max_chars": {
                 "type": "integer",
                 "description": f"最多返回多少字，默认 {FETCH_CHARS}，上限 {FETCH_CHARS_MAX}",
             },
             "offset": {
                 "type": "integer",
-                "description": "从第几个字开始读，用来接着看下一段（默认 0）",
+                "description": "从第几个字开始读，用来接着看下一段（默认 0；用了 query 就不看它）",
             },
         },
         "required": ["url"],
@@ -284,7 +370,8 @@ def _fetch(url: str) -> tuple:
     group="web",
     mode="read",
 )
-def fetch_page(url: str, max_chars: int = FETCH_CHARS, offset: int = 0) -> str:
+def fetch_page(url: str, max_chars: int = FETCH_CHARS, offset: int = 0,
+               query: str = "") -> str:
     url = (url or "").strip()
     if not url:
         return "链接是空的。"
@@ -318,12 +405,26 @@ def fetch_page(url: str, max_chars: int = FETCH_CHARS, offset: int = 0) -> str:
                 "这类页面通常是 JS 渲染出来的（前端框架画的），或者要登录才给内容。"
                 "换个来源，或者用搜索摘要先顶上。")
 
-    chunk = body[start:start + limit]
-    more = total - (start + len(chunk))
     head = f"《{title}》\n{url}"
     if note:
         head += f"\n（{note}）"
-    head += f"\n（正文共 {total} 字，这次给 {start + 1}–{start + len(chunk)} 字）"
+
+    # 按问题摘段：给了 query 就不从头截，只挑相关的那几段。
+    # 一页两万字整篇塞进去，一问一答就把上下文吃掉一大截，而且大半是导航和广告。
+    q = (query or "").strip()
+    if q:
+        picked, n = _pick(body, q, limit)
+        if n:
+            return (f"{head}\n（全文 {total} 字；按「{q}」挑了 {n} 段，{len(picked)} 字）"
+                    f"\n\n{picked}")
+        miss = (f"\n（全文 {total} 字；没找到和「{q}」相关的段落，给的是开头——"
+                f"换个说法再摘，或者用 offset 往后翻）")
+    else:
+        miss = ""
+
+    chunk = body[start:start + limit]
+    more = total - (start + len(chunk))
+    head += f"\n（正文共 {total} 字，这次给 {start + 1}–{start + len(chunk)} 字）" + miss
 
     # 很多站点的菜单不在 <nav> 里，而是几个 div。特征：开头一堆特别短的行
     first = body[start:start + 600].splitlines()[:15]
