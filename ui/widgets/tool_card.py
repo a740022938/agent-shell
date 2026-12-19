@@ -19,6 +19,7 @@ from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QVBoxLayout
 
 from core import hits as hitparse
+from core import toolnames
 from core import wrote as wrotecard
 from ui import theme
 
@@ -26,6 +27,32 @@ from ui import theme
 # 不开 setOpenExternalLinks——那样 file:// 会用默认程序把文件本身打开，
 # 而这里要的是「带我去看看东西在哪」。
 FILE_TOOLS = ("write_file", "restore_file")
+
+# 参数行能放多少字。面板只有三百来像素宽，一行放不下多少，超了宁可省略——
+# 流水是拿来扫的，一行一条才扫得动；想看全的悬停一下有 tooltip。
+ARG_CHARS = 44
+
+
+def brief(args: dict) -> str:
+    """把入参压成一行人话。
+
+    JSON 原文（`{"path": "D:\\\\a"}`）在窄面板里既占地方又难读，双反斜杠和花括号
+    全是给人添堵的。规矩：挑一个「要看的东西」当主值（路径 / 网址 / 查询词 / 命令），
+    其余压成「另 N 项」——想看全的悬停有 tooltip。
+    """
+    if not args:
+        return ""
+
+    def plain(v) -> str:
+        s = v if isinstance(v, str) else json.dumps(v, ensure_ascii=False)
+        return " ".join(str(s).split())
+
+    keys = list(args)
+    extra = f"　另 {len(keys) - 1} 项" if len(keys) > 1 else ""
+    for k in keys:
+        if k.lower() in ("path", "url", "query", "command", "cmd"):
+            return plain(args[k]) + extra
+    return plain(args[keys[0]]) + extra
 
 
 class ToolCard(QFrame):
@@ -43,27 +70,30 @@ class ToolCard(QFrame):
         root.setSpacing(4)
 
         head = QHBoxLayout()
-        head.setSpacing(8)
+        head.setSpacing(7)
         self.dot = QLabel("●")
-        self.dot.setFixedWidth(12)
+        self.dot.setFixedWidth(11)
 
         self.title = QLabel(name)
-        self.title.setStyleSheet("font-weight:600;")
+        self.title.setTextFormat(Qt.RichText)
 
         self.meta = QLabel("运行中…")
 
         head.addWidget(self.dot)
-        head.addWidget(self.title)
-        head.addStretch(1)
+        head.addWidget(self.title, 1)
         head.addWidget(self.meta)
         root.addLayout(head)
 
-        line = json.dumps(args or {}, ensure_ascii=False)
-        if len(line) > 80:
-            line = line[:80] + "…"
-        self.args_label = QLabel(line)
-        self.args_label.setStyleSheet("font-size:12px;")
-        self.args_label.setWordWrap(True)
+        line = brief(args)
+        self.args_label = QLabel("")
+        self.args_label.setWordWrap(False)          # 一行一条，流水才扫得动
+        if line:
+            if len(line) > ARG_CHARS:
+                line = line[:ARG_CHARS] + "…"
+            self.args_label.setText(line)
+            self.args_label.setToolTip(json.dumps(args or {}, ensure_ascii=False, indent=2))
+        else:
+            self.args_label.hide()
         root.addWidget(self.args_label)
 
         self.body = QLabel("")
@@ -76,6 +106,29 @@ class ToolCard(QFrame):
 
         self.restyle()
 
+    def _head(self) -> None:
+        """标题：中文名当主角，英文 id 退成旁边的小灰字。
+
+        模型和日志里认的是英文名，排错时要对得上，所以不能干脆抹掉；
+        但人扫流水的时候，一眼想看见的是「读文件」而不是 `read_file`。
+        这一步失败时名字跟着变红，一串流水里哪个环节出的事一眼能找到。
+        """
+        c = theme.colors()
+        short = toolnames.zh(self.tool_name)
+        tint = c["err"] if (self._state and not self._state[0]) else c["fg"]
+        if short and short != self.tool_name:
+            self.title.setText(
+                f'<span style="font-size:12px; font-weight:600; color:{tint};">'
+                f'{html.escape(short)}</span>'
+                f'<span style="font-size:11px; color:{c["muted"]};">'
+                f'&nbsp;&nbsp;·&nbsp;&nbsp;{html.escape(self.tool_name)}</span>'
+            )
+        else:
+            self.title.setText(
+                f'<span style="font-size:12px; font-weight:600; color:{tint};">'
+                f'{html.escape(self.tool_name)}</span>'
+            )
+
     def mousePressEvent(self, event):
         self._expanded = not self._expanded
         self.body.setVisible(self._expanded)
@@ -87,10 +140,10 @@ class ToolCard(QFrame):
 
     def restyle(self) -> None:
         c = theme.colors()
-        self.dot.setStyleSheet(f"color:{c['dot_idle']}; font-size:14px;")
-        self.title.setStyleSheet(f"font-weight:600; color:{c['fg']};")
-        self.meta.setStyleSheet(f"color:{c['muted']}; font-size:12px;")
-        self.args_label.setStyleSheet(f"color:{c['args']}; font-size:12px;")
+        self.dot.setStyleSheet(f"color:{c['dot_idle']}; font-size:13px;")
+        self.meta.setStyleSheet(f"color:{c['muted']}; font-size:11px;")
+        self.args_label.setStyleSheet(f"color:{c['args']}; font-size:11px;")
+        self._head()
         if self._state:
             self._paint()
         else:
@@ -101,11 +154,12 @@ class ToolCard(QFrame):
         ok, output, elapsed = self._state
 
         self.dot.setStyleSheet(
-            f"color:{c['ok'] if ok else c['err']}; font-size:14px;"
+            f"color:{c['ok'] if ok else c['err']}; font-size:13px;"
         )
         self.meta.setText(
             f"{elapsed:.2f}s" if elapsed < 60 else f"{elapsed / 60:.1f}min"
         )
+        self._head()                     # 失败时名字要跟着变红
 
         # 搜索结果：拆得出条目就画卡片，拆不出就往下走纯文本（不会更糟）
         if ok and self.tool_name == "web_search":
@@ -137,7 +191,7 @@ class ToolCard(QFrame):
         bg, fg = (c["ok_bg"], c["ok_fg"]) if ok else (c["err_bg"], c["err_fg"])
         self.body.setStyleSheet(
             f"color:{fg}; background:{bg}; border-radius:6px; padding:8px;"
-            "font-family:Consolas,'Cascadia Mono'; font-size:12px;"
+            "font-family:Consolas,'Cascadia Mono'; font-size:11px;"
         )
 
     def _cards_html(self, cards: list, c: dict) -> str:
