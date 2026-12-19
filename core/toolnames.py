@@ -21,6 +21,7 @@ ZH = {
     "read_file": "读文件",
     "write_file": "写文件",
     "restore_file": "回退文件",
+    "fs_batch": "批量整理",
     "update_plan": "更新计划",
     "run_shell": "跑命令",
     "run_python": "跑 Python",

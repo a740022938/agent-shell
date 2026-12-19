@@ -245,6 +245,7 @@ token 也按**固定 1024 一张**记，不看 base64 有多长——否则一�
 | `update_plan` | plan | 只读 | 把步骤清单和进度写给右侧「计划」面板 |
 | `write_file` | fs | 写 | 写文本，覆盖前自动备份原文 |
 | `restore_file` | fs | 写 | 从备份恢复某次原文 |
+| `fs_batch` | fs | 写 | 批量改名 / 按日期归档 / 复制一批文件：默认只出计划，动完能给退回清单 |
 | `run_shell` | shell | 执行 | 常驻 PowerShell 会话，`cd` / 变量都留着，默认禁用，标准档下每次要确认 |
 | `run_python` | code | 执行 | 跑一段 Python 或一个 `.py`，用的是项目自己的 venv，标准档下每次要确认 |
 | `web_search` | web | 只读 | 联网搜索，走本机自建的 SearXNG，见下一节 |
@@ -816,6 +817,67 @@ venv\Scripts\python.exe -m pip install winrt-Windows.Media.Ocr winrt-Windows.Gra
 
 **为什么坚持「读不了就说读不了」**：把二进制当文本塞给模型，它会把乱码当成文件内容去理解，
 然后一本正经地总结出不存在的信息——这种错查不出来，比直接报错糟得多。
+
+## 批量整理文件：改名 / 归档 / 复制
+
+读文件是一条路，改文件是另一条——而且改错了没有「撤销」按钮可按。
+所以 `fs_batch` 的默认行为是**只出计划，一个字节都不动**：
+
+```
+fs_batch(op="move", from_dir="D:\下载", pattern="IMG_*.jpg",
+         to_dir="D:\照片", to="{mtime:%Y-%m}/{name}")
+```
+
+```
+计划：move，D:\下载 里挑出 3 个文件，能动的 3 个
+目标目录：D:\照片
+  1. ✓ IMG_001.jpg → 2026-11\IMG_001.jpg
+  2. ✓ IMG_002.jpg → 2026-11\IMG_002.jpg
+  3. ✓ IMG_003.jpg → 2026-12\IMG_003.jpg
+
+这一步一个文件都没动。看计划没问题，就再调一次带 apply=true。
+```
+
+看清楚再加 `apply=true` 才真动，动完给一份**退回清单**：
+
+```
+动了：move，成 3 条，败 0 条，用时 0.0 秒
+目标目录：D:\照片
+  ✓ IMG_001.jpg → 2026-11\IMG_001.jpg
+  ...
+退回清单：D:\agent-shell\data\logs\fsbatch-20261219-161717.json
+（不满意就调 fs_batch(undo="...") 原路退回）
+```
+
+**三个动作**
+
+| op | 干什么 | 必填 |
+|---|---|---|
+| `rename` | 原地改名 | `to` |
+| `move` | 搬到 `to_dir` | `to_dir`，`to` 可不填（保留原名） |
+| `copy` | 复制到 `to_dir` | 同上 |
+
+**模板占位符**（写错会当场报错，不会把 `{stemm}` 原样写进几百个文件名里）
+
+- `{name}` 原名 / `{stem}` 去后缀 / `{ext}` 后缀（带点）
+- `{i}` 第几个（从 1 起）/ `{i:03}` → `007` / `{n}` 从 0 起 / `{total}`
+- `{mtime:%Y-%m}` 修改年月 / `{mtime:%Y-%m-%d}` 日期 / `{size}` 字节数
+- `{parent}` 上级目录名 / `{rel_parent}` 相对来源目录的子路径（递归搬移用）
+- **模板里可以带子目录**：`{mtime:%Y-%m}/{name}` 就是按年月归档；但不许用 `..` 往回跳
+
+**目标重名的三种处理**（`on_exists`）
+
+- `skip`（默认）：跳过并记在计划里，**不覆盖**
+- `rename`：自动改叫 `xxx(2).jpg`，批内两条撞同一个名字也会被拆开
+- `overwrite`：覆盖，但覆盖前先把目标文件备份到 `data\backups\`
+
+**退回是怎么做的**：每条成功操作都记进清单（原路径、目标路径）。`undo` 倒着撤，
+且不硬撤——原来位置又有东西了、搬走的文件不见了、复制出来的副本被改过，
+都只说明情况、不动手。宁可留给你处理，也不擅自覆盖。
+
+**为什么坚持「先出计划」**：测试里专门有一条钉死这个——出完计划，整个目录的
+「文件名 + 大小 + 修改时间」快照必须完全一样。这条挂了，这工具就不能给人用：
+批量改名搬移是唯一一类「错一次就找不回来」的操作，它必须先用「只说话不动手」证明自己看懂了。
 
 ## 跑 Python：干活的主力
 
@@ -1400,6 +1462,7 @@ venv\Scripts\python.exe tests\test_uia.py          # 控件树：挑控件的规
 venv\Scripts\python.exe tests\test_aim.py          # 点之前先核对：字挪了按字校准 / 找不到判失败 / loose 放宽，17 项
 venv\Scripts\python.exe tests\test_flows.py        # 流程存取 / 校验 / 固定下来的坐标 / 变量，34 项
 venv\Scripts\python.exe tests\test_batch.py        # 批量：参数从哪来 / 来源互斥 / 序号盖写 / 干跑 / 挂了怎么算 / 不许出假账，56 项
+venv\Scripts\python.exe tests\test_fsbatch.py      # 整理文件：计划不动盘 / 不覆盖同名 / 真动 / 退回去 / 不许复制后改过还删，64 项
 venv\Scripts\python.exe tests\test_heal.py         # 流程自愈：按字重定位 / 写回新位置 / 现场快照，22 项
 venv\Scripts\python.exe tests\test_jobs.py         # 定时任务：加删开关 / 到点才跑 / 盯着看变了没，周期与阈值
 venv\Scripts\python.exe tests\test_extra_roots.py  # 可访问目录：越界报错给出路 / 加了真能读写 / 完全档≠全盘 / 换主目录不冲掉额外，23 项
@@ -1481,6 +1544,10 @@ venv\Scripts\python.exe scripts\stress_save_as.py          # 另存为整条链�
   停 0.3 秒（`gap`），给上一条的窗口和对话框留时间关掉——调成 0 会在真机上撞车。
 - 批量第一条有时会明显偏慢：进程里第一次起常驻 PowerShell 会话 + 系统正忙时，
   实测出现过一次 70 秒（后续单跑三次都是 8 秒）。要稳定就先用一句 `run_shell("echo hi")` 预热。
+- `fs_batch` **没有「删除」这个动作**，是刻意不做的：删除最容易误伤，且退回代价最高。
+  真要删，让它用 `run_python` 写清楚删哪些，你看着代码点。
+- `fs_batch` 只处理**文件**，不搬整个目录（目录结构通过 `rel_parent` 在目标端重建）。
+  跨盘的 `move` 实际是「复制 + 删源」，几百 MB 以上会明显变慢，且中途断电两头都可能残缺。
 
 ## 待接
 
