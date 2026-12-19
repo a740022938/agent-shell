@@ -55,6 +55,7 @@ ZH = {
     "job_flow": "定时跑流程",
     "job_watch": "盯窗口",
     "job_run": "后台跑命令",
+    "job_tail": "看跑到哪了",
     "job_list": "看任务",
     "job_remove": "删任务",
     "install_app": "装软件",

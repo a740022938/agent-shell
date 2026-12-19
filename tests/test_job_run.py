@@ -284,7 +284,100 @@ def main() -> int:
         finally:
             itools.job_run = real
 
-        print("== 13. 通知进对话（真 _on_job_done）==")
+        print("== 14. 看跑到哪了：tail / peek_progress / job_tail ==")
+        big = tmp / "big.log"
+        big.write_text("\n".join(f"第 {i} 行" for i in range(1, 5001)), encoding="utf-8")
+        t = jobs.tail(big, 5)
+        check("tail 取最后 5 行", t.splitlines() == [f"第 {i} 行" for i in range(4996, 5001)],
+              t.splitlines()[:2])
+        check("大文件不整份读进来", len(t) < 120, len(t))
+        check("要的比有的多就给全部", len(jobs.tail(big, 99999, max_bytes=10**7).splitlines()) == 5000)
+        check("文件不在给空串", jobs.tail(tmp / "没有.log") == "")
+        check("路径为空给空串", jobs.tail("") == "")
+
+        # 从中间截开的那一行是半截，必须丢掉——不然会报半条命令或半个进度
+        split = tmp / "split.log"
+        split.write_bytes(b"AAAA\nBBBB\nCCCC\nDDDD\n")
+        check("截断处的半行被丢掉",
+              all(len(x) == 4 for x in jobs.tail(split, 10, max_bytes=9).splitlines()),
+              jobs.tail(split, 10, max_bytes=9).splitlines())
+
+        check("抓百分比取最后一个", jobs.peek_progress("10% 42%")["pct"] == 42.0,
+              jobs.peek_progress("10% 42%"))
+        check("百分比带小数点也认", jobs.peek_progress("已下载 87.5%")["pct"] == 87.5,
+              jobs.peek_progress("已下载 87.5%"))
+        check("超过 100% 不算进度", jobs.peek_progress("压缩比 150%") == {},
+              jobs.peek_progress("压缩比 150%"))
+        r = jobs.peek_progress("正在处理 3/10 个文件")
+        check("抓「3/10」这种", r.get("i") == 3 and r.get("n") == 10, r)
+        check("比例取最后一个", jobs.peek_progress("1/5 … 4/5").get("i") == 4,
+              jobs.peek_progress("1/5 … 4/5"))
+        check("抓不到就返回空（不猜）", jobs.peek_progress("版本 1.2.3 编译中") == {},
+              jobs.peek_progress("版本 1.2.3 编译中"))
+        check("空文本返回空", jobs.peek_progress("") == {})
+
+        # 真起一条 12 秒的，跑的中途看一次、跑完再看一次
+        slow = ("import time\n" if False else
+                "import time;[ (print(f'复制文件 {i*10}%', flush=True), time.sleep(1.5)) for i in range(1, 6) ];"
+                "print('装完啦')")
+        jobs.add("run", cmd=f'"{PY}" -X utf8 -c "{slow}"', timeout=60, title="慢慢装")
+        sc.tick()
+        time.sleep(2.2)
+        # 找这条任务的 id（前面测试已用掉若干编号）
+        sid = [j["id"] for j in jobs.load() if j.get("title") == "慢慢装"][0]
+        out = jtools.job_tail(sid, lines=5)
+        check("在跑时说是「在跑」", "在跑" in out, out)
+        check("在跑时给「已跑多久」", "已跑" in out, out)
+        check("在跑时带进度线索并标明是抄日志的", "进度线索" in out and "不一定准" in out, out)
+        check("带日志末尾几行", "复制文件" in out, out)
+        check("标出日志在哪", ".log" in out, out)
+
+        done_j = wait_state(sid, ("done", "failed"), 60)
+        out = jtools.job_tail(sid)
+        check("跑完说「跑完了」", "跑完了" in out, out)
+        # 这条命令不是安装包，别把退出码 0 说成"装好了"——普通命令说"正常结束"
+        check("跑完给退出码和翻译", "退出码 0" in out and "正常结束" in out, out)
+        check("普通命令不冒装软件的话", "装好了" not in out, out)
+        check("跑完说跑了多少秒", "跑了" in out, out)
+        check("跑完结论在日志尾里", "装完啦" in out, out)
+
+        out = jtools.job_tail("j999")
+        check("id 不存在要说清现有的", "没有 j999" in out and "现有的" in out, out)
+
+        jobs.add("flow", flow="假流程", when={"type": "every", "seconds": 60}, title="流程任务")
+        fid = [j["id"] for j in jobs.load() if j.get("kind") == "flow"][0]
+        out = jtools.job_tail(fid)
+        check("非 run 任务明确说只用于 job_run", "只用于" in out or "不是后台命令" in out, out)
+
+        # 不给 id：没有在跑的时候应给出路，而不是空
+        # 先等干净的现场：前面几条可能还在跑（甚至有还没 tick 的 pending），
+        # 那会走「在跑」那条分支。pending 的先 tick 起来再等它落账。
+        for _ in range(3):
+            pend = [j for j in jobs.load()
+                    if j.get("kind") == "run" and j.get("state") in ("pending", "running")]
+            if not pend:
+                break
+            sc.tick()
+            for j in pend:
+                wait_state(j["id"], ("done", "failed", "lost"), 60)
+        out = jtools.job_tail()
+        check("没在跑时不留空", len(out) > 6, out)
+        check("没在跑时直接把最近跑完的那条展开（别让人再问一遍）",
+              "最近跑完的是" in out and "跑了" in out, out)
+
+        # 两条同时在跑：不给 id 就得先问要哪个，别瞎猜
+        short = f'"{PY}" -X utf8 -c "import time;time.sleep(6)"'
+        jobs.add("run", cmd=short, timeout=60, title="并跑甲")
+        jobs.add("run", cmd=short, timeout=60, title="并跑乙")
+        sc.tick()
+        time.sleep(1.5)
+        out = jtools.job_tail()
+        check("两个在跑时列出来问要哪个", "同时有 2 个在跑" in out, out)
+        check("列出来的带任务名", "并跑甲" in out and "并跑乙" in out, out)
+        wait_state("j14", ("done", "failed"), 40)
+        wait_state("j15", ("done", "failed"), 40)
+
+        print("== 15. 界面：通知进对话（真 _on_job_done）==")
         import os
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
         from PySide6.QtWidgets import QApplication                   # noqa: E402

@@ -154,6 +154,144 @@ def job_run(cmd: str, title: str = "", cwd: str = "", timeout: int = 3600,
 
 
 @tool(
+    "job_tail",
+    "看一个后台命令现在跑到哪了：还在跑 / 跑完了、已经跑了多久、日志最后几行。"
+    "日志里如果有进度数字（`42%`、`[3/10]`），会一并抓出来给你看——那是抄日志的，不一定准。"
+    "不给 id 就看现在有几个在跑。",
+    {
+        "type": "object",
+        "properties": {
+            "id": {"type": "string", "description": "任务 id，如 j1；不填就看在跑的"},
+            "lines": {"type": "integer", "description": "日志给最后几行，默认 12"},
+        },
+        "required": [],
+    },
+    group="job",
+    mode="read",
+)
+def job_tail(id: str = "", lines: int = 12) -> str:
+    items = jobs.load()
+    if not items:
+        return "现在没有后台任务。要跑命令用 job_run，要装软件用 install_app。"
+    n = max(1, min(80, int(lines or 12)))
+    jid = str(id or "").strip()
+
+    head_note = ""
+    if not jid:
+        live = [j for j in items
+                if j.get("kind") == "run" and j.get("state") in ("pending", "running")]
+        if live:
+            if len(live) == 1:
+                jid = str(live[0].get("id"))
+            else:
+                return ("同时有 %d 个在跑，说要哪个：\n" % len(live)
+                        + "\n".join(f"- {j.get('id')}  {jobs.describe(j)}" for j in live))
+        else:
+            done = [j for j in items if j.get("kind") == "run"]
+            if not done:
+                return "现在没有在跑的命令。"
+            # 刚问过的任务跑完了，人下一句还是「跑到哪了」——这时候回一句「没有在跑的」
+            # 等于让人再问一遍。所以直接把最近结束的那条展开给他。
+            def _end_ts(j):
+                last = j.get("last") or {}
+                return float(j.get("ended") or last.get("ts") or 0)
+
+            recent = max(done, key=_end_ts)
+            jid = str(recent.get("id"))
+            head_note = (f"现在没有在跑的了，最近跑完的是 {jid}"
+                         f"（{_hms(max(0, time.time() - _end_ts(recent)))}前）。")
+
+    job = next((j for j in items if str(j.get("id")) == jid), None)
+    if not job:
+        have = "、".join(str(j.get("id")) for j in items) or "（没有）"
+        return f"没有 {jid} 这个任务。现有的：{have}"
+
+    state = str(job.get("state") or "")
+    if job.get("kind") != "run":
+        return f"{jid} 不是后台命令，是{jobs.describe(job)}。job_tail 只用于 job_run 起的那类。"
+    if state == "lost":
+        return (f"{jid}：程序重启前就在跑，退出码和结尾输出没接住。\n"
+                f"只能翻日志看它跑到哪儿了：{job.get('log')}")
+
+    # 已经跑了多久：在跑的从开始算到现在，跑完的直接用落账的秒数
+    spent = ""
+    if state == "running" and job.get("started"):
+        secs = max(0.0, time.time() - float(job["started"]))
+        spent = f"已跑 {_hms(secs)}"
+    elif state == "pending":
+        spent = "还没起跑"
+    elif job.get("seconds") is not None:
+        spent = f"跑了 {job.get('seconds')} 秒"
+
+    # 头部别把状态说两遍：describe 里已经带「（在跑）」，这里只用它的名字那部分
+    title = str(job.get("title") or "后台命令")
+    cmd_brief = " ".join(str(job.get("cmd") or "").split())
+    if len(cmd_brief) > 70:
+        cmd_brief = cmd_brief[:67] + "…"
+
+    facts = []
+    if spent:
+        facts.append(spent)
+    code = job.get("code")
+    if state in ("done", "failed") and code is not None:
+        facts.append(f"退出码 {code}")
+        try:
+            from ... import install
+            cmd_s = str(job.get("cmd") or "")
+            facts.append(install.explain(int(code), install.kind_of(cmd_s)))
+        except Exception:                                # noqa: BLE001
+            pass
+
+    log = job.get("log") or ""
+    body = jobs.tail(log, max(n * 4, 200))               # 多读一点给抓进度用
+    prog = jobs.peek_progress(body)
+    prog_line = ""
+    if prog:
+        if "pct" in prog:
+            prog_line = f"进度线索：日志里最后看到 {prog['src']}（抄日志的，不一定准）"
+        else:
+            prog_line = (f"进度线索：日志里最后看到 {prog['src']}"
+                         f"（第 {prog['i']}/{prog['n']} 个，抄日志的，不一定准）")
+
+    rows = [ln for ln in (body or "").splitlines() if ln.strip()]
+    tail_rows = rows[-n:] if rows else []
+    out = []
+    if head_note:
+        out.append(head_note)
+    out.append(f"[{jid} {_state_word(state)}] {title}")
+    out.append(f"命令：{cmd_brief}")
+    if facts:
+        out.append(" · ".join(facts))
+    if prog_line:
+        out.append(prog_line)
+    if tail_rows:
+        out.append(f"--- 日志最后 {len(tail_rows)} 行（{log}）---")
+        out.extend(tail_rows)
+    else:
+        out.append(f"日志还是空的（{log}），可能刚开始跑。")
+    if job.get("verify"):
+        out.append(f"跑完还要核：{job.get('verify')}")
+    return "\n".join(out)
+
+
+def _state_word(state: str) -> str:
+    return {"pending": "还没起跑", "running": "在跑", "done": "跑完了",
+            "failed": "跑失败了", "lost": "没接住"}.get(state, "状态不明")
+
+
+def _hms(secs: float) -> str:
+    """秒数说成人话：85 秒说「1 分 25 秒」，别让人自己换算。"""
+    s = int(max(0, secs))
+    if s < 60:
+        return f"{s} 秒"
+    m, s = divmod(s, 60)
+    if m < 60:
+        return f"{m} 分 {s} 秒"
+    h, m = divmod(m, 60)
+    return f"{h} 小时 {m} 分"
+
+
+@tool(
     "job_list",
     "看现在有哪些后台任务（定时跑流程 / 盯窗口 / 后台跑命令），以及它们上次跑的结果。",
     {"type": "object", "properties": {}},

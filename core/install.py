@@ -48,6 +48,17 @@ WIN_CODES = {
 }
 
 
+# 普通后台命令（不是装软件）用这套措辞：同一个码，别说成"安装器"怎么了
+PLAIN_CODES = {
+    0: "正常结束",
+    1: "报错了（退出码 1，具体看日志最后几行）",
+    2: "找不到文件",
+    3: "找不到路径",
+    5: "拒绝访问：要管理员权限",
+    9009: "命令不存在（路径写错了，或者这个程序没装）",
+}
+
+
 class InstallError(Exception):
     """参数不对、包不在、扩展名不认识——这些在起跑前就该拦住。"""
 
@@ -124,7 +135,17 @@ def build(path: str, silent: str = "", msi_log: str = "") -> tuple[str, str]:
 
 
 def explain(code: int, kind: str = "") -> str:
-    """退出码翻成人话。不认识的码就老实说不知道，别编。"""
+    """退出码翻成人话。不认识的码就老实说不知道，别编。
+
+    不传 kind（普通后台命令）时走中性措辞，免得把 `python xxx.py`
+    的退出码说成"安装器报了一般失败"。
+    """
+    if not kind:
+        if code in PLAIN_CODES:
+            return PLAIN_CODES[code]
+        if code and code > 0:
+            return f"退出码 {code}（没有对照表，去看日志）"
+        return f"退出码 {code}（负数一般是被强行结束，比如超时被掐）"
     table = MSI_CODES if kind == "msi" else {**MSI_CODES, **WIN_CODES}
     if code in table:
         return table[code]

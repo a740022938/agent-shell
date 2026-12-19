@@ -56,6 +56,54 @@ def save_all(items: list[dict]) -> None:
         FILE.write_text(json.dumps(items, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
+def tail(path, lines: int = 20, max_bytes: int = 65536) -> str:
+    """读日志的最后几行，不整份读进来。
+
+    一条压视频或装大软件的日志能有几十 MB，`read_text()` 整份读一次就是几百毫秒
+    和一份白占的内存；而人/模型要看的永远只有尾巴。所以从文件末尾往回读一小块。
+    """
+    p = Path(path) if path else None
+    if not p or not p.is_file():
+        return ""
+    try:
+        size = p.stat().st_size
+        with open(p, "rb") as fh:
+            if size > max_bytes:
+                fh.seek(size - max_bytes)
+                # 从中间截开的那一行多半是半截，丢掉它，免得报一半的命令或一半的进度
+                fh.readline()
+            raw = fh.read()
+        text = raw.decode("utf-8", "replace")
+    except Exception:                                    # noqa: BLE001
+        return ""
+    rows = text.splitlines()
+    return "\n".join(rows[-max(1, int(lines)):])
+
+
+_PCT = re.compile(r"(\d{1,3}(?:\.\d+)?)\s*%")
+_RATIO = re.compile(r"\b(\d{1,6})\s*/\s*(\d{1,6})\b")
+
+
+def peek_progress(text: str) -> dict:
+    """从日志里抓「大概到哪了」。抓不到就返回空 dict——**不猜**。
+
+    为什么敢抓：下载器、编译器、安装器、ffmpeg 都爱打 `42%` 或 `[3/10]`。
+    为什么只当线索：日志里的数字可能是任何东西（版本号、端口、毫秒数）。
+    所以调用方必须原样标明「这是从日志里抄的，不一定准」，不能算成事实。
+    """
+    txt = str(text or "")
+    pcts = [m for m in _PCT.finditer(txt) if 0 <= float(m.group(1)) <= 100]
+    if pcts:
+        m = pcts[-1]                       # 取最后一个：日志是往前走的
+        return {"pct": float(m.group(1)), "src": m.group(0).strip()}
+    ratios = [m for m in _RATIO.finditer(txt) if int(m.group(2)) >= 2
+              and int(m.group(1)) <= int(m.group(2))]
+    if ratios:
+        m = ratios[-1]
+        return {"i": int(m.group(1)), "n": int(m.group(2)), "src": m.group(0).strip()}
+    return {}
+
+
 def add(kind: str, **kw) -> dict:
     """加一条任务，next_ts 立刻算好。"""
     if kind not in ("flow", "watch", "run"):
@@ -419,10 +467,10 @@ class Scheduler:
         except Exception as e:                           # noqa: BLE001
             err = f"{type(e).__name__}: {e}"
 
-        tail = ""
+        tail_text_ = ""
         try:
-            txt = logp.read_text(encoding="utf-8", errors="replace")
-            tail = txt[-TEXT_KEEP:]
+            # 只读尾巴：日志可能是几十 MB（装大软件、压视频），整份读进来纯属浪费
+            tail_text_ = tail(logp, 200)[-TEXT_KEEP:]
         except Exception:                                # noqa: BLE001
             pass
 
@@ -440,7 +488,7 @@ class Scheduler:
                 ok = False
 
         secs = round(time.time() - t0, 1)
-        text = err or (tail.strip() or "（命令没说任何话）")
+        text = err or (tail_text_.strip() or "（命令没说任何话）")
         if check_note:
             text = f"{text}\n\n{check_note}"
         patch(jid, state=("done" if ok else "failed"), enabled=False, next_ts=0,
