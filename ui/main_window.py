@@ -6,18 +6,19 @@
 import json
 import sys
 import threading
+import time
 
 from PySide6.QtCore import QBuffer, QIODevice, Qt, QTimer, Signal
-from PySide6.QtGui import (QGuiApplication, QImage, QKeySequence, QPixmap,
-                           QShortcut, QTextCursor)
+from PySide6.QtGui import (QImage, QKeySequence, QPixmap, QShortcut,
+                           QTextCursor)
 from PySide6.QtWidgets import (
     QApplication, QComboBox, QDialog, QHBoxLayout, QLabel, QMainWindow,
     QMenu, QMessageBox, QPlainTextEdit, QPushButton, QScrollArea, QSplitter,
     QVBoxLayout, QWidget,
 )
 
-from core import (attach, config, context, discover, events, flows, jobs,
-                  journal, llamasrv, mcp, ocr, searxng, store, tools)
+from core import (attach, config, context, discover, engine, events, flows,
+                  jobs, journal, mcp, ocr, searxng, store, tools)
 from core.agent import Agent
 from core.logging import log
 from core.session import Session
@@ -44,11 +45,31 @@ ACCESS_ITEMS = [
 class _Composer(QPlainTextEdit):
     """输入框：Enter 发送，Shift+Enter 换行。
 
-    中文输入法打字时回车是上屏，不能当发送——所以先问一句输入法在不在组字。
+    中文输入法打字时回车是上屏，不能当发送——所以得知道"现在在不在组字"。
+
+    这里不能用 QGuiApplication.inputMethod().isVisible()：那个问的是**候选窗可见没**，
+    不是**在不在组字**。实测某些输入法在非组字状态下也返回真，后果是回车永远
+    被当成上屏、永远发不出去——用户看到的就是"回车没用"。
+
+    正解是自己记状态：预编辑串（preedit）非空就是在组字。再加一个 120ms 的
+    提交窗口——输入法选词上屏时会先发一个空 preedit，随后那个回车如果漏下来，
+    靠这个窗口挡掉，别把刚选的词连人一起发出去。
     """
 
     submitted = Signal()
     image_pasted = Signal(QImage)
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._composing = False
+        self._ime_commit = 0.0
+
+    def inputMethodEvent(self, event) -> None:
+        had = bool(event.preeditString())
+        self._composing = had
+        if not had:
+            self._ime_commit = time.monotonic()     # 刚刚上屏完
+        super().inputMethodEvent(event)
 
     def insertFromMimeData(self, src) -> None:
         """粘贴：图就收进附件条，别让它变成一段二进制垃圾文字。
@@ -68,9 +89,12 @@ class _Composer(QPlainTextEdit):
             if event.modifiers() & Qt.ShiftModifier:
                 super().keyPressEvent(event)
                 return
-            im = QGuiApplication.inputMethod()
-            if im is not None and im.isVisible():
-                super().keyPressEvent(event)     # 让输入法把候选字上屏
+            if event.modifiers() & Qt.ControlModifier:
+                self.submitted.emit()               # Ctrl+Enter 也发，照顾老习惯
+                event.accept()
+                return
+            if self._composing or (time.monotonic() - self._ime_commit) < 0.12:
+                super().keyPressEvent(event)        # 让输入法把候选字上屏
                 return
             self.submitted.emit()
             event.accept()
@@ -326,7 +350,7 @@ class MainWindow(QMainWindow):
             is_local = (self.cfg.get("provider") == "local")
             self.srv_chip.setVisible(is_local)
             if is_local and not getattr(self, "_srv_busy", False):
-                pf = llamasrv.profiles(self.cfg)
+                pf = engine.flat_profiles(self.cfg)
                 self.srv_chip.setToolTip(
                     "换本地模型的档位：先停掉现在的服务，再起新的，等它真加载完才算成功\n"
                     f"现有档位：{'、'.join(pf) or '（没配，去设置里加）'}")
@@ -518,9 +542,13 @@ class MainWindow(QMainWindow):
     # 所以走后台线程（ui/srv_worker.py），进度写到右边提示条，界面不冻。
 
     def _srv_menu(self) -> None:
-        """点「⚡ 本地服务」：看现在哪一档、换档、重启、停。"""
-        pf = llamasrv.profiles(self.cfg)
-        st = llamasrv.status(self.cfg, deep=False)
+        """点「⚡ 本地服务」：看现在哪一档、换档、重启、停。
+
+        这里只谈"往哪个端点发请求"和"要不要动本机进程"——
+        列的是 providers 里归本机管的档位，不是"llama 的档位"。
+        """
+        pf = engine.flat_profiles(self.cfg)
+        st = engine.status(self.cfg, deep=False)
         cur = st.get("profile") or ""
 
         m = QMenu(self)

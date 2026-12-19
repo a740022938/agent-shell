@@ -1,13 +1,16 @@
-"""本地服务换档的后台线程。
+"""本机引擎启停的后台线程。
 
 切一次 8B 是十几秒、35B 要一两分钟，直接在主线程里跑会把界面冻住——
 连「加载中」几个字都刷不出来，用户只会以为程序死了。
 
 规则和 AgentWorker 一样：子线程只发信号，绝不动控件。
+
+走 `core.engine` 而不是直接摸 llama：界面这一层不知道谁的进程在跑，
+换个推理框架只改 engine 里的分支，这个文件不用动。
 """
 from PySide6.QtCore import QThread, Signal
 
-from core import config, llamasrv
+from core import config, engine
 
 
 class SrvWorker(QThread):
@@ -23,11 +26,11 @@ class SrvWorker(QThread):
     def run(self) -> None:
         try:
             if self.action == "stop":
-                r = llamasrv.stop(self.cfg)
+                r = engine.stop(self.cfg)
                 if r.get("ok"):
                     config.save(self.cfg)
             else:
-                r = llamasrv.switch(self.cfg, self.name, on_progress=self.note.emit)
+                r = engine.switch(self.cfg, self.name, on_progress=self.note.emit)
                 if r.get("ok"):
                     config.save(self.cfg)     # 成功才落盘：失败别把配置文件写坏
         except Exception as e:                # noqa: BLE001
