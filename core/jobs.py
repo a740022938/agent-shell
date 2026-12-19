@@ -183,6 +183,35 @@ def explain_error(hit: dict) -> str:
     return f"第一处像错的地方（第 {hit['line']} 行）：{hit['text']}"
 
 
+def failure_brief(job: dict, tail_lines: int = 30) -> str:
+    """把「这条任务挂了」整理成一段能直接发给模型的话。
+
+    只给**看清这个错需要的东西**：命令、退出码、第一处错行、日志尾。
+    不贴整份日志——几千行贴进去既烧上下文，又把关键那几行淹掉。
+    每一步由人在失败提示上点一下才发生，不自动发。
+    """
+    jid = str(job.get("id") or "")
+    name = str(job.get("title") or "后台命令")
+    cmd = " ".join(str(job.get("cmd") or "").split())
+    out = [f"后台任务 {jid}「{name}」跑失败了。", f"命令：{cmd}"]
+
+    code = job.get("code")
+    secs = job.get("seconds")
+    if code is not None:
+        out.append(f"退出码 {code}" + (f"，跑了 {secs} 秒" if secs is not None else ""))
+    hit = scan_error(job.get("log"))
+    out.append(explain_error(hit))
+
+    body = tail(job.get("log"), max(5, int(tail_lines)))
+    if body:
+        rows = [ln[:300] for ln in body.splitlines()]
+        out.append(f"--- 日志最后 {len(rows)} 行 ---")
+        out.extend(rows)
+    out.append("")
+    out.append("帮我看看是哪出了问题、怎么修。要动文件就直接改，改完再跑一遍验收。")
+    return "\n".join(out)
+
+
 def add(kind: str, **kw) -> dict:
     """加一条任务，next_ts 立刻算好。"""
     if kind not in ("flow", "watch", "run"):

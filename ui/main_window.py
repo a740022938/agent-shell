@@ -583,6 +583,7 @@ class MainWindow(QMainWindow):
         #    它建的任务这儿会自己冒出来，这儿删的它也看得见
         self.task_list = JobsPanel()
         self.task_list.changed.connect(self._on_tasks_changed)
+        self.task_list.ask_model.connect(self.ask_about_job)
         self.task_view = QScrollArea()
         self.task_view.setWidgetResizable(True)
         self.task_view.setFrameShape(QScrollArea.NoFrame)
@@ -916,6 +917,20 @@ class MainWindow(QMainWindow):
                 pass
         self._save_session()
         super().closeEvent(event)
+
+    def ask_about_job(self, text: str) -> None:
+        """失败提示上点了「让它查这个错」——把整理好的那段话直接发给它。
+
+        为什么不是自动发：自动发等于「跑挂一次就烧一次 token、还替你决定要它插手」。
+        由人点一下才发生，这才是「监控」和「自己动手」的分界线。
+        """
+        body = str(text or "").strip()
+        if not body:
+            return
+        if self._busy():
+            self.chat.append_notice("正在忙，等这一轮说完再点。", ok=False)
+            return
+        self._send_text(body)
 
     def _send(self):
         if self._busy():

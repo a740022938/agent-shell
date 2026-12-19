@@ -23,6 +23,7 @@ _VAR = re.compile(r"\{\{\s*([^{}]+?)\s*\}\}")
 
 class JobsPanel(QWidget):
     changed = Signal()          # 有增删改，外面刷新一下运行信息
+    ask_model = Signal(str)     # 失败的任务「让它查这个错」→ 把整理好的话发给模型
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -155,6 +156,19 @@ class JobsPanel(QWidget):
 
     @staticmethod
     def _when_text(j: dict) -> str:
+        # 后台命令（run）没有「下次什么时候」，只有「这一趟怎么样了」。
+        # 以前它落到下面那个「已停」，于是跑失败了面板上还是「已停」——和日志窗说的两回事。
+        if j.get("kind") == "run":
+            st = str(j.get("state") or "")
+            when = float(j.get("ended") or j.get("started") or 0)
+            tail = (" " + time.strftime("%m-%d %H:%M", time.localtime(when))) if when else ""
+            if st == "running":
+                return "在跑"
+            if st == "done":
+                return "成" + tail
+            if st == "failed":
+                return "败" + tail
+            return "已停"
         if j.get("enabled") and j.get("next_ts"):
             return "下次 " + time.strftime("%H:%M", time.localtime(float(j["next_ts"])))
         last = j.get("last") or {}
@@ -198,7 +212,7 @@ class JobsPanel(QWidget):
                 return
             except RuntimeError:               # 窗口已被销毁
                 self._tails.pop(jid, None)
-        dlg = JobLogDialog(jid, self)
+        dlg = JobLogDialog(jid, self, on_ask=self.ask_model.emit)
         dlg.setAttribute(Qt.WA_DeleteOnClose, True)
         dlg.destroyed.connect(lambda *_, k=jid: self._tails.pop(k, None))
         self._tails[jid] = dlg

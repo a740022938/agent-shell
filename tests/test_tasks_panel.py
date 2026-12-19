@@ -31,6 +31,7 @@ def run() -> int:
     from PySide6.QtWidgets import QApplication, QCheckBox, QLabel, QPushButton
 
     from ui.panels.jobs import JobsPanel
+    from ui.dialogs.job_log import JobLogDialog
 
     app = QApplication.instance() or QApplication([])      # noqa: F841
 
@@ -90,6 +91,21 @@ def run() -> int:
         ok(bool(got) and got[0]["enabled"] is False, "取消勾选后文件里是停用")
         ok("0 个开着" in panel.summary.text(), f"摘要变 0 开：{panel.summary.text()}")
         ok("已停" in texts(panel), "停用行显示「已停」")
+
+        # ③b 后台命令（run）：面板得说「这一趟怎么样了」，不能一律「已停」
+        jr = jobs.add("run", cmd="echo hi", timeout=60, title="并跑甲")
+        jobs.patch(jr["id"], state="running")
+        panel.reload()
+        ok("在跑" in texts(panel), "跑着的行说「在跑」")
+        jobs.patch(jr["id"], state="failed", code=1, seconds=1.2,
+                   started=time.time() - 2, ended=time.time() - 1)
+        panel.reload()
+        ok("败 " in texts(panel), f"失败的行说「败 时:分」，不是「已停」：{texts(panel)[:120]}")
+        jobs.patch(jr["id"], state="done", code=0, seconds=1.0)
+        panel.reload()
+        ok("成 " in texts(panel), "跑成的行说「成 时:分」")
+        jobs.remove(jr["id"])
+        panel.reload()
 
         # ④ 跑一次：不在界面线程里干等，只排一条 1 秒后的一次性任务
         before = len(jobs.load())
@@ -153,13 +169,42 @@ def run() -> int:
         ok(not d2.body.toPlainText().startswith("[j"), "不把「[j1 跑完了]」再说一遍")
         ok("正常结束" in d2.body.toPlainText(), "退出码翻译成「正常结束」而不是「装好了」")
         ok("第一行" in d2.body.toPlainText(), "日志尾巴真读到了")
+        ok(d2.btn_ask.isHidden(), "跑成功的时候不露「让它查这个错」")
         d2.close()
+
+        # ⑧b 失败时：多一个按钮，点了就把整理好的话交给模型（由人点，不自动发）
+        asked = []
+        panel.ask_model.connect(lambda t: asked.append(t))
+        jobs.patch(jid_run, state="failed", code=1)
+        logp.write_text(
+            "$ python 坏脚本.py\n" + "\n".join([f"正常第 {i} 行" for i in range(1, 6)]) +
+            "\nTraceback (most recent call last):\n"
+            '  File "坏脚本.py", line 3, in <module>\n'
+            "ModuleNotFoundError: No module named 'foo'\n", "utf-8")
+        d4 = JobLogDialog(jid_run, panel, on_ask=panel.ask_model.emit)
+        ok(not d4.btn_ask.isHidden(), "失败的时候露出「让它查这个错」")
+        d4.btn_ask.click()
+        ok(len(asked) == 1, f"点一下就把话交给模型（{len(asked)} 次）")
+        said = asked[0] if asked else ""
+        ok(f"后台任务 {jid_run}" in said, "带上任务 id 和名字：" + said.splitlines()[:1].__str__())
+        ok("退出码 1" in said, "带上退出码")
+        ok("ModuleNotFoundError" in said, "带上第一处错行")
+        ok("日志最后" in said, "附带日志尾巴")
+        ok("怎么修" in said, "说清了要它干嘛")
+        ok("已经发过去了" in d4.btn_ask.text(), "发完按钮改成「已经发过去了」")
+        ok(not d4.btn_ask.isEnabled(), "发完就锁住，不会重复发第二遍")
+        d4.btn_ask.click()
+        ok(len(asked) == 1, f"再点也不会再发一次（{len(asked)} 次）")
+
+        # 没有 on_ask 的场合（比如别的调用方）不该露按钮，也不该崩
+        d5 = JobLogDialog(jid_run, panel)
+        ok(d5.btn_ask.isHidden(), "没给回调就不露按钮")
+        d5.close()
 
         # ⑨ 任务被删了：窗口该说明白，而不是空白
         jobs.remove(jid_run)
         panel.reload()
         d3 = None
-        from ui.dialogs.job_log import JobLogDialog
         d3 = JobLogDialog(jid_run, panel)
         ok("不在了" in d3.head.text(), f"删掉的说明白：{d3.head.text()}")
         d3.close()

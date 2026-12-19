@@ -1371,6 +1371,41 @@ j5 · 解压十个包 3 · 在跑
 - **人在往上翻的时候别把他拽回底部**：刷新前记住滚动位置，本来在底部才贴底
 - **flow / watch 类没有命令行日志**，窗口给的是「上次成没成 + 那句话」；一次没跑过就说没跑过，不装
 
+## 失败了：让它查这个错
+
+日志窗左下角有个 `让它查这个错`，只在**跑失败**的时候露出来。点一下，它会把这条失败
+整理成一段话直接发给模型：
+
+```
+后台任务 j1「装依赖（故意的坑）」跑失败了。
+命令：python -X utf8 装依赖.py
+退出码 1，跑了 0.1 秒
+第一处像错的地方（第 11 行）：ModuleNotFoundError: No module named 'nosuchmodule_xyz'
+--- 日志最后 10 行（D:\agent-shell\data\jobs\j1.log）---
+开始装依赖…
+读 requirements.txt
+装 numpy … ok
+装 nosuchmodule_xyz …
+Traceback (most recent call last):
+  File "D:\agent-work\装依赖.py", line 6, in <module>
+    import nosuchmodule_xyz          # 故意不存在的包
+ModuleNotFoundError: No module named 'nosuchmodule_xyz'
+
+帮我看看是哪出了问题、怎么修。要动文件就直接改，改完再跑一遍验收。
+```
+
+**为什么不自动发**：自动发等于「跑挂一次就烧一次 token，还替你决定要不要它插手」。
+这条线是「我在看」和「我要它动手」之间的那道门，得人来推。所以按钮点完就锁成
+`已经发过去了`——同一处错发两遍，模型会当成两件事各干一轮。
+
+**带什么、不带什么**：带命令、退出码、耗时、第一处错行、日志尾 30 行（每行最多 300 字）。
+不带整份日志——几千行贴进去既烧上下文，又把关键那几行淹掉。日志尾是给模型看上下文的，
+真正定位靠那句「第一处像错的地方」。
+
+真机一轮（本地 Qwen4-35B，零云端）：j1 失败 → 点一下 → 它 `read_file` 读了脚本、
+定位到第 6 行那句故意写的 `import nosuchmodule_xyz`、删掉、用 `run_shell` 原地重跑，
+退出码 0，然后报「修好了，验收通过」。跑—失败—定位—改，一次接通。
+
 ## 接 MCP 服务：别人写好的工具，直接变成它的工具
 
 MCP（Model Context Protocol）就是「工具服务端」的通用接口。接进来之后，

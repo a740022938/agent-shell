@@ -464,6 +464,43 @@ def main() -> int:
         check("成功时不加这句（没坏就别吓人）", "第一处像错的地方" not in out, out)
         jobs.remove(fj)
 
+        # 14c failure_brief：把「这条挂了」整理成一段能直接发给模型的话
+        blog = jobs.LOG_DIR / "brief-src.log"
+        blog.write_text("开始跑\n" + "".join([f"正常第 {i} 行\n" for i in range(1, 60)])
+                        + "Traceback (most recent call last):\n"
+                          '  File "x.py", line 3, in <module>\n'
+                          "ModuleNotFoundError: No module named 'foo'\n", "utf-8")
+        bj = {"id": "j9", "title": "装依赖", "cmd": 'python  -c   "import foo"',
+              "code": 1, "seconds": 2.5, "log": str(blog)}
+        said = jobs.failure_brief(bj)
+        first = said.splitlines()[0]
+        check("开头就说清是哪条", first == "后台任务 j9「装依赖」跑失败了。", first)
+        check("带上命令（空白已压平）", '命令：python -c "import foo"' in said, said.splitlines()[1])
+        check("带上退出码和耗时", "退出码 1，跑了 2.5 秒" in said, said)
+        check("带上第一处错行", "ModuleNotFoundError" in said, said)
+        check("只贴尾巴不贴整份（60 行里不出现第 1 行）", "正常第 1 行" not in said,
+              [ln for ln in said.splitlines() if "正常第" in ln][:2])
+        check("说清要它干嘛", "怎么修" in said, said.splitlines()[-1])
+
+        # 每行最多 300 字：日志里出现一整行几万字的时候别把上下文撑爆
+        longlog = jobs.LOG_DIR / "brief-long.log"
+        longlog.write_text("x" * 5000 + "\n", "utf-8")
+        said = jobs.failure_brief({"id": "j10", "title": "长行", "cmd": "echo", "code": 1,
+                                   "log": str(longlog)}, tail_lines=5)
+        check("超长行被裁到 300 字", all(len(ln) <= 300 for ln in said.splitlines()),
+              max(len(ln) for ln in said.splitlines()))
+
+        # 日志文件都不在了也得能出话，不能崩
+        said = jobs.failure_brief({"id": "j11", "title": "没日志", "cmd": "echo", "code": 1,
+                                   "log": str(jobs.LOG_DIR / "没有这个.log")})
+        check("文件不在也能出话", "后台任务 j11" in said and "没找到像错的行" in said, said)
+        check("没日志就不贴空尾巴", "日志最后" not in said, said)
+        for p in (blog, longlog):
+            try:
+                p.unlink()
+            except OSError:
+                pass
+
         print("== 15. 界面：通知进对话（真 _on_job_done）==")
         import os
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")

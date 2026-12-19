@@ -26,9 +26,10 @@ LIVE = ("pending", "running")
 class JobLogDialog(QDialog):
     """非模态：开着它也能接着聊别的，边跑边看。"""
 
-    def __init__(self, jid: str, parent=None):
+    def __init__(self, jid: str, parent=None, on_ask=None):
         super().__init__(parent)
         self.jid = str(jid)
+        self._on_ask = on_ask          # 点了「让它查这个错」→ 外面把整理好的话发给模型
         self.setWindowTitle(f"看跑到哪了 · {self.jid}")
         self.resize(880, 640)
         self._job = None
@@ -58,6 +59,14 @@ class JobLogDialog(QDialog):
 
         h = QHBoxLayout()
         h.setSpacing(6)
+
+        # 只有失败了才露这个：跑成功的时候没什么可查的，多一个按钮只是干扰
+        self.btn_ask = QPushButton("让它查这个错")
+        self.btn_ask.setToolTip("把命令、退出码、第一处错行、日志尾整理成一段发给它，让它诊断");
+        self.btn_ask.clicked.connect(self._ask)
+        self.btn_ask.setVisible(False)
+        h.addWidget(self.btn_ask)
+
         self.btn_refresh = QPushButton("刷新")
         self.btn_refresh.setToolTip("重新读一遍（正在跑的也会自己刷，1.2 秒一次）")
         self.btn_refresh.clicked.connect(self.refresh)
@@ -144,9 +153,21 @@ class JobLogDialog(QDialog):
             self._timer.start()
         elif not live and self._timer.isActive():
             self._timer.stop()
-        # 跑完了把「刷新」也灰掉没必要——人可能还想手动再看一眼，留着
+
+        failed = bool(self._job) and self._job.get("kind") == "run" and \
+            str(self._job.get("state") or "") == "failed"
+        self.btn_ask.setVisible(bool(failed and self._on_ask))
 
     # ---------- 按钮 ----------
+
+    def _ask(self) -> None:
+        if not self._on_ask or not self._job:
+            return
+        self._on_ask(jobs.failure_brief(self._job))
+        # 发完就地锁住：同一处错发两遍，模型会当成两件事各干一轮。
+        # 窗口留着不关——人往往还想一边看日志一边看它怎么改。
+        self.btn_ask.setText("已经发过去了")
+        self.btn_ask.setEnabled(False)
 
     def _copy(self) -> None:
         QGuiApplication.clipboard().setText(self.body.toPlainText())
