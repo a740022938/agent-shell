@@ -13,8 +13,8 @@ import re
 import threading
 import time
 
-from . import (attach, config, context, events, handoff, journal, ocr, tools,
-               verify)
+from . import (attach, config, context, events, handoff, journal, memory, ocr,
+               tools, verify)
 from .client import LLMClient
 from .logging import log
 from .session import Session
@@ -59,11 +59,17 @@ SYSTEM_TMPL = """你是一个运行在用户本机的桌面 Agent，靠工具真
    一份回复原则上只开一张表：同一件事（尤其「落盘」「核对」）只在一处说，
    想补细节就并进那张表的对应行，或者另起一句话，别再开第二张表把同样的行重抄一遍。
    真有两批互不相干的产物才分两张，两张之间也不许重复。
+12. 碰到「下次还会用到的事实」，用 remember 存一条，别让它随会话丢掉：项目的路径和入口、
+   跑测试的命令、链路为什么这么定、坑怎么绕过去。一句话一条，写结论不写过程。
+   反过来——这次做了什么、聊天里说过的话、临时的输出——一律不要记，记忆一脏就没人看了。
+   最近那部分记忆开工时已经自动带上，想找更早的细节再调 recall。
 
 当前访问权限：{access}（{access_hint}）。权限不够时直接说明需要什么权限，不要假装做到。
 
 工作目录：{work_dir}
-单次任务最多 {max_steps} 步。"""
+单次任务最多 {max_steps} 步。
+
+{memory}"""
 
 # 不支持工具调用的模型走这一套：不给它幻想"我能读文件"，不然它会一本正经地编
 SYSTEM_CHAT_TMPL = """你是一个运行在用户本机的桌面助手。注意：当前使用的模型不支持工具调用，
@@ -76,11 +82,24 @@ SYSTEM_CHAT_TMPL = """你是一个运行在用户本机的桌面助手。注意�
 3. 回答用中文，简洁，先说结论。
 4. 遇到取决于用户偏好的选择，把选项列清楚让用户挑，不要替用户拍板。
 
-工作目录：{work_dir}（只用来理解用户提到的路径，你无法读取）"""
+工作目录：{work_dir}（只用来理解用户提到的路径，你无法读取）
+
+{memory}"""
 
 
-# 工具把图片回传给我时的标记。MCP server 的 image content 由 core/mcp.py
-# 存进附件仓库后只回一个 id，这里剥出来换成真正的图。
+def memory_digest() -> str:
+    """跨会话记忆 → system prompt 里的一段。
+
+    读不出来就当没有：记忆是锦上添花，不能因为它把启动搞挂。
+    """
+    try:
+        text = memory.digest()
+    except Exception:            # noqa: BLE001
+        return ""
+    return text or "（还没有跨会话记忆。碰到值得长期记住的事实，用 remember 存一条。）"
+
+
+# 工具把图片回传给我时的标记。MCP server 的 image content 由 core/mcp.py# 存进附件仓库后只回一个 id，这里剥出来换成真正的图。
 ATTACH_RE = re.compile(r"\[\[attach:att://([0-9a-f]{16})\]\]")
 
 # 附件 id → OCR 出来的文字。纯文本模型看不懂图，只能靠这段字。
@@ -283,7 +302,8 @@ class Agent:
             SYSTEM_TMPL if self.has_tools else SYSTEM_CHAT_TMPL).format(
             work_dir=tools.WORK_DIR, max_steps=max_steps,
             access=treg.ACCESS_LABELS.get(lvl, lvl),
-            access_hint=treg.ACCESS_HINTS.get(lvl, ""))}
+            access_hint=treg.ACCESS_HINTS.get(lvl, ""),
+            memory=memory_digest())}
 
         # Qwen3 系默认先写一大段推理再动手，每一步都要多等好几秒。
         # 这个软开关挂在 system 末尾就整轮生效，只在配置明确要求时加（见 config.no_think）

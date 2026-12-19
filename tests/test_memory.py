@@ -1,0 +1,85 @@
+"""跨会话记忆：记一条、查出来、注入 system prompt。
+
+重点验四件事：写进去能读回来、同一条不重复堆、超长和空内容挡住、
+注入时超预算要保最近的（旧的先丢）。
+"""
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+from core import memory as mem  # noqa: E402
+
+PASS = 0
+FAIL = 0
+
+
+def chk(name: str, cond: bool, extra: str = "") -> None:
+    global PASS, FAIL
+    if cond:
+        PASS += 1
+        print(f"  ok  {name}")
+    else:
+        FAIL += 1
+        print(f"  !!  {name}   {extra}")
+
+
+def main() -> int:
+    with tempfile.TemporaryDirectory() as td:
+        mem.PATH = Path(td) / "memory.md"
+
+        print("— 空记忆 —")
+        chk("没文件时 digest 为空", mem.digest() == "", repr(mem.digest()))
+        chk("没文件时 count 是 0", mem.count() == 0)
+        chk("recall 说话不冷场", "还是空的" in mem.recall())
+
+        print("— 记一条 —")
+        out = mem.remember("agent-shell", "回归脚本 tests\\regress.ps1，54 个，跑前把界面最小化")
+        chk("写入成功", "已记入" in out, out)
+        chk("文件真的落盘了", mem.PATH.exists())
+        chk("count 是 1", mem.count() == 1, mem.count())
+        body = mem.PATH.read_text(encoding="utf-8")
+        chk("有节标题", "## agent-shell" in body, body)
+        chk("条目带日期", "- 20" in body, body)
+
+        print("— 查出来 —")
+        out = mem.recall("regress")
+        chk("按关键词命中", "regress.ps1" in out, out)
+        out = mem.recall("不存在的词")
+        chk("查不到有提示", "没有匹配" in out, out)
+
+        print("— 重复与分节 —")
+        before = mem.count()
+        mem.remember("agent-shell", "回归脚本 tests\\regress.ps1，54 个，跑前把界面最小化")
+        chk("同一条不重复堆", mem.count() == before, mem.count())
+        mem.remember("工具箱Pro", "独立磁盘 + 独立 venv，不并依赖")
+        chk("分节生效", mem.count() == before + 1, mem.count())
+        out = mem.recall(section="工具箱")
+        chk("按节过滤", "独立 venv" in out and "regress" not in out, out)
+
+        print("— 挡脏数据 —")
+        chk("空内容被挡", "没写内容" in mem.remember("x", "   "))
+        chk("超长被挡", "太长" in mem.remember("x", "啊" * 300))
+
+        print("— 注入 —")
+        d = mem.digest()
+        chk("digest 带节名", "### agent-shell" in d, d[:200])
+        chk("digest 带正文", "regress.ps1" in d, d[:200])
+        chk("digest 提醒可能过时", "过时" in d, d[:200])
+
+        print("— 预算 —")
+        for i in range(40):
+            mem.remember("老黄历", f"第 {i} 条很长的记忆，用来把预算撑爆，内容随便写点什么占地方")
+        d = mem.digest(budget=800)
+        chk("超预算说明还有多少没带上", "没带上" in d, d[-200:])
+        chk("最近的在", "第 39 条" in d, d[-400:])
+        chk("最旧的被挤掉", "第 0 条" not in d, d[:400])
+
+        print(f"\n跨会话记忆：{PASS} 通过 / {FAIL} 失败")
+        return 0 if FAIL == 0 else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
