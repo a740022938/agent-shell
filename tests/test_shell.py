@@ -79,6 +79,16 @@ print("   子进程输出：", so.replace("\n", " | ")[:320])
 if p.stderr:
     print("   子进程 stderr：", (p.stderr or "").replace("\n", " | ")[:200])
 
+print("== 4.5 颜色码：喂模型和卡片的那一份必须是纯文本")
+# 真机事故：DeepSeek 调 run_shell 数 .py 文件，回包里 `Get-ChildItem` 带着
+# \x1b[32;1m；模型读得懂，聊天的工具卡片读不懂，用户看到一串「[32;1m」。
+ok(sh.plain("\x1b[32;1mName\x1b[0m") == "Name", "剥掉颜色码只留字")
+ok(sh.plain("a\x1b[0m\x1b[1;31mb") == "ab", "复位码和叠色都剥掉")
+ok(sh.plain("普通中文\n第二行") == "普通中文\n第二行", "没有颜色码时原样不动")
+ok(sh.plain("") == "", "空串不炸")
+ok("\x1b" not in sh.run_shell("Get-ChildItem -Path . | Select-Object -First 3 Name"),
+   "真跑一条 Get-ChildItem，回包里已经没有转义码")
+
 print("== 5. 收摊")
 sh._shutdown()
 print(f"\nrun_shell 测试：{ok_n} 通过 / {bad_n} 失败")

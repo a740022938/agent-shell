@@ -11,6 +11,7 @@ import atexit
 import io
 import itertools
 import os
+import re
 import shutil
 import subprocess
 import threading
@@ -24,6 +25,19 @@ from ..registry import tool
 MARK = "__DOUBAO_SHELL_END__"
 MAX_OUT = 6000
 _seq = itertools.count(1)
+
+# ANSI 转义：颜色（\x1b[32;1m）、复位、光标控制，都在这个形状里
+_ANSI = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
+
+
+def plain(s: str) -> str:
+    """剥掉 ANSI 颜色和光标控制码。
+
+    pwsh 的输出被管道接走时仍可能按 Host 渲染（实测 `Get-ChildItem` 会带
+    `\\x1b[32;1m`），git / pip / pytest 这类程序更是自己上色。模型读得懂，
+    聊天里的工具卡片读不懂——用户看到的会是「[32;1m」这种乱码。
+    """
+    return _ANSI.sub("", s) if "\x1b" in s else s
 
 
 def _ephemeral() -> bool:
@@ -112,7 +126,10 @@ class _Session:
         # 输出编码钉成 UTF-8，中文才原样回来。
         # 每条都得等它自己的标记，否则标记会积在缓冲区，下一条命令当场误判结束
         for line in ("[Console]::OutputEncoding=[Text.Encoding]::UTF8",
-                     "$OutputEncoding=[Text.Encoding]::UTF8"):
+                     "$OutputEncoding=[Text.Encoding]::UTF8",
+                     # 也别上色：这一路是喂给模型和聊天卡片的纯文本，
+                     # 颜色码在卡片里就是一串「[32;1m」。老版 pwsh 没有 $PSStyle，跳过。
+                     "if ($PSStyle) { $PSStyle.OutputRendering='PlainText' }"):
             self._write(line)
             self._wait_mark(10)
 
@@ -207,7 +224,7 @@ class _Session:
                 head += f"  exit={code}"
             if ok:
                 head += f"  ok={ok}"
-            return f"{head}\n{out}"
+            return plain(f"{head}\n{out}")
 
     def _send(self, command: str):
         """把命令送进去，返回要删的临时脚本（没写文件就 None）。
@@ -315,7 +332,7 @@ def _run_once(command: str, timeout: int) -> str:
     out = out.strip()
     if len(out) > MAX_OUT:
         out = out[:MAX_OUT] + "\n...（输出截断）"
-    return f"exit={p.returncode}\ncwd={registry.WORK_DIR}\n{out}"
+    return plain(f"exit={p.returncode}\ncwd={registry.WORK_DIR}\n{out}")
 
 
 @tool(
