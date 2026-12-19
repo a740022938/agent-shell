@@ -408,3 +408,39 @@ def data_dir(*parts: str) -> Path:
     p = DATA_DIR.joinpath(*parts)
     p.mkdir(parents=True, exist_ok=True)
     return p
+
+
+# ── 跨会话记忆要不要带进 system prompt ──
+# 三档：full（结论 + 最近几个会话）/ facts（只带结论）/ off（不注入，工具仍可用）
+# 按服务商分档——本地 35B 嫌吵就关，云端窗口大就全带，跟 tools.disabled 一个路子。
+MEMORY_MODES = ("full", "facts", "off")
+MEMORY_MODE_LABELS = {
+    "full": "全带：结论 + 最近几个会话",
+    "facts": "只带结论（不列最近会话）",
+    "off": "关：不往上下文里放，工具照旧能用",
+}
+
+
+def memory_mode(cfg: dict, name: str = None) -> str:
+    """这一档要不要把跨会话记忆带进 system prompt。
+
+    老结构写成单个字符串也认；没配过一律 full——
+    默认关掉的功能，用户永远想不起来它存在。
+    """
+    raw = (cfg or {}).get("memory")
+    val = raw.get("inject") if isinstance(raw, dict) else raw
+    if isinstance(val, dict):
+        val = val.get(name or (cfg or {}).get("provider") or "local")
+    return val if val in MEMORY_MODES else "full"
+
+
+def set_memory_mode(cfg: dict, mode: str, name: str = None) -> dict:
+    """写回某一个服务商的档，别把别的档冲掉。返回改好的 memory 段。"""
+    if mode not in MEMORY_MODES:
+        mode = "full"
+    mem = dict((cfg or {}).get("memory") or {})
+    raw = mem.get("inject")
+    cur = dict(raw) if isinstance(raw, dict) else {}
+    cur[name or (cfg or {}).get("provider") or "local"] = mode
+    mem["inject"] = cur
+    return mem

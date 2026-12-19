@@ -67,6 +67,7 @@ SYSTEM_TMPL = """你是一个运行在用户本机的桌面 Agent，靠工具真
 13. 用户说「接着上次」「之前那个活」「上次怎么弄的」，先看下面「最近的会话」那段索引：
    **记忆里只有结论，过程在会话里**——find_sessions 按关键词翻，read_session 读某个会话的最后几条。
    翻到了就说清接的是哪一条（时间 + 标题），别凭印象编；翻不到就照实说没找到，问一句是哪件事。
+   如果下面没给索引（说明这一档关了自动带），直接 find_sessions 翻，别问用户要工具。
 
 当前访问权限：{access}（{access_hint}）。权限不够时直接说明需要什么权限，不要假装做到。
 
@@ -121,17 +122,35 @@ def recent_digest(sid: str = "") -> str:
     return "\n".join(lines)[:RECENT_CHARS]
 
 
-def memory_digest(sid: str = "") -> str:
+OFF_HINT = ("（这一档没开跨会话记忆，所以上面没有历史事实。"
+            "需要时用 recall 翻结论、find_sessions 翻旧会话，一样查得到；"
+            "想让它每次开工自动带上，去 设置 → 模型 → 跨会话记忆 打开。）")
+
+
+def memory_digest(sid: str = "", cfg: dict = None) -> str:
     """跨会话记忆 → system prompt 里的一段。后面接最近会话的索引。
+
+    三档（`config.memory_mode`，按服务商分）：
+        full  结论 + 最近几个会话
+        facts 只带结论——实测本地 35B 偶尔会被那几行索引带着跑去翻旧会话，
+              嫌吵就切这档
+        off   一个字都不放，但**工具照旧能用**：关的是「自动带上」，不是这个功能
 
     读不出来就当没有：记忆是锦上添花，不能因为它把启动搞挂。
     """
+    mode = config.memory_mode(cfg or {})
+    if mode == "off":
+        return OFF_HINT
+
     try:
         text = memory.digest()
     except Exception:            # noqa: BLE001
         text = ""
     if not text:
         text = "（还没有跨会话记忆。碰到值得长期记住的事实，用 remember 存一条。）"
+    if mode == "facts":
+        return text
+
     recent = recent_digest(sid)
     return f"{text}\n\n{recent}" if recent else text
 
@@ -340,7 +359,7 @@ class Agent:
             work_dir=tools.WORK_DIR, max_steps=max_steps,
             access=treg.ACCESS_LABELS.get(lvl, lvl),
             access_hint=treg.ACCESS_HINTS.get(lvl, ""),
-            memory=memory_digest(self.session.id))}
+            memory=memory_digest(self.session.id, self.cfg))}
 
         # Qwen3 系默认先写一大段推理再动手，每一步都要多等好几秒。
         # 这个软开关挂在 system 末尾就整轮生效，只在配置明确要求时加（见 config.no_think）

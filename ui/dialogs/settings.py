@@ -204,6 +204,28 @@ class SettingsDialog(QDialog):
         self.ctx_hint.setObjectName("muted")
         self.ctx_hint.setWordWrap(True)
 
+        # --- 跨会话记忆：直接决定 system prompt 里放不放历史 ---
+        #     按服务商分存，所以提示里写清现在给谁设；不然会以为改的是另一套
+        self.mem_mode = QComboBox()
+        for key in config.MEMORY_MODES:
+            self.mem_mode.addItem(config.MEMORY_MODE_LABELS[key], key)
+        idx = self.mem_mode.findData(config.memory_mode(self.cfg))
+        self.mem_mode.setCurrentIndex(max(0, idx))
+        self.mem_mode.setToolTip(
+            "每次开工要不要把 data\\memory.md 的结论、以及最近几个会话的索引\n"
+            "自动塞进上下文。关掉只是不自动带，recall / find_sessions 照样查得到。\n"
+            "实测：8800 字的前缀冷启动 5.4 秒，之后每一步只补 4 个 token（约 90ms）——\n"
+            "贵在前缀第一次建立，不是每轮都重付。所以「嫌慢」多半该关的是别的东西。")
+
+        _mem_prov = ((self.cfg.get("providers") or {}).get(
+            self.cfg.get("provider") or "local") or {})
+        mem_hint = QLabel(
+            f"正在设置「{_mem_prov.get('label') or (self.cfg.get('provider') or 'local')}」"
+            f"这一档：{config.MEMORY_MODE_LABELS[config.memory_mode(self.cfg)]}。"
+            "换服务商会换成它自己的档。")
+        mem_hint.setObjectName("muted")
+        mem_hint.setWordWrap(True)
+
         # --- 额外目录已并进上面的列表，这里只留最大步数往后 ---
         form.addRow("可访问目录", rwrap)
         form.addRow("", roots_hint)
@@ -211,6 +233,8 @@ class SettingsDialog(QDialog):
         form.addRow("上下文窗口", self.ctx_max)
         form.addRow("预留回复", self.ctx_reserve)
         form.addRow("", self.ctx_hint)
+        form.addRow("跨会话记忆", self.mem_mode)
+        form.addRow("", mem_hint)
         form.addRow("", self.shell)
 
         # --- 模型页专属的动作：接管 / 探测 / 测试，留在这一页里 ---
@@ -680,4 +704,7 @@ class SettingsDialog(QDialog):
             "max_steps": self.max_steps.value(),
             "context": ctx,
             "enable_shell": self.shell.isChecked(),
+            "memory": config.set_memory_mode(
+                self.cfg, self.mem_mode.currentData(),
+                name=self.combo.currentData()),
         }
