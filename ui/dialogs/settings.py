@@ -13,12 +13,13 @@ from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox,
     QDoubleSpinBox, QFileDialog, QFormLayout, QHBoxLayout, QLabel, QLineEdit,
     QMessageBox, QPlainTextEdit, QProgressDialog, QPushButton, QSpinBox,
-    QVBoxLayout, QWidget,
+    QTabWidget, QVBoxLayout, QWidget,
 )
 
 from core import config, discover
 from core.client import LLMClient
 from ui.dialogs.new_provider import NewProviderDialog
+from ui.panels.tool_settings import ToolSettingsPanel
 
 
 def _is_download_dir(p) -> bool:
@@ -46,14 +47,20 @@ def _collect_models(combo: QComboBox, current: str) -> list:
 
 
 class SettingsDialog(QDialog):
-    def __init__(self, cfg: dict, parent=None):
+    def __init__(self, cfg: dict, parent=None, on_tool_toggle=None,
+                 on_tool_bulk=None):
         super().__init__(parent)
         self.setWindowTitle("设置")
-        self.setMinimumWidth(600)
+        self.setMinimumWidth(820)
+        self.setMinimumHeight(600)
         self.cfg = copy.deepcopy(cfg)
         self._loading = False
+        self._on_tool_toggle = on_tool_toggle
+        self._on_tool_bulk = on_tool_bulk
 
-        form = QFormLayout(self)
+        self.tabs = QTabWidget(self)
+        page_model = QWidget()
+        form = QFormLayout(page_model)
 
         # --- 服务商 ---
         self.combo = QComboBox()
@@ -206,33 +213,57 @@ class SettingsDialog(QDialog):
         form.addRow("", self.ctx_hint)
         form.addRow("", self.shell)
 
-        # --- 按钮 ---
-        btns = QDialogButtonBox(
-            QDialogButtonBox.Ok | QDialogButtonBox.Cancel
-        )
+        # --- 模型页专属的动作：接管 / 探测 / 测试，留在这一页里 ---
+        #     放页签外面会在「工具」页也杵着，跟那一页毫无关系
+        acts = QHBoxLayout()
+        acts.setContentsMargins(0, 0, 0, 0)
+        acts.setSpacing(6)
+
         self.takeover_btn = QPushButton("一键接管")
         self.takeover_btn.setObjectName("ghost")
         self.takeover_btn.setToolTip(
             "拉这个服务商的模型清单、问服务端窗口、实测一次工具调用，\n"
             "然后把模型清单/窗口/能力一次填好——不用一个个手敲")
         self.takeover_btn.clicked.connect(self._takeover)
-        btns.addButton(self.takeover_btn, QDialogButtonBox.ActionRole)
+        acts.addWidget(self.takeover_btn)
+
         self.probe_btn = QPushButton("探测工具调用")
         self.probe_btn.setObjectName("ghost")
         self.probe_btn.setToolTip(
             "给它一个必须调工具才能回答的问题，看它到底会不会返回 tool_calls。\n"
             "会花一次极小的请求额度")
         self.probe_btn.clicked.connect(self._probe)
-        btns.addButton(self.probe_btn, QDialogButtonBox.ActionRole)
+        acts.addWidget(self.probe_btn)
+
         test = QPushButton("测试连接")
         test.setObjectName("ghost")
         test.clicked.connect(self._test)
-        btns.addButton(test, QDialogButtonBox.ActionRole)
+        acts.addWidget(test)
+        acts.addStretch(1)
+        actwrap = QWidget()
+        actwrap.setLayout(acts)
+        form.addRow("", actwrap)
+
+        # --- 保存 / 取消：两页共用，钉在页签下面 ---
+        btns = QDialogButtonBox(
+            QDialogButtonBox.Ok | QDialogButtonBox.Cancel
+        )
         btns.accepted.connect(self.accept)
         btns.rejected.connect(self.reject)
         btns.button(QDialogButtonBox.Ok).setText("保存")
         btns.button(QDialogButtonBox.Cancel).setText("取消")
-        form.addRow(btns)
+
+        # --- 工具页：分类在左、卡片在右，拨一下立即生效 ---
+        self.tools_page = ToolSettingsPanel(
+            on_toggle=on_tool_toggle, on_bulk=on_tool_bulk)
+        self.tabs.addTab(page_model, "模型")
+        self.tabs.addTab(self.tools_page, "工具")
+
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(12, 12, 12, 12)
+        outer.setSpacing(8)
+        outer.addWidget(self.tabs, 1)
+        outer.addWidget(btns)
 
         self._load_provider()
 

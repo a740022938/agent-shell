@@ -27,7 +27,6 @@ from ui.dialogs.settings import SettingsDialog
 from ui.panels.info import InfoPanel
 from ui.panels.jobs import JobsPanel
 from ui.panels.plan import PlanPanel
-from ui.panels.tools_list import ToolsListPanel
 from ui.sidebar import Sidebar
 from ui.srv_worker import SrvWorker
 from ui.widgets.chat_view import ChatView
@@ -184,7 +183,6 @@ class MainWindow(QMainWindow):
         threading.Thread(target=work, daemon=True).start()
 
     def _on_mcp_ready(self, n: int, errs: list) -> None:
-        self.tools_list.reload()
         self._refresh_status()
         if errs:
             self.composer_hint.setText(f"MCP：{len(errs)} 个 server 没连上（{errs[0]}）")
@@ -666,31 +664,21 @@ class MainWindow(QMainWindow):
         self.task_view.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.task_view.setWidget(self.task_list)
         self.task_panel = Panel("任务", self.task_view, expanded=False, max_h=320)
-        self.task_panel.toggled.connect(self._on_task_panel_toggled)
 
         # ③ 工具流水
         self.flow = ToolPanel()
         self.flow_panel = Panel("工具流水", self.flow, expanded=True)
-
-        # ④ 工具清单（勾选即启用/停用，写回 config）。包一层滚动：
-        #    右侧四个面板一起展开时高度不够，宁可出滚动条也别把字叠在一起
-        self.tools_list = ToolsListPanel(on_toggle=self._on_tool_toggle)
-        self.tools_view = QScrollArea()
-        self.tools_view.setWidgetResizable(True)
-        self.tools_view.setFrameShape(QScrollArea.NoFrame)
-        self.tools_view.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        self.tools_view.setWidget(self.tools_list)
-        self.tools_list_panel = Panel("工具", self.tools_view, expanded=True)
 
         # ④ 运行信息
         self.info = InfoPanel()
         self.info_panel = Panel("运行信息", self.info, expanded=True)
 
         # 面板顺序即视觉顺序；stretch 决定高度分配（折叠时自动让位）
+        # 工具清单已挪进「设置 → 工具」：它是低频操作，不值得常驻这一个竖列，
+        # 撤掉之后这块高度全还给计划/任务/流水/运行信息
         rv.addWidget(self.plan_panel, 3)
         rv.addWidget(self.task_panel, 5)
         rv.addWidget(self.flow_panel, 3)
-        rv.addWidget(self.tools_list_panel, 3)
         rv.addWidget(self.info_panel, 3)
         return right
 
@@ -774,15 +762,6 @@ class MainWindow(QMainWindow):
 
     # ---------- 任务面板 ----------
 
-    def _on_task_panel_toggled(self, on: bool) -> None:
-        """右侧高度就那么点：看任务表时让工具清单先让位。
-
-        两个都是「清单」，一起展开时各自只露半截，谁也看不全。点开任务就先收工具，
-        关了任务不动它——用户再点开就回来了。
-        """
-        if on:
-            self.tools_list_panel.set_expanded(False)
-
     def _task_stamp_now(self):
         """任务表 + 流程目录的指纹：文件不动就不重建控件。"""
         try:
@@ -833,7 +812,9 @@ class MainWindow(QMainWindow):
     # ---------- 动作 ----------
 
     def _settings(self):
-        dlg = SettingsDialog(self.cfg, self)
+        dlg = SettingsDialog(self.cfg, self,
+                             on_tool_toggle=self._on_tool_toggle,
+                             on_tool_bulk=self._on_tools_bulk)
         if dlg.exec() == QDialog.Accepted:
             self.cfg.update(dlg.values())
             config.save(self.cfg)
@@ -841,7 +822,6 @@ class MainWindow(QMainWindow):
             self.agent.cfg = self.cfg
             self.agent.client.cfg = self.cfg
             self._after_switch()            # 套窗口 + 估算比例按新模型重取
-            self.tools_list.reload()
             self._refresh_status()
             if getattr(dlg, "mcp_changed", False):   # server 清单动过才重连，省得白拉进程
                 self._reload_mcp()
@@ -857,8 +837,6 @@ class MainWindow(QMainWindow):
         self.agent.cfg = self.cfg
         if getattr(dlg, "mcp_changed", False):
             self._reload_mcp()
-        else:
-            self.tools_list.reload()
 
     def _reload_mcp(self):
         old = getattr(self, "mcp", None)
@@ -872,7 +850,6 @@ class MainWindow(QMainWindow):
         for name in [n for n, t in list(tools.REGISTRY.items())
                      if t.group.startswith("mcp:")]:
             tools.REGISTRY.pop(name, None)
-        self.tools_list.reload()
         self._refresh_status()
         self._warm_mcp()
 
@@ -883,6 +860,17 @@ class MainWindow(QMainWindow):
         else:
             disabled.add(name)
         self.cfg.setdefault("tools", {})["disabled"] = sorted(disabled)
+        config.save(self.cfg)
+        tools.configure(self.cfg)
+        self._refresh_status()
+
+    def _on_tools_bulk(self, disabled) -> None:
+        """全开 / 全关：一次写盘。
+
+        走单个 _on_tool_toggle 会写四十多次 config.json——机械盘上能卡半秒，
+        而且每写一次都要重新 configure 一遍。
+        """
+        self.cfg.setdefault("tools", {})["disabled"] = sorted(set(disabled))
         config.save(self.cfg)
         tools.configure(self.cfg)
         self._refresh_status()

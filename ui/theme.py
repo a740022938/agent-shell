@@ -77,6 +77,27 @@ QLabel#groupTitle {{ color:{c['muted']}; font-size:11px; font-weight:600;
                     padding:8px 0 1px 2px; }}
 QLabel#toolsSummary {{ color:{c['muted']}; font-size:11px; padding:2px 2px 4px 2px; }}
 QLabel#toolZh {{ color:{c['muted']}; font-size:11px; padding-top:1px; }}
+/* 工具设置页：左边分类、右边卡片，每张卡一个拨动开关 */
+QListWidget#groupNav {{ background:transparent; border:none; outline:none; }}
+QListWidget#groupNav::item {{ padding:6px 8px; border-radius:6px; color:{c['fg']}; }}
+QListWidget#groupNav::item:hover {{ background:{c['ghost_bg']}; }}
+QListWidget#groupNav::item:selected {{ background:{c['ghost_hover']}; color:{c['accent']};
+                                      font-weight:600; }}
+QWidget#cardHolder {{ background:transparent; }}
+QFrame#toolCard {{ background:{c['card_bg']}; border:1px solid {c['card_border']};
+                  border-radius:7px; }}
+QFrame#toolCard[off="true"] {{ background:{c['ghost_bg']}; border-color:{c['border']}; }}
+QFrame#toolCard[off="true"] QLabel {{ color:{c['muted']}; }}
+QLabel#cardZh {{ font-size:13px; font-weight:600; }}
+QLabel#cardEn {{ color:{c['muted']}; font-size:11px; }}
+QLabel#cardDesc {{ color:{c['muted']}; font-size:12px; }}
+QLabel#cardWhy {{ color:{c['err']}; font-size:11px; }}
+QLabel#tag_read {{ color:{c['ok']}; background:{c['ghost_bg']}; border-radius:4px;
+                  padding:1px 6px; font-size:10px; }}
+QLabel#tag_write {{ color:{c['accent']}; background:{c['ghost_bg']}; border-radius:4px;
+                   padding:1px 6px; font-size:10px; }}
+QLabel#tag_exec {{ color:{c['warn']}; background:{c['ghost_bg']}; border-radius:4px;
+                  padding:1px 6px; font-size:10px; }}
 QToolButton#groupHead {{ color:{c['muted']}; font-size:11px; font-weight:600;
                         text-align:left; padding:4px 2px 2px 2px; border:none;
                         background:transparent; }}
