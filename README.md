@@ -190,8 +190,12 @@ API Key 两种填法，都不用改代码：
 **怎么选，三句话**：
 
 - **默认用 35B-IQ2_XS**：会拆步骤、工具挑得省，多文件任务一次做对。代价是每个字都慢。
-- **赶时间切 8B**：4.7GB、约 50 tok/s，控制条上点一下的事，两档窗口各自独立。
-- **不想占本机就上云端**：最快，但要钱要网，且数据出门。
+- **赶时间上云端**：DeepSeek flash 同任务 5–9 秒，比本地最快的一档还快一倍以上；数据出门，按量计费。
+- **要真看图切 Q4 那档**：只有它带 `mmproj`。8B 那档已删（见下）。
+
+> 8B（Qwen3-8B）档位已移除：它比 35B 快不了多少（同任务 25.4s vs 35.6s），
+> 却要 8 次请求、prompt 膨胀到 71K，还撞 `max_steps` 上限导致收尾自检跑不完。
+> 下面表里 8B 那一行留作历史对照。
 
 > 看图：`UD-Q4_K_M` 带 `mmproj`，能真看画面；**IQ2_XS 不带 mmproj**（`vision: false`），
 > 看图走本机 OCR 认字那条路。真要认图标、认布局，才切回 Q4 那档。
@@ -230,7 +234,6 @@ Qwen3 系默认先写一大段推理再动手。人聊天无所谓，Agent 是�
 现在：Qwen4-35B-A3B-UD-IQ2_XS · 端口 8686
 ────────────────────────────
 ✓ Qwen4-35B-IQ2XS · 主力干活：22.8GB / 32K / 18-26 tok/s，会拆步骤、工具挑得省
-    Qwen3-8B        · 赶时间：4.7GB / 32K / 约 50 tok/s，留 25GB 内存给别的程序
     Qwen4-35B       · 硬骨头+真看图：35GB / 128K / 1.4 tok/s，会吃满内存
 ────────────────────────────
 重启当前档位
@@ -241,20 +244,20 @@ Qwen3 系默认先写一大段推理再动手。人聊天无所谓，Agent 是�
 能力标记、思考开关、端口全部对齐并存盘。切换期间按钮变「⚡ 加载中…」，
 进度写在右下角提示条上，界面不冻（后台线程跑）。
 
-**一个必须先说清的物理约束**：两个档位**不能同时开**。35B 工作集约 30GB、
-8B 约 5GB，这台机器 31.9GB，一起开必把系统逼到「页文件太小」——之前
-PowerShell 崩掉就是这么来的。所以「一键换」不是并行，是**先停后起**，
-代价是那几秒到一两分钟的加载时间。
+**一个必须先说清的物理约束**：两个档位**不能同时开**。35B-Q4 工作集约 30GB、
+IQ2_XS 要 12GB 显存 + 11GB 内存，这台机器 31.9GB 内存，一起开必把系统逼到
+「页文件太小」——之前 PowerShell 崩掉就是这么来的。所以「一键换」不是并行，
+是**先停后起**，代价是那几秒到一两分钟的加载时间（IQ2_XS 因为纯 mmap，只要 6 秒）。
 
 实测（真机，同一台机器）：
 
 | 动作 | 耗时 | 结果 |
 |---|---|---|
-| 8B → 8B（重启） | **4 秒** | 32768 窗口，PID 换新 |
-| 8B → 35B | **65 秒** | 131072 窗口，`vision=true`，可用内存剩 4.8GB |
-| 35B → 8B | 第一次失败，修好后成功 | 见下面第一个坑 |
+| 同档重启 | **4 秒** | PID 换新，窗口不变 |
+| 8B → 35B（历史档位，已删） | **65 秒** | 131072 窗口，`vision=true`，可用内存剩 4.8GB |
+| 35B → 8B（历史档位，已删） | 第一次失败，修好后成功 | 见下面第一个坑 |
 | 35B 起来后跑验收 | 6/6 通过 | 48.8 秒 2 次调用，`hits=1` |
-| 切回 8B 后跑验收 | 6/6 通过 | 13.3 秒 3 次调用，`hits=1` |
+| 起 IQ2_XS | **6 秒** | 纯 mmap 只映射不预读，22.8GB 秒开 |
 
 **真机撞出来的两个坑**（都写进文档了，不是"应该没问题"）：
 
@@ -274,8 +277,10 @@ PowerShell 崩掉就是这么来的。所以「一键换」不是并行，是**�
   "local": {
     "server_exe": "C:\\llama.cpp\\b13171\\llama-server.exe",
     "profiles": {
-      "Qwen3-8B":  { "model": "...", "port": 8686, "ctx": 32768, "no_think": true,
-                     "reasoning_budget": 0, "extra": ["-ctk","q4_0","-ctv","q4_0"] },
+      "Qwen4-35B-IQ2XS": { "model": "...IQ2_XS-00001-of-00002.gguf", "port": 8686,
+                           "ctx": 32768, "no_think": false, "reasoning_budget": -1,
+                           "extra": ["--n-cpu-moe","24","--moe-cache-mib","3072",
+                                     "--load-mode","none","--fit","off","--reasoning","auto"] },
       "Qwen4-35B": { "model": "...", "mmproj": "...", "ctx": 131072, "no_think": false,
                      "reasoning_budget": -1, "load_timeout": 420,
                      "extra": ["--n-cpu-moe","40","--moe-cache-mib","5120"] }
@@ -290,7 +295,7 @@ PowerShell 崩掉就是这么来的。所以「一键换」不是并行，是**�
 
 ```powershell
 venv\Scripts\python.exe scripts\switch_profile.py              # 看状态和档位
-venv\Scripts\python.exe scripts\switch_profile.py Qwen3-8B     # 切这一档
+venv\Scripts\python.exe scripts\switch_profile.py Qwen4-35B-IQ2XS  # 切这一档
 venv\Scripts\python.exe scripts\switch_profile.py --stop       # 只停
 ```
 
@@ -1999,7 +2004,8 @@ venv\Scripts\python.exe scripts\stress_save_as.py          # 另存为整条链�
   `hello--b`。要整句写字就用 `write_clipboard` + `ctrl+v`，`type` 只适合短词。
 - **Agent 自己的输入框不认 SendInput 的 Enter**：字在框里、光标在框里，`enter` 按下去
   不发送（换行/发送那套走的是 Qt 的 keyPressEvent）。让它「自己发消息」得点「发送」按钮。
-- 本地 8B 是纯文本模型（`no_think` 那套只关思考、不开眼睛）：要看画面还得换 35B + `mmproj`。
+- 主力档 IQ2_XS 不带视觉（`vision: false`）：要看画面（认图标、认布局）得切到带 `mmproj` 的 35B-Q4，
+  或者走本机 OCR 认字那条路。
 - 批量是**串行**的，一条跑完才下一条，没有并行；上限 500 条。批量里每条之间默认
   停 0.3 秒（`gap`），给上一条的窗口和对话框留时间关掉——调成 0 会在真机上撞车。
 - 批量第一条有时会明显偏慢：进程里第一次起常驻 PowerShell 会话 + 系统正忙时，

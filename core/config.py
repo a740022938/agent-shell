@@ -86,17 +86,6 @@ PRESETS = {
         "threads": 6,
         # 档位：一个 gguf 一套启动参数。换档 = 停旧的、起新的、等真就绪（core/llamasrv.py）
         "profiles": {
-            "Qwen3-8B": {
-                "model": r"D:\AI-Models\Qwen3-8B-GGUF\Qwen3-8B-Q4_K_M.gguf",
-                "port": 8686,
-                "ctx": 32768,
-                "ngl": 999,
-                "no_think": True,
-                "vision": False,
-                "reasoning_budget": 0,
-                "note": "日常干活：4.7GB / 32K / 约 50 tok/s，留 25GB 内存给别的程序",
-                "extra": ["-ctk", "q4_0", "-ctv", "q4_0"],
-            },
             "Qwen4-35B": {
                 "model": (r"D:\AI-Models\unsloth__Qwen4-35B-A3B-GGUF\UD-Q4_K_M"
                           r"\Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf"),
@@ -111,6 +100,20 @@ PRESETS = {
                 "load_timeout": 420,
                 "note": "硬骨头：35GB / 128K / 约 1.4 tok/s，能真看图，会吃满内存",
                 "extra": ["--n-cpu-moe", "40", "--moe-cache-mib", "5120",
+                          "--load-mode", "none", "--fit", "off", "--reasoning", "auto"],
+            },
+            "Qwen4-35B-IQ2XS": {
+                "model": (r"D:\AI-Models\unsloth__Qwen4-35B-A3B-GGUF\UD-IQ2_XS"
+                          r"\Qwen4-35B-A3B-UD-IQ2_XS-00001-of-00002.gguf"),
+                "port": 8686,
+                "ctx": 32768,
+                "ngl": 999,
+                "no_think": False,
+                "vision": False,
+                "reasoning_budget": -1,
+                "load_timeout": 600,
+                "note": "主力干活：22.8GB / 32K / 18-26 tok/s，会拆步骤、工具挑得省",
+                "extra": ["--n-cpu-moe", "24", "--moe-cache-mib", "3072",
                           "--load-mode", "none", "--fit", "off", "--reasoning", "auto"],
             },
         },

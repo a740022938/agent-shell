@@ -39,31 +39,31 @@ def fresh():
 print("=== 1. 档位清单 ===")
 cfg = fresh()
 pf = llamasrv.profiles(cfg)
-chk("两档都在", set(pf) == {"Qwen3-8B", "Qwen4-35B"}, str(list(pf)))
-chk("8B 有 model 路径", "Qwen3-8B" in str(pf["Qwen3-8B"]["model"]))
+chk("两档都在", set(pf) == {"Qwen4-35B-IQ2XS", "Qwen4-35B"}, str(list(pf)))
+chk("IQ2_XS 有 model 路径", "IQ2_XS" in str(pf["Qwen4-35B-IQ2XS"]["model"]))
 chk("35B 带 mmproj", "mmproj" in pf["Qwen4-35B"])
 
 print("\n=== 2. 按 model 路径反查档位（兼容老配置） ===")
-p8 = pf["Qwen3-8B"]["model"]
+p8 = pf["Qwen4-35B-IQ2XS"]["model"]
 cfg["providers"]["local"]["model"] = p8
 name, p = llamasrv.profile(cfg)
-chk("反查命中 8B", name == "Qwen3-8B", name)
+chk("反查命中 IQ2_XS", name == "Qwen4-35B-IQ2XS", name)
 chk("拿到的就是那份配置", p.get("model") == p8)
 cfg["providers"]["local"]["model"] = r"D:\不存在\别的.gguf"
 name2, _ = llamasrv.profile(cfg)
 chk("认不出来就回空名，不硬猜", name2 == "", name2)
 
-print("\n=== 3. 拼命令：8B ===")
+print("\n=== 3. 拼命令：IQ2_XS（主力档）===")
 cfg = fresh()
-a = llamasrv.build_args(cfg, "Qwen3-8B")
+a = llamasrv.build_args(cfg, "Qwen4-35B-IQ2XS")
 j = " ".join(a)
 chk("-m 是模型全路径", a[a.index("-m") + 1] == p8)
 chk("-c 32768", "-c 32768" in j, j)
-chk("--reasoning-budget 0（硬关思考）", "--reasoning-budget 0" in j, j)
-chk("-ctk q4_0", "-ctk q4_0" in j, j)
+chk("--reasoning-budget -1（不限，让它想）", "--reasoning-budget -1" in j, j)
+chk("MoE 放 CPU：--n-cpu-moe 24", "--n-cpu-moe 24" in j, j)
 chk("--port 8686", "--port 8686" in j, j)
 chk("--jinja 开着", "--jinja" in j)
-chk("没有 mmproj（纯文本模型）", "--mmproj" not in j)
+chk("没有 mmproj（IQ2_XS 不带视觉）", "--mmproj" not in j)
 chk("只有一个 -m", a.count("-m") == 1, str(a.count("-m")))
 
 print("\n=== 4. 拼命令：35B ===")
@@ -79,7 +79,7 @@ chk("--reasoning-budget -1（不限，让它想）", "--reasoning-budget -1" in 
 chk("35B 不带 q4_0 KV（老命令没加，别乱动）", "-ctk" not in jb, jb)
 
 print("\n=== 5. 日志路径：中文档位名也得能落盘 ===")
-o, e = llamasrv.log_paths("Qwen3-8B")
+o, e = llamasrv.log_paths("Qwen4-35B-IQ2XS")
 chk("主日志在 logs 下", o.parent.name == "logs" and o.suffix == ".log", str(o))
 chk("err 日志分开", e.name.endswith(".err.log"), str(e))
 o2, _ = llamasrv.log_paths("带 空格/斜杠的名字")
@@ -101,7 +101,7 @@ chk("端口探活：没人听的探不到", llamasrv.port_open(9) is False)
 print("\n=== 7. status 在服务没起的时候不许报 up ===")
 cfg = fresh()
 cfg["providers"]["local"]["model"] = p8                          # 让它反查得到档位
-cfg["providers"]["local"]["profiles"]["Qwen3-8B"]["port"] = 9    # 离谱端口：没人听
+cfg["providers"]["local"]["profiles"]["Qwen4-35B-IQ2XS"]["port"] = 9    # 离谱端口：没人听
 st = llamasrv.status(cfg)
 chk("up=False", st["up"] is False, str(st))
 chk("端口取自档位，不是 base_url 里的 8686", st["port"] == 9, str(st["port"]))
@@ -114,15 +114,15 @@ cfg["providers"]["local"]["models"] = ["旧的"]
 cfg["providers"]["local"]["model_ctx"] = {"旧的": {"max_tokens": 1, "reserve": 1}}
 cfg["providers"]["local"]["model_caps"] = {"旧的": {"tools": False, "json": False, "vision": True}}
 cfg["providers"]["local"]["no_think"] = False
-r = llamasrv.apply(cfg, "Qwen3-8B")
+r = llamasrv.apply(cfg, "Qwen4-35B-IQ2XS")
 loc = cfg["providers"]["local"]
 chk("apply 成功", r["ok"] is True, str(r))
 chk("① model 改了", loc["model"] == p8)
 chk("② models 新的排第一", loc["models"][0] == p8 and "旧的" in loc["models"], str(loc["models"]))
 chk("③ model_ctx 有 32768", loc["model_ctx"][p8]["max_tokens"] == 32768)
 chk("④ model_caps.tools 真", loc["model_caps"][p8]["tools"] is True)
-chk("④ model_caps.vision 假（8B 是纯文本）", loc["model_caps"][p8]["vision"] is False)
-chk("no_think 跟着档位开", loc["no_think"] is True)
+chk("④ model_caps.vision 假（IQ2_XS 无 mmproj）", loc["model_caps"][p8]["vision"] is False)
+chk("no_think 跟着档位关（IQ2_XS 要它想）", loc["no_think"] is False)
 chk("全局 context 跟着套到 32768", cfg["context"]["max_tokens"] == 32768,
     str(cfg["context"]))
 
@@ -142,8 +142,8 @@ chk("start 空档位 -> 说清有哪些档",
 
 print("\n=== 11. 模型文件不在要先报，别等起进程才炸 ===")
 cfg = fresh()
-cfg["providers"]["local"]["profiles"]["Qwen3-8B"]["model"] = r"D:\不存在\x.gguf"
-r = llamasrv.start(cfg, "Qwen3-8B")
+cfg["providers"]["local"]["profiles"]["Qwen4-35B-IQ2XS"]["model"] = r"D:\不存在\x.gguf"
+r = llamasrv.start(cfg, "Qwen4-35B-IQ2XS")
 chk("提前拒绝", r["ok"] is False and "不在了" in r["detail"], r.get("detail", ""))
 
 print()
