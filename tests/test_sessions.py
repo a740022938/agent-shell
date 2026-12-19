@@ -43,6 +43,10 @@ def main():
     loaded = store.load(a.id)
     check("重新载入内容一致", loaded.messages == a.messages)
     check("重新载入保留标题", loaded.title == a.title)
+    check("摘要取自最后一句答复", a.gist.startswith("目录里有两个文件"), a.gist)
+    check("重新载入保留摘要", loaded.gist == a.gist, loaded.gist)
+    check("列表项带摘要字段", "gist" in store.list_meta()[0], str(store.list_meta()[0]))
+    check("只有提问没有答复时摘要是空", (b.gist or "") == "", b.gist)
 
     store.delete(a.id)
     check("删除后不在列表里", a.id not in [m["id"] for m in store.list_meta()])

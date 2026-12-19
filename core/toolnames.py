@@ -64,6 +64,10 @@ ZH = {
     # ---- 跨会话记忆（core/tools/builtin/memory.py）----
     "remember": "记一条",
     "recall": "翻记忆",
+    "forget": "删记忆",
+    # ---- 旧会话（core/tools/builtin/history.py）----
+    "find_sessions": "翻旧会话",
+    "read_session": "读旧会话",
     # ---- 元信息（core/tools/builtin/catalog.py）----
     "list_tools": "看工具",
     "tidy_memory": "整记忆",

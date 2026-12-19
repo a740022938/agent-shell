@@ -14,7 +14,7 @@ import threading
 import time
 
 from . import (attach, config, context, events, handoff, journal, memory, ocr,
-               tools, verify)
+               store, tools, verify)
 from .client import LLMClient
 from .logging import log
 from .session import Session
@@ -62,7 +62,11 @@ SYSTEM_TMPL = """你是一个运行在用户本机的桌面 Agent，靠工具真
 12. 碰到「下次还会用到的事实」，用 remember 存一条，别让它随会话丢掉：项目的路径和入口、
    跑测试的命令、链路为什么这么定、坑怎么绕过去。一句话一条，写结论不写过程。
    反过来——这次做了什么、聊天里说过的话、临时的输出——一律不要记，记忆一脏就没人看了。
-   最近那部分记忆开工时已经自动带上，想找更早的细节再调 recall。
+   最近那部分记忆开工时已经自动带上，想找更早的细节再调 recall；记错的用 forget 删掉
+   （一条错了的旧事实比没有更坏）。
+13. 用户说「接着上次」「之前那个活」「上次怎么弄的」，先看下面「最近的会话」那段索引：
+   **记忆里只有结论，过程在会话里**——find_sessions 按关键词翻，read_session 读某个会话的最后几条。
+   翻到了就说清接的是哪一条（时间 + 标题），别凭印象编；翻不到就照实说没找到，问一句是哪件事。
 
 当前访问权限：{access}（{access_hint}）。权限不够时直接说明需要什么权限，不要假装做到。
 
@@ -87,16 +91,49 @@ SYSTEM_CHAT_TMPL = """你是一个运行在用户本机的桌面助手。注意�
 {memory}"""
 
 
-def memory_digest() -> str:
-    """跨会话记忆 → system prompt 里的一段。
+RECENT_N = 3           # system prompt 里带几个最近会话
+RECENT_CHARS = 600     # 这段的总字数预算
+
+
+def recent_digest(sid: str = "") -> str:
+    """最近几个会话各是什么事，三五行。
+
+    记忆记结论，这段给的是「上次那摊活在哪儿」：用户一句「接着上次」，
+    模型不必先搜一遍就知道该翻哪个 id。只放索引（时间 + 标题 + 结果一行），
+    正文一律现读——索引写多了，注入的那段就成了噪音。
+    """
+    try:
+        metas = store.recent(RECENT_N, exclude=sid)
+    except Exception:            # noqa: BLE001
+        return ""
+    if not metas:
+        return ""
+
+    lines = ["最近的会话（只是索引；要看过程用 find_sessions / read_session）："]
+    for m in metas:
+        when = time.strftime("%m-%d %H:%M", time.localtime(m.get("updated") or 0))
+        row = f"- {when} · {m.get('title') or '未命名'}"
+        gist = (m.get("gist") or "").strip()
+        if gist:
+            row += f" · 结果：{gist}"
+        row += f"（id {m.get('id')}，{m.get('count') or 0} 条）"
+        lines.append(row)
+    return "\n".join(lines)[:RECENT_CHARS]
+
+
+def memory_digest(sid: str = "") -> str:
+    """跨会话记忆 → system prompt 里的一段。后面接最近会话的索引。
 
     读不出来就当没有：记忆是锦上添花，不能因为它把启动搞挂。
     """
     try:
         text = memory.digest()
     except Exception:            # noqa: BLE001
-        return ""
-    return text or "（还没有跨会话记忆。碰到值得长期记住的事实，用 remember 存一条。）"
+        text = ""
+    if not text:
+        text = "（还没有跨会话记忆。碰到值得长期记住的事实，用 remember 存一条。）"
+    recent = recent_digest(sid)
+    return f"{text}\n\n{recent}" if recent else text
 
 
 # 工具把图片回传给我时的标记。MCP server 的 image content 由 core/mcp.py# 存进附件仓库后只回一个 id，这里剥出来换成真正的图。
@@ -303,7 +340,7 @@ class Agent:
             work_dir=tools.WORK_DIR, max_steps=max_steps,
             access=treg.ACCESS_LABELS.get(lvl, lvl),
             access_hint=treg.ACCESS_HINTS.get(lvl, ""),
-            memory=memory_digest())}
+            memory=memory_digest(self.session.id))}
 
         # Qwen3 系默认先写一大段推理再动手，每一步都要多等好几秒。
         # 这个软开关挂在 system 末尾就整轮生效，只在配置明确要求时加（见 config.no_think）

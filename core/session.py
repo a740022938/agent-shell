@@ -1,11 +1,50 @@
-"""会话状态：对话历史 + 标题 + 时间戳。
+"""会话状态：对话历史 + 标题 + 摘要 + 时间戳。
 
 这里只管数据结构，落盘读写交给 core/store.py。
 存进 messages 的只有对话级别内容（用户说的 + Agent 最终答复），
 中间的工具调用不入档——旧工具输出对续聊没用，还会撑爆上下文。
 """
+import re
 import time
 import uuid
+
+# 摘要开头的记号：表格的竖线、标题井号、列表星号——对「这是哪件事」没帮助
+_GIST_LEAD = re.compile(r"^[#>\s|*\-+·]+")
+_GIST_CUT = re.compile(r"[。！？；\n]")
+
+
+def gist_of(messages: list, limit: int = 60) -> str:
+    """从消息列表里抽「最后干成了什么」：最后一条答复的第一句。
+
+    为什么不调模型来总结：要花钱、要多等一次往返，而且这一行的用途很窄——
+    翻旧会话时一眼认出「是哪件事」就够了，不需要漂亮。
+    标题取的是**第一句提问**（「动手吧！」「继续」这种常常啥都看不出），
+    摘要取的是**最后一句答复**，两者合起来才能定位一件事。
+
+    单独拿出来是因为老会话文件里没有 gist 字段：读的时候现算一份，
+    不然升级前的历史就成了「一堆看不出内容的标题」。
+    """
+    for m in reversed(messages or []):
+        if m.get("role") != "assistant":
+            continue
+        text = " ".join((m.get("content") or "").split())
+        text = _GIST_LEAD.sub("", text).replace("`", "").strip()
+        if not text:
+            continue
+        head = _GIST_CUT.split(text)[0].strip() or text
+        if len(head) <= limit:
+            return head
+        cut = head[:limit]
+        # 切点落在英文/路径中间就退回这串字母的开头——「Agent内置工具清单.t」
+        # 这种半截名字，看着比直接省略还难受
+        if cut and cut[-1].isascii() and not cut[-1].isspace():
+            i = len(cut) - 1
+            while i > 0 and cut[i - 1].isascii() and not cut[i - 1].isspace():
+                i -= 1
+            if i > 0:
+                cut = cut[:i]
+        return cut.rstrip(" \t，,、；;：:.") + "…"
+    return ""
 
 
 class Session:
@@ -14,6 +53,7 @@ class Session:
         self.created = time.time()
         self.updated = self.created
         self.title = ""
+        self.gist = ""              # 这轮最后干成了什么，见 auto_gist()
         self.messages = []          # [{"role": "user"|"assistant", "content": str}]
         self.usage = {"prompt": 0, "completion": 0, "total": 0}
         self.ctx_ratio = 1.0        # token 估算的校正系数，攒几次真实用量后变准
@@ -25,6 +65,10 @@ class Session:
                 if t:
                     return t[:limit] + ("…" if len(t) > limit else "")
         return "新会话"
+
+    def auto_gist(self, limit: int = 60) -> str:
+        """这轮最后干成了什么，见模块级的 gist_of()。"""
+        return gist_of(self.messages, limit)
 
     def add_user(self, text: str, images: list = None) -> None:
         m = {"role": "user", "content": text}
@@ -50,6 +94,8 @@ class Session:
 
     def clear(self) -> None:
         self.messages.clear()
+        self.title = ""
+        self.gist = ""              # 清空后旧的「结果」就不作数了，别让列表骗人
         self.updated = time.time()
 
     @property
@@ -62,6 +108,7 @@ class Session:
         return {
             "id": self.id,
             "title": self.title or self.make_title(),
+            "gist": self.gist,
             "created": self.created,
             "updated": self.updated,
             "usage": self.usage,
@@ -75,6 +122,7 @@ class Session:
         s.created = data.get("created") or time.time()
         s.updated = data.get("updated") or s.created
         s.title = data.get("title") or ""
+        s.gist = data.get("gist") or ""
         s.messages = data.get("messages") or []
         s.usage = data.get("usage") or {"prompt": 0, "completion": 0, "total": 0}
         s.ctx_ratio = float(data.get("ctx_ratio") or 1.0)

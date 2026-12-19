@@ -50,6 +50,30 @@ def recall(query: str = "", section: str = "") -> str:
 
 
 @tool(
+    "forget",
+    "删掉一条记错的跨会话记忆。给一段能认出那条的原文，**只命中一条才删**。"
+    "记歪了、事实反了、或两条互相打架时用它；只是换了说法用 remember 覆盖就行，不必删。"
+    "默认只回「要删的是哪条」，带 confirm=true 才真删（删前自动备份）。",
+    {
+        "type": "object",
+        "properties": {
+            "text": {"type": "string",
+                     "description": "那条记忆里的一段原文，至少 4 个字；撞车了就写长一点"},
+            "section": {"type": "string",
+                        "description": "只在这一节里找，如 agent-shell。空则全找"},
+            "confirm": {"type": "boolean",
+                        "description": "true 才真删。默认 false，只告诉你删哪条"},
+        },
+        "required": ["text"],
+    },
+    group="memory",
+    mode="write",
+)
+def forget(text: str, section: str = "", confirm: bool = False) -> str:
+    return mem.forget(text, section, confirm)
+
+
+@tool(
     "tidy_memory",
     "整理跨会话记忆：把「换个说法又记一遍」的合并掉，超量时淘汰最旧的。"
     "默认只出计划、不动文件，看清楚了再 apply=true。"

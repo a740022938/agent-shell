@@ -85,7 +85,12 @@ class Sidebar(QFrame):
         for m in metas:
             it = QListWidgetItem(m["title"])
             it.setData(Qt.UserRole, m["id"])
-            it.setToolTip(f"{fmt_time(m['updated'])} · {m['count']} 条消息")
+            # 标题取的是第一句提问（「动手吧！」这种啥都看不出），
+            # 悬停时把「最后干成了什么」也给它看——列表宽度有限，不硬塞第二行
+            tip = f"{fmt_time(m['updated'])} · {m['count']} 条消息"
+            if m.get("gist"):
+                tip += f"\n结果：{m['gist']}"
+            it.setToolTip(tip)
             self.list.addItem(it)
             if m["id"] == current_id:
                 self.list.setCurrentItem(it)

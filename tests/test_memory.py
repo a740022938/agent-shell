@@ -63,6 +63,33 @@ def main() -> int:
         chk("空内容被挡", "没写内容" in mem.remember("x", "   "))
         chk("超长被挡", "太长" in mem.remember("x", "啊" * 300))
 
+        print("— 删一条（forget）—")
+        mem.BACKUP_DIR = Path(td) / "bak"
+        mem.remember("端口", "本地引擎端口 8686")
+        mem.remember("端口", "备用引擎端口 8188")
+
+        chk("太短不猜", "要说清删哪条" in mem.forget("端口"))
+        chk("查无此条照实说", "没有包含" in mem.forget("绝对没有这段原文"))
+        out = mem.forget("引擎端口")
+        chk("命中多条不替人猜", "命中 2 条" in out, out)
+        chk("多条时把候选列出来", "8686" in out and "8188" in out, out)
+
+        before = mem.count()
+        out = mem.forget("8686")
+        chk("唯一命中先出预览", "要删的是这一条" in out, out)
+        chk("预览不动文件", mem.count() == before, mem.count())
+        out = mem.forget("8686", confirm=True)
+        chk("确认后真删", "已删掉一条" in out, out)
+        chk("条数减一", mem.count() == before - 1, mem.count())
+        chk("删的是那条、另一条还在", "8188" in mem.recall("8188"), mem.recall("8188"))
+        chk("删前留了备份",
+            mem.BACKUP_DIR.exists() and any(mem.BACKUP_DIR.iterdir()))
+
+        mem.remember("独苗节", "这个节只有这一条孤零零的记录")
+        mem.forget("孤零零的记录", confirm=True)
+        chk("空节跟着一起撤",
+            "## 独苗节" not in mem.PATH.read_text(encoding="utf-8"))
+
         print("— 注入 —")
         d = mem.digest()
         chk("digest 带节名", "### agent-shell" in d, d[:200])

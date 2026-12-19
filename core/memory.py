@@ -204,6 +204,56 @@ def remember(section: str, text: str) -> str:
     return f"已记入「{title}」：{body}"
 
 
+def forget(text: str = "", section: str = "", confirm: bool = False) -> str:
+    """删掉一条记错的。text 是原文里的一段，必须**只命中一条**。
+
+    为什么不支持批量：条目之间本来就长得像——「端口 8686」和「端口 8188」
+    字面上九成一样，事实却相反。模型手上只有一个模糊印象，一次删一串
+    等于拿记忆去赌；宁可让它多问一轮，也别删错。
+    命中的条数不是 1 就把候选列出来，让它挑更长的原文。
+    """
+    body = " ".join((text or "").split())
+    if len(body) < 4:
+        return ("要说清删哪条：给一段能认出来的原文（至少 4 个字）。"
+                "不记得原文就先 recall 看一眼。")
+    want = (section or "").strip()
+
+    sections = _read()
+    hits = []                                    # [(节序号, 条序号, 节名, 日期, 正文)]
+    for si, (name, items) in enumerate(sections):
+        if want and want not in name:
+            continue
+        for ii, (date, txt) in enumerate(items):
+            if body in txt:
+                hits.append((si, ii, name, date, txt))
+
+    if not hits:
+        return f"记忆里没有包含「{body}」的条目。先用 recall 看看原文是怎么写的。"
+
+    if len(hits) > 1:
+        lines = [f"「{body}」命中 {len(hits)} 条，不敢替你猜是哪一条。"
+                 "换一段更长、只属于那条的原文再删："]
+        for i, (_, _, name, date, txt) in enumerate(hits[:8], 1):
+            lines.append(f"  {i}. [{name}] {date or '无日期'} · {txt[:56]}")
+        if len(hits) > 8:
+            lines.append(f"  …还有 {len(hits) - 8} 条")
+        return "\n".join(lines)
+
+    si, ii, name, date, txt = hits[0]
+    if not confirm:
+        return (f"要删的是这一条（{name} · {date or '无日期'}）：\n  {txt}\n"
+                "确认就再调一次，带 confirm=true。")
+
+    bak = _backup()
+    sections[si][1].pop(ii)
+    kept = [(n, rows) for n, rows in sections if rows]    # 空掉的节一起撤
+    _write(kept)
+    left = count()
+    msg = f"已删掉一条（{name} · {date or '无日期'}）：{txt[:60]}"
+    msg += f"\n记忆现在 {left} 条。" + (f"删之前的原样留在 {bak}" if bak else "")
+    return msg
+
+
 def _backup() -> str:
     """写之前留一份。返回备份路径（没写成返回空串）。"""
     try:
