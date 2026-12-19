@@ -352,6 +352,21 @@ def main() -> int:
     finally:
         subprocess.run(f'reg delete "{RKEY}" /f', shell=True, capture_output=True)
 
+    # ===== 13. 控制台输出解码：三种编码都要认 =====
+    print("\n== 13. 控制台输出解码（msiexec 是 UTF-16LE，reg 是 GBK）==")
+    txt = "此操作只对目前安装的产品有效。"
+    ok(un._decode(txt.encode("utf-16-le")) == txt,
+       "UTF-16LE（无 BOM，msiexec 的真实格式）解回原文")
+    ok(un._decode(b"\xff\xfe" + txt.encode("utf-16-le")) == txt, "带 BOM 的 UTF-16LE 也能解")
+    ok(un._decode(txt.encode("utf-8")) == txt, "UTF-8 中文原样")
+    ok(un._decode(txt.encode("gbk")) == txt, "GBK 中文原样")
+    ok(un._decode(b"All done\n") == "All done\n", "纯 ASCII 原样")
+    raw = bytes.fromhex("646bcd645c4fea53f95bee764d52895bc5888476a74ec1540967486502300a000d00")
+    got = un._decode(raw)
+    ok(got.startswith("此操作只对目前安装的产品有效"), f"真机抓到的原始字节 → {got!r}")
+    ok(un._decode(b"") == "", "空输出 → 空串（不是 None）")
+    ok(isinstance(un._decode(bytes(range(256))), str), "一串随便的二进制不会崩，只返回字符串")
+
     print(f"\n卸载器测试：{PASS} 通过 / {FAIL} 失败")
     return 0 if FAIL == 0 else 1
 

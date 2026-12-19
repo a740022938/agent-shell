@@ -29,6 +29,7 @@ import re
 import shutil
 import subprocess
 import time
+import unicodedata
 from pathlib import Path
 
 
@@ -62,14 +63,44 @@ class UninstallError(Exception):
     """参数不对、卸载器不在——起跑前就该拦住。"""
 
 
+_BAD_CAT = {"Cc", "Cn", "Co", "Cs", "Cf"}
+
+
+def _score(s: str) -> int:
+    """给一次解码结果打「像不像人话」的分：控制符/私用区/未分配字符都算坏。
+    msiexec 的 UTF-16LE 用 GB18030 也能"解成功"，但会解出私用区字符（\\ue7xx），
+    正是靠这个分数把它比下去。"""
+    bad = 0
+    for ch in s:
+        if ch in "\r\n\t":
+            continue
+        if unicodedata.category(ch) in _BAD_CAT:
+            bad += 10
+    return bad
+
+
 def _decode(b: bytes) -> str:
-    """控制台输出解码：中文 Windows 是 936，先按 utf-8 试，不行再退 gbk。"""
-    for enc in ("utf-8", "gbk"):
+    """控制台输出解码。中文 Windows 上什么样都有，真机逐一撞过：
+    - 多数现代 CLI：UTF-8
+    - reg.exe / 老卸载器：GBK（cp936）
+    - **msiexec /qn：UTF-16LE**（没有 BOM；而且 GB18030 也能"解成功"，
+      只是满屏私用区字符——所以不能靠"谁先解成功"，要比谁解得干净）
+    """
+    if not b:
+        return ""
+    if b[:2] == b"\xff\xfe":
+        return b[2:].decode("utf-16-le", "replace").rstrip("\x00")
+    cands = []
+    for order, enc in enumerate(("utf-8", "gbk", "gb18030", "utf-16-le")):
         try:
-            return b.decode(enc)
+            s = b.decode(enc)
         except UnicodeDecodeError:
             continue
-    return b.decode("utf-8", "replace")
+        cands.append((_score(s), order, s))
+    if not cands:
+        return b.decode("utf-8", "replace")
+    cands.sort(key=lambda t: (t[0], t[1]))
+    return cands[0][2].rstrip("\x00")
 
 
 def _run(cmd: str, timeout: int = 60) -> tuple[int, str]:

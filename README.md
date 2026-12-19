@@ -1392,6 +1392,23 @@ exe 就不算壳。代价是认领会比 `hollow()` 宽一点，但**动手范�
 
 同一个任务连续两轮死在「已达步数上限 8」上（一次在找卸载器、一次在读备份文件），
 `config.json` 的 `max_steps` 提到 12。
+**msi 这条路真机跑通了（顺手抓到一个乱码坑）**
+
+之前 `.msi` 的装和卸都只有单测，没在真机上跑过。这次的样本是现场造的：用标准库
+`msilib` 生成一个最小的 per-user msi（装进 `%LOCALAPPDATA%\UninstallProbe`、
+顺手在 `HKCU\Software\LocalProbe` 写一条值），**不需要管理员**——这台机器的账户
+只在 Users 组里，all-users 的包一律装不动，per-user 才是能真跑的那条路。
+
+- `install_app`：后台 `msiexec /i "probe.msi" /qn /norestart /l*v …`，退出码 0，
+  文件和 `HKCU` 登记项都在。
+- `uninstall_app`：`msiexec /x "probe.msi" /qn /norestart`，0.3 秒、退出码 0、
+  反向验收通过，目录和 `HKCU\Software\LocalProbe` 整棵都没了，`own` 里没有残留可清。
+- 再卸一次：退出码 **1605**，翻成「这个产品本来就没装（所以等于已经卸干净了）」。
+
+真机第一遍就露出一个乱码：1605 那条中文提示在工具里显示成 `dk蚫\O闟鵞…`。
+原因是 **msiexec 的输出是 UTF-16LE、而且没有 BOM**，原来的解码只试了 UTF-8 和 GBK；
+更阴的是 GB18030 能把这段字节「解成功」，解出一片私用区字符——所以
+「谁先解码成功就用谁」永远选不对。改法见架构第 161 条。
 
 ## 看跑到哪了：job_tail
 
