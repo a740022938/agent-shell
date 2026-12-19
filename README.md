@@ -250,6 +250,7 @@ token 也按**固定 1024 一张**记，不看 base64 有多长——否则一�
 | `run_python` | code | 执行 | 跑一段 Python 或一个 `.py`，用的是项目自己的 venv，标准档下每次要确认 |
 | `web_search` | web | 只读 | 联网搜索，走本机自建的 SearXNG，见下一节 |
 | `fetch_page` | web | 只读 | 打开网页读正文（纯文本），可分段续读 |
+| `http_request` | web | 写 | 往外发一次 HTTP 请求：调本机服务 / 公开 API，图片自动回灌，二进制可存盘 |
 | `list_windows` | desktop | 只读 | 列出开着的窗口：标题、程序名、位置大小、谁在前台 |
 | `screen_shot` | desktop | 只读 | 截屏给模型看，可只截某个窗口（会先激活它） |
 | `read_clipboard` | desktop | 只读 | 读剪贴板文字——比 OCR 准，字是原样的 |
@@ -953,6 +954,46 @@ fs_batch(op="move", from_dir="D:\下载", pattern="IMG_*.jpg",
 挑中 IT之家那条 → `fetch_page` 读到 2053 字 → 回答「2026年12月3日晚发布，2.74 万亿参数、
 单 Token 激活 660 亿、百万上下文、输入 5 元/输出 20 元每百万 Token，来源 IT之家」。
 
+## 往外发请求：http_request
+
+上面两条都是「读别人的网页」。真正干活还要能**发出去**：驱动本机服务、调公开 API、往自建服务提交数据。
+
+```
+http_request(url="http://127.0.0.1:8686/v1/models")
+http_request(url="http://127.0.0.1:8686/v1/chat/completions", method="POST",
+             json_body={"model": ..., "messages": [{"role": "user", "content": "..."}]})
+http_request(url="https://httpbin.org/image/jpeg", save_to="D:\下载\a.jpg")
+```
+
+**支持**：GET / POST / PUT / PATCH / DELETE；`params`（拼查询串）、`json_body`（自动带
+`application/json`，中文不转义成 `\u`）、`form`（表单）、`data`（纯文本）；`headers` 随便加。
+
+**三条底线，都是踩过的方向**
+
+1. **只走 http / https**。别的协议一律不认——`file://` 能读任意本地文件，放行就等于把所有文件沙箱拆了
+2. **4xx / 5xx 也算「发通了」**。大部分 API 把错误原因写在 body 里，`{"error": "no such thing"}` 比「请求失败」有用得多，所以照读照给
+3. **回来的东西有上限**：读 4MB 就停，给模型看的正文只截 3000 字。不设限的话，一个视频流能把内存和上下文一起撑爆
+
+**回来的东西怎么处理**
+
+| 回来的类型 | 处理 |
+|---|---|
+| 文本 / JSON / XML | 直接给，超 3000 字说「还有多少字」 |
+| 图片 | 存进附件仓库，返回 `[[attach:att://...]]`——模型能直接看 |
+| 别的二进制（pdf/zip/音频） | 不给 `save_to` 就只报「类型、多大」；给了就存到那儿 |
+
+**编码**：先看 `charset`，没有就试 utf-8，再试 gbk。都解不开才认成二进制——
+宁可说「这是二进制」，也不把乱码当正文交给模型（它会一本正经总结出不存在的信息）。
+
+**真机验证（都是你这台机器上的真服务）**
+
+- `GET http://127.0.0.1:8686/v1/models` → 200 / 0.01 秒，拿回 gguf 全名、`n_ctx=131072`、`n_params=56.4B`
+- `POST .../v1/chat/completions` 问一句「你现在是哪个模型」→ 200 / **46.5 秒**，回 `我是千问`，
+  1.36 token/秒（35B 在你这台上就这速度，所以超时默认给 30 秒、可调到 300）
+- `GET https://httpbin.org/image/png` → 200，7.9 KB，自动进附件仓库
+- `GET https://httpbin.org/image/jpeg save_to=...` → 落盘 35588 字节，头两字节 `FF D8`（真 JPEG）
+- ComfyUI `8188` 当时没开 → 老实报「连不上：目标计算机积极拒绝」，不假装成功
+
 ## 接 MCP 服务：别人写好的工具，直接变成它的工具
 
 MCP（Model Context Protocol）就是「工具服务端」的通用接口。接进来之后，
@@ -1463,6 +1504,7 @@ venv\Scripts\python.exe tests\test_aim.py          # 点之前先核对：字挪
 venv\Scripts\python.exe tests\test_flows.py        # 流程存取 / 校验 / 固定下来的坐标 / 变量，34 项
 venv\Scripts\python.exe tests\test_batch.py        # 批量：参数从哪来 / 来源互斥 / 序号盖写 / 干跑 / 挂了怎么算 / 不许出假账，56 项
 venv\Scripts\python.exe tests\test_fsbatch.py      # 整理文件：计划不动盘 / 不覆盖同名 / 真动 / 退回去 / 不许复制后改过还删，64 项
+venv\Scripts\python.exe tests\test_net.py          # 发请求：协议把关 / 4xx 也读正文 / 编码 / 二进制 / 超时与截断，53 项
 venv\Scripts\python.exe tests\test_heal.py         # 流程自愈：按字重定位 / 写回新位置 / 现场快照，22 项
 venv\Scripts\python.exe tests\test_jobs.py         # 定时任务：加删开关 / 到点才跑 / 盯着看变了没，周期与阈值
 venv\Scripts\python.exe tests\test_extra_roots.py  # 可访问目录：越界报错给出路 / 加了真能读写 / 完全档≠全盘 / 换主目录不冲掉额外，23 项
@@ -1546,6 +1588,10 @@ venv\Scripts\python.exe scripts\stress_save_as.py          # 另存为整条链�
   实测出现过一次 70 秒（后续单跑三次都是 8 秒）。要稳定就先用一句 `run_shell("echo hi")` 预热。
 - `fs_batch` **没有「删除」这个动作**，是刻意不做的：删除最容易误伤，且退回代价最高。
   真要删，让它用 `run_python` 写清楚删哪些，你看着代码点。
+- `http_request` **不管 Cookie / 会话状态**，也不做 OAuth：每次请求都是干净的一次。需要登录态的接口，
+  要么把 token 塞 headers，要么干脆不做。
+- `http_request` 读的是**一次性响应**，不支持流式（SSE / chunked 长连接会一直等到超时）。
+  调 llama 时别传 `stream: true`；真要流式，那是「同传」那类活，不是这个工具。
 - `fs_batch` 只处理**文件**，不搬整个目录（目录结构通过 `rel_parent` 在目标端重建）。
   跨盘的 `move` 实际是「复制 + 删源」，几百 MB 以上会明显变慢，且中途断电两头都可能残缺。
 
