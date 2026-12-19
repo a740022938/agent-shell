@@ -4,17 +4,28 @@
 
 `web_search` 的返回不按纯文本摊开——那是十几行缩进的小字，在右侧窄面板里
 根本没法看。展开时拆回条目，画成一列可点的卡片（标题 / 域名·来源 / 摘要）。
+`write_file` / `restore_file` 同理：回执里就写着路径和字数，画成一张文件卡
+（文件名 / 目录 / 大小·备份），点一下在资源管理器里定位过去。
 拆不出来（格式变了、或者本来就是别的东西）就老老实实退回纯文本。
 """
 import html
 import json
+import os
+import subprocess
 from urllib.parse import urlparse
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QUrl
+from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QVBoxLayout
 
 from core import hits as hitparse
+from core import wrote as wrotecard
 from ui import theme
+
+# 点了卡片上的链接：本地文件就在资源管理器里定位，网址交给系统浏览器。
+# 不开 setOpenExternalLinks——那样 file:// 会用默认程序把文件本身打开，
+# 而这里要的是「带我去看看东西在哪」。
+FILE_TOOLS = ("write_file", "restore_file")
 
 
 class ToolCard(QFrame):
@@ -58,7 +69,8 @@ class ToolCard(QFrame):
         self.body = QLabel("")
         self.body.setWordWrap(True)
         self.body.setTextInteractionFlags(Qt.TextSelectableByMouse | Qt.LinksAccessibleByMouse)
-        self.body.setOpenExternalLinks(True)      # 卡片里的标题点了直接开浏览器
+        self.body.setOpenExternalLinks(False)     # 本地文件要定位到目录，不能直接 open
+        self.body.linkActivated.connect(self._on_link)
         self.body.setVisible(False)
         root.addWidget(self.body)
 
@@ -106,6 +118,17 @@ class ToolCard(QFrame):
                 )
                 return
 
+        # 写盘回执：路径和字数回执里都有，画成一张文件卡
+        if ok and self.tool_name in FILE_TOOLS:
+            info = wrotecard.parse(output)
+            if info:
+                self.body.setTextFormat(Qt.RichText)
+                self.body.setText(self._file_html(info, c))
+                self.body.setStyleSheet(
+                    f"background:{c['ok_bg']}; border-radius:6px; padding:2px;"
+                )
+                return
+
         text = output if output.strip() else "（无输出）"
         if len(text) > 4000:
             text = text[:4000] + "\n…（已截断）"
@@ -146,3 +169,42 @@ class ToolCard(QFrame):
 
         return ('<table cellspacing="0" cellpadding="0" width="100%">'
                 + "".join(rows) + "</table>")
+
+    def _file_html(self, f: dict, c: dict) -> str:
+        """一张文件卡：文件名（点了定位到目录）+ 目录 + 大小 · 备份。"""
+        href = html.escape(QUrl.fromLocalFile(f["path"]).toString())
+        name = html.escape(f["name"])
+        folder = html.escape(f["dir"])
+        size = f'{f["size"]:,} {f["unit"]}'
+
+        extra = ""
+        backup = f.get("backup") or ""
+        if backup and backup != "未备份":
+            # 「覆盖」是刚存了一份备份，「恢复」是从某份备份里捞回来，说法不一样
+            extra = (" ← 批次 " if f["action"] == "恢复" else " · 已备份 ") + html.escape(backup)
+        elif backup == "未备份":
+            extra = " · 未备份"
+
+        tint = c["accent"] if f["action"] in ("新建", "恢复") else c["muted"]
+        return (
+            '<table width="100%" cellspacing="0" cellpadding="0"><tr>'
+            '<td style="padding:7px 9px;">'
+            f'<a href="{href}" style="text-decoration:none;">'
+            f'<span style="color:{c["accent"]}; font-weight:600;">{name}</span></a>'
+            f'<span style="color:{tint}; font-size:11px;">　{f["action"]}</span><br>'
+            f'<span style="color:{c["muted"]}; font-size:11px;">{folder}</span><br>'
+            f'<span style="color:{c["fg"]}; font-size:12px;">{size}{extra}</span>'
+            '</td></tr></table>'
+        )
+
+    def _on_link(self, link: str) -> None:
+        """本地文件：在资源管理器里定位；网址：交给系统浏览器。"""
+        if link.startswith("file:"):
+            p = os.path.normpath(QUrl(link).toLocalFile())
+            if os.path.isfile(p):
+                subprocess.Popen(["explorer", f"/select,{p}"])
+            elif os.path.isdir(p):
+                subprocess.Popen(["explorer", p])
+            return
+        if link.startswith(("http://", "https://")):
+            QDesktopServices.openUrl(QUrl(link))
