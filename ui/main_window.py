@@ -1112,6 +1112,10 @@ class MainWindow(QMainWindow):
 
         if t == events.STATUS:
             self.status.setText(ev["text"])
+        elif t == events.NOTE:
+            # 自检结论：留在对话里的一条事实，也跟着会话存盘
+            self.chat.append_notice(ev.get("text", ""), ok=bool(ev.get("ok", True)))
+            self.status.setText(ev.get("text", ""))
         elif t == events.USAGE:
             self._update_info()
         elif t == events.CONTEXT:

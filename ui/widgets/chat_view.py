@@ -6,7 +6,7 @@
 一条回复是一个 BotRow：正文 + 底部操作行（复制 / 重试 / 编辑）。
 代码块自带语言标签和「复制」，靠 href="copy:N" 由本文件接住。
 """
-from PySide6.QtCore import Qt, QEvent, QTimer, QUrl, Signal
+from PySide6.QtCore import QRect, Qt, QEvent, QTimer, QUrl, Signal
 from PySide6.QtGui import QDesktopServices, QFont, QFontMetrics, QPixmap
 from PySide6.QtWidgets import (
     QApplication, QFrame, QHBoxLayout, QLabel, QPushButton, QScrollArea,
@@ -386,6 +386,15 @@ class NoticeLine(QLabel):
         self.setObjectName("noticeOk" if ok else "notice")
         self.setWordWrap(True)
         self.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        # 高度自己说了算：换行的 QLabel 交给布局算，会被压成一行甚至 0 高
+        self.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Fixed)
+
+    def fit_height(self, width: int) -> None:
+        """按可用宽度算出真实行数，再把高度钉死（宽度变了要重算）。"""
+        fm = QFontMetrics(self.font())
+        box = fm.boundingRect(QRect(0, 0, max(120, width), 4000),
+                              Qt.TextWordWrap, self.text())
+        self.setFixedHeight(max(16, box.height() + 2))
 
 
 class ChatView(QScrollArea):
@@ -433,7 +442,9 @@ class ChatView(QScrollArea):
 
         sb = self.verticalScrollBar()
         sb.valueChanged.connect(self._sync_jump)
-        sb.rangeChanged.connect(self._sync_jump)
+        sb.rangeChanged.connect(self._on_range)
+        # 刚铺完的历史，内容高度还会变（图片加载、折行重算），得跟着贴底
+        self._want_bottom = False
 
         self.setAcceptDrops(True)
         self.viewport().setAcceptDrops(True)
@@ -597,8 +608,13 @@ class ChatView(QScrollArea):
                 self._add(BotRow(text, theme.colors(), user_text=last_user,
                                  on_retry=self.retry_requested.emit,
                                  on_edit=self.edit_requested.emit))
+            elif role == "note":
+                # 系统留下的事实（自检结论）：一行淡提示，不占对话位置
+                self._md += f"**自检 ▸** {text}\n\n"
+                ln = NoticeLine(text, ok=True)
+                self._add(ln)
 
-        QTimer.singleShot(0, lambda: self._scroll_bottom(force=True))
+        self.stick_bottom()
 
     def restyle(self) -> None:
         """系统换配色后重渲染（颜色是内联在 HTML 里的）。"""
@@ -654,6 +670,38 @@ class ChatView(QScrollArea):
         sb = self.verticalScrollBar()
         QTimer.singleShot(0, lambda: sb.setValue(sb.maximum()))
 
+    def stick_bottom(self) -> None:
+        """贴住最新一条：内容高度还会继续变的话，变一次跟一次。
+
+        窗口刚起来时排版没定，一次性 setValue(maximum()) 会停在旧的底，
+        最后一两条就被顶出视口（历史里那条自检提示就是这么丢的）。
+        """
+        self._want_bottom = True
+        QTimer.singleShot(0, self._stick_now)
+        QTimer.singleShot(200, self._stick_now)
+        QTimer.singleShot(700, self._stick_now)
+        QTimer.singleShot(1600, self._release)   # 一点六秒后把手交还给用户
+
+    def _release(self) -> None:
+        self._want_bottom = False
+        self._stick_now()
+
+    def _stick_now(self) -> None:
+        if not self._want_bottom:
+            return
+        sb = self.verticalScrollBar()
+        sb.setValue(sb.maximum())
+
+    def _on_range(self, lo: int, hi: int) -> None:
+        self._sync_jump()
+        if self._want_bottom:
+            self.verticalScrollBar().setValue(hi)
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        if self._want_bottom:
+            self.stick_bottom()
+
     def _sync_jump(self) -> None:
         if self._near_bottom():
             self._jump.hide()
@@ -683,6 +731,8 @@ class ChatView(QScrollArea):
                 w.body.fit_height()
                 if w.reason._used and w.reason._open:
                     w.reason._fit()
+            elif isinstance(w, NoticeLine):
+                w.fit_height(avail - 8)
         self._place_jump()
 
     def resizeEvent(self, event) -> None:

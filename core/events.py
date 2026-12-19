@@ -15,6 +15,7 @@ CONTEXT = "context"          # 上下文预算：{"tokens", "budget", "dropped",
 REASONING = "reasoning"      # 思考模式的推理片段：{"text": str}
 QUESTION = "question"        # 模型要用户拍板：{"call_id","question","options","multi","hint"}
 PLAN = "plan"                # 任务计划：{"steps":[{text,state}], "progress":"1/3", "note"}
+NOTE = "note"                # 一条留在会话里的提示（如收尾自检的结论）：{"text": str, "ok": bool}
 
 # 预留：未来加多步任务编排、人工审批、子 Agent 时的事件位
 STEP = "step"                # 第几轮：{"index": int, "of": int}

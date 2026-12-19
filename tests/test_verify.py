@@ -76,6 +76,25 @@ d.mkdir()
 v = verify.check([{"tool": "restore_file", "path": "adir"}], str(work))
 chk("路径其实是目录 → 不过", not v["ok"] and "目录" in v["bad"][0], v)
 
+print("— 空口说完成：账本空 + 回答里声称做完 → 判不过 —")
+v = verify.check([], str(work), answer="已完成，文件 D:\\agent-work\\x.txt 内容为：abc")
+chk("什么都没做却说已完成 → 不过", not v["ok"], v)
+chk("点明是空口说完成", "空口说完成" in v["bad"][0], v["bad"][0])
+
+v = verify.check([], str(work), answer="你好，有什么可以帮你？")
+chk("纯对话不吃这一套", v["ok"], v)
+
+v = verify.check([], str(work), answer="这个任务我做不到，需要你先给路径。")
+chk("承认做不到的不算假账", v["ok"], v)
+
+v = verify.check([], str(work), answer="我把结果写在注释里了，已完成")
+chk("「已完成」也算断言", not v["ok"], v)
+
+chk("认得出 已创建", verify.claims_done("已创建 a.md"))
+chk("认得出 写好了", verify.claims_done("写好了"))
+chk("不会把 完成度 当断言", not verify.claims_done("这个任务的完成度取决于你"))
+chk("不会把纯寒暄当断言", not verify.claims_done("早上好"))
+
 print("— 没产物时不吹牛 —")
 v = verify.check([], str(work))
 chk("空账本 → 过，但明说没产物", v["ok"] and "没有落盘产物" in v["brief"], v)

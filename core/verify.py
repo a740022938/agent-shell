@@ -24,6 +24,25 @@ VERIFIABLE = ("write_file", "restore_file")
 # 太大的文件不逐字比，只核存在和规模（避免把几 MB 读进内存）
 BIG = 512 * 1024
 
+# 完成态断言：这些词一出现，就是在说"我做了"
+CLAIM_WORDS = ("已完成", "已创建", "已保存", "已写入", "已新建", "已生成",
+               "写好了", "建好了", "改好了", "删掉了", "已经写好", "已经建好",
+               "文件已", "已放")
+# 只说"完成"还不够，得同时提到文件后缀才算断言（免得误伤闲聊）
+SUFFIX_HINT = (".txt", ".md", ".json", ".csv", ".py", ".docx", ".xlsx",
+               ".pdf", ".png", ".jpg", ".log", ".html", ".ini")
+
+
+def claims_done(text: str) -> bool:
+    """这句话是不是在声称"我做完了一件落盘的事"。"""
+    t = (text or "")
+    if not t:
+        return False
+    if any(w in t for w in CLAIM_WORDS):
+        return True
+    low = t.lower()
+    return ("完成" in t) and ("文件" in t) and any(s in low for s in SUFFIX_HINT)
+
 
 def note(artifacts: list, name: str, args: dict) -> None:
     """记下一个成功的调用，等收尾时核。认不出来的工具直接忽略。"""
@@ -53,8 +72,11 @@ def _first_line(text: str, limit: int = 30) -> str:
     return "（空文件）"
 
 
-def check(artifacts: list, work_dir: str) -> dict:
+def check(artifacts: list, work_dir: str, answer: str = "") -> dict:
     """核一遍这轮的产物。
+
+    answer 是它准备交出去的那段回答。给了就看一眼：**什么都没做却说做完了**
+    是最典型的假账（账本空的时候，只核账本等于放行）。
 
     返回 {"ok": bool, "lines": [...], "bad": [...], "opaque": int, "brief": str}
         lines  每一项给人看的结论（含证据）
@@ -121,6 +143,13 @@ def check(artifacts: list, work_dir: str) -> dict:
                 head = ""
             lines.append(f"✓ {f.name} 在（{size} 字节，首行「{_first_line(head)}」）")
 
+    # 账本空、却说做完了：这不是"没东西可核"，这是最典型的假账
+    if not lines and not opaque and claims_done(answer):
+        msg = ("它说完成了，但这一轮没调过工具、也没有任何落盘动作"
+               "（空口说完成）")
+        lines.append("✗ " + msg)
+        bad.append(msg)
+
     if not lines and not opaque:
         brief = "这轮没有落盘产物"
     elif bad:
@@ -133,6 +162,24 @@ def check(artifacts: list, work_dir: str) -> dict:
 
     return {"ok": not bad, "lines": lines, "bad": bad,
             "opaque": opaque, "brief": brief}
+
+
+def note_text(v: dict, exhausted: bool = False) -> str:
+    """把核对结果写成一行留档的话（存进会话、显示在对话里）。
+
+    没什么可说的就回空串——不为了"看起来有自检"而写一句空话。
+    """
+    if v["bad"]:
+        head = "自检没过（叫回来补过，仍对不上）" if exhausted else "自检没过"
+        return " · ".join([head] + v["bad"])
+    if v["lines"]:
+        s = " · ".join(["自检通过"] + [x.lstrip("✓ ").strip() for x in v["lines"]])
+        if v["opaque"]:
+            s += f"（另有 {v['opaque']} 步跑命令，效果没法机核）"
+        return s
+    if v["opaque"]:
+        return f"自检：这轮没落盘产物，{v['opaque']} 步跑命令，效果没法机核"
+    return ""
 
 
 def retry_text(v: dict) -> str:

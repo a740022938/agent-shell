@@ -225,7 +225,9 @@ class Agent:
             self.emit({"type": events.STATUS,
                        "text": f"{config.active(self.cfg)['model']} 不支持工具调用 · 本轮只能纯对话"})
 
-        history = list(self.session.messages)   # 已完成的对话
+        # note 是留给用户看的历史证据（自检结论），不回灌模型——
+        # 它不是对话内容，塞进上下文只会白烧 token
+        history = [m for m in self.session.messages if m.get("role") != "note"]
         turn = []                               # 本次任务内的工具往返
 
         # 这个模型能不能看图，也看配置，别把图硬塞给睁眼瞎的模型白烧 token
@@ -298,7 +300,7 @@ class Agent:
                 if not calls:
                     # 它准备收尾。先核一遍这轮落盘的东西——不核上就不让它收工，
                     # 免得"写好了"只是它以为写好了（小模型最常见的假账）。
-                    v = verify.check(self._artifacts, tools.WORK_DIR)
+                    v = verify.check(self._artifacts, tools.WORK_DIR, answer=text)
                     if not v["ok"] and self._verifies < verify.RETRY:
                         self._verifies += 1
                         log(f"收尾自检没过：{v['bad']}，叫它回来补"
@@ -308,7 +310,14 @@ class Agent:
                         turn.append({"role": "user",
                                      "content": verify.retry_text(v)})
                         continue
+                    # 先落回答、再落证据：会话里的顺序要和界面上看到的一样
+                    #（界面上回答是流式先出现的，提示跟在它后面）
                     self.session.add_assistant(text)
+                    # 结论留在会话里：过一周翻记录，也能看见当时核没核、核出了什么
+                    note = verify.note_text(v, exhausted=not v["ok"])
+                    if note:
+                        self.session.add_note(note)
+                        self.emit({"type": events.NOTE, "text": note, "ok": v["ok"]})
                     self._finish("完成" + (f" · 自检 {v['brief']}"
                                           if v["lines"] or v["opaque"] else ""))
                     return

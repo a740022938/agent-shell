@@ -39,6 +39,15 @@ class Session:
         self.messages.append({"role": "assistant", "content": text})
         self.updated = time.time()
 
+    def add_note(self, text: str) -> None:
+        """在会话里留一条"系统说的事实"（收尾自检的结论）。
+
+        role 用 note：界面会把它渲染成一行淡提示，**但不回灌给模型**——
+        它是给人看的历史证据，不是对话内容，塞进上下文只会白烧 token。
+        """
+        self.messages.append({"role": "note", "content": text})
+        self.updated = time.time()
+
     def clear(self) -> None:
         self.messages.clear()
         self.updated = time.time()
