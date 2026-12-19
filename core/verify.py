@@ -178,7 +178,7 @@ def note_text(v: dict, exhausted: bool = False) -> str:
             s += f"（另有 {v['opaque']} 步跑命令，效果没法机核）"
         return s
     if v["opaque"]:
-        return f"自检：这轮没落盘产物，{v['opaque']} 步跑命令，效果没法机核"
+        return f"自检：这轮没走可核的落盘工具，{v['opaque']} 步命令的效果没法机核"
     return ""
 
 
