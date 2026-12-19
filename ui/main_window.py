@@ -676,9 +676,16 @@ class MainWindow(QMainWindow):
 
     def _on_job_done(self, kind: str, title: str, text: str) -> None:
         """后台任务有结果——插一条提示进对话（不进上下文，不烧 token）。"""
-        head = {"flow": "⏰", "watch": "👀", "fail": "⚠️"}.get(kind, "·")
-        lines = [ln for ln in (text or "").strip().splitlines() if ln.strip()]
-        if kind == "fail":
+        head = {"flow": "⏰", "watch": "👀", "run": "✅", "fail": "⚠️"}.get(kind, "·")
+        # 日志第一行是 `$ 命令` 的回显，命令在发起的那个气泡里已经有了，
+        # 通知里再占一行只会把真正的输出挤掉。
+        lines = [ln for ln in (text or "").strip().splitlines()
+                 if ln.strip() and not ln.lstrip().startswith("$ ")]
+        if kind == "run":
+            # 命令输出是「开头是过程、结尾是结论」：编译结果、安装成功与否、脚本最后一行
+            # 都压在最后几行，取开头等于把最有用的信息扔掉。
+            keep = lines[-4:]
+        elif kind == "fail":
             keep = [ln for ln in lines if "✗" in ln][:3] or lines[-3:]
         else:
             keep = lines[:2] + ([lines[-1]] if len(lines) > 2 else [])

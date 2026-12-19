@@ -3,6 +3,7 @@
 分工：
     job_flow    到点跑一份流程（每天几点 / 每几分钟 / 几分钟后一次）
     job_watch   盯住某个窗口：画面变了或安静下来就通知
+    job_run     把一条命令丢到后台跑（装软件、编译、压视频、跑长脚本），跑完通知
     job_list    看有哪些任务、上次结果
     job_remove  删掉一个
 
@@ -11,6 +12,7 @@
 """
 from __future__ import annotations
 
+import re
 import time
 
 from ... import jobs
@@ -104,8 +106,56 @@ def job_watch(window: str, mode: str = "change", settle: int = 3,
 
 
 @tool(
+    "job_run",
+    "把一条命令丢到后台跑，立刻回来，不用等它跑完——装软件、编东西、压视频、跑长脚本都用这个。"
+    "跑完（或失败）结果会自己出现在对话里，中途想看进度用 job_list。"
+    "只是一两秒就完事的命令，直接用 run_shell 更快。",
+    {
+        "type": "object",
+        "properties": {
+            "cmd": {"type": "string", "description": "要跑的命令行（整条，带参数）"},
+            "title": {"type": "string", "description": "任务名，方便认"},
+            "cwd": {"type": "string", "description": "在哪个目录跑，默认工作目录"},
+            "timeout": {"type": "integer",
+                        "description": "最多跑多少秒，超了就被掐掉，默认 3600"},
+            "verify": {"type": "string",
+                       "description": "跑完还要核一遍什么，一行一条，可多条："
+                                      "file:C:\\路径\\程序.exe / cmd:程序 --version / "
+                                      "reg:HKLM\\SOFTWARE\\...\\Uninstall\\某软件。不想核就留空"},
+        },
+        "required": ["cmd"],
+    },
+    group="job",
+    mode="exec",
+)
+def job_run(cmd: str, title: str = "", cwd: str = "", timeout: int = 3600,
+            verify: str = "") -> str:
+    if not str(cmd or "").strip():
+        return "没给命令。cmd 要写整条命令行，比如 python D:\\脚本.py --all"
+    text = cmd.strip()
+    if ("\n" in text or "\r" in text) and re.search(r'(?:^|\s)(?:-c|-Command|-e)\s+"', text):
+        return ("这条命令把多行代码塞进了引号里（-c \"…\"），cmd.exe 装不下：引号内的换行"
+                "会被拆断，程序只拿到半截代码、退出码 0、其实什么都没干。\n"
+                "改成两步：先用 write_file 把代码写成 .py 文件，再 job_run 那个文件。")
+    try:
+        job = jobs.add("run", cmd=text, cwd=(cwd or "").strip(),
+                       timeout=max(1, int(timeout or 3600)),
+                       verify=(verify or "").strip(),
+                       title=title.strip() or "后台命令")
+    except Exception as e:                               # noqa: BLE001
+        return f"起不了这个后台任务：{e}"
+    extra = "，跑完还要核一遍你写的那些" if (verify or "").strip() else ""
+    # 截断要标出来：不然一条被截到 80 字的命令看起来像「原样就这么长」，
+    # 人和模型都会以为参数到那儿就结束了（第一次真机就是这种半截回显）。
+    brief = text[:80] + ("…" if len(text) > 80 else "")
+    return (f"已经丢到后台跑了（{job['id']}）：{brief}\n"
+            f"日志在 {job.get('log')}{extra}。\n"
+            "跑完结果会自己出现在对话里；想知道现在到哪一步了，用 job_list 看。")
+
+
+@tool(
     "job_list",
-    "看现在有哪些后台任务（定时跑流程 / 盯窗口），以及它们上次跑的结果。",
+    "看现在有哪些后台任务（定时跑流程 / 盯窗口 / 后台跑命令），以及它们上次跑的结果。",
     {"type": "object", "properties": {}},
     group="job",
     mode="read",
@@ -113,10 +163,17 @@ def job_watch(window: str, mode: str = "change", settle: int = 3,
 def job_list() -> str:
     items = jobs.load()
     if not items:
-        return "现在没有后台任务。要定时跑流程用 job_flow，要盯窗口用 job_watch。"
+        return ("现在没有后台任务。定时跑流程用 job_flow，盯窗口用 job_watch，"
+                "后台跑命令用 job_run。")
     lines = [f"[{len(items)} 个任务]"]
     for j in items:
-        state = "开着" if j.get("enabled") else "已停"
+        if j.get("kind") == "run":
+            # 一次性任务没有「开关」这回事，跑完就是跑完了，别拿「已停」糊人
+            state = {"pending": "等着跑", "running": "在跑", "done": "跑完了",
+                     "failed": "跑失败了", "lost": "没接住"}.get(
+                         str(j.get("state") or ""), "状态不明")
+        else:
+            state = "开着" if j.get("enabled") else "已停"
         lines.append(f"- {j.get('id')}  [{state}]  {jobs.describe(j)}")
         last = j.get("last") or {}
         if last:

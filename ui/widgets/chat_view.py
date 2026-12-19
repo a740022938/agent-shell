@@ -564,7 +564,10 @@ class ChatView(QScrollArea):
         """一条独立提示（定时任务跑完、盯屏有变化），不掺进对话正文。"""
         self._finish()
         self._add(NoticeLine(text, ok=ok))
-        self._scroll_bottom(force=True)
+        # 用 stick_bottom 而不是一次性 _scroll_bottom：刚插进来的控件还没排版，
+        # 这时 setValue(maximum()) 拿到的是旧的底，提示会被顶出视口——
+        # 实测后台任务跑完的通知就这么「看不见」了，要手动点↓才露出来。
+        self.stick_bottom()
 
     def close_message(self) -> None:
         self._finish()

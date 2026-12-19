@@ -54,8 +54,10 @@ ZH = {
     # ---- 后台任务（core/tools/builtin/jobs.py）----
     "job_flow": "定时跑流程",
     "job_watch": "盯窗口",
+    "job_run": "后台跑命令",
     "job_list": "看任务",
     "job_remove": "删任务",
+    "install_app": "装软件",
     # ---- 浏览器（mcp/browser_server.py）----
     "browser:open": "打开网址",
     "browser:read": "读正文",

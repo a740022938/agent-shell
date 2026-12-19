@@ -429,7 +429,9 @@ token 也按**固定 1024 一张**记，不看 base64 有多长——否则一�
 | `job_list` | job | 只读 | 看有哪些后台任务、上次跑得怎么样 |
 | `job_flow` | job | 写 | 让流程到点自己跑（每天 / 每 N 分钟 / 一次） |
 | `job_watch` | job | 写 | 盯住某个窗口：变了或者安静下来就报 |
+| `job_run` | job | 执行 | **把一条命令丢到后台跑**：装软件、编译、压视频、跑长脚本，立刻回来，跑完自己报 |
 | `job_remove` | job | 写 | 删任务 |
+| `install_app` | shell | 执行 | **装一个软件**：.msi/.exe 丢后台装，装完按 file:/cmd:/reg: 验收，退出码翻成人话 |
 | `ui_tree` | ui | 只读 | 列出窗口里所有控件：类型、名字、矩形（标准界面最准的一条路） |
 | `ui_click` | ui | 执行 | 按名字点控件，不用坐标；找不到就明说，不瞎点 |
 | `ui_read` | ui | 只读 | 读窗口的控件名，核对操作生效没有 |
@@ -1234,6 +1236,60 @@ download_file(url="https://.../Qwen4-35B-A3B-UD-IQ2_XS-00001-of-00002.gguf",
 与服务端逐字节一致，耗时均 10.2 秒（正好 20MB @ 2MB/s）。日志里进度从 5% 一路到 100%，最后
 `工具 download_file(...) OK 10.22s`。
 
+## 后台跑长命令：job_run
+
+`run_shell` / `run_python` 是**前台**跑的：命令不返回，对话就卡着，跑十分钟的视频转码能把整个
+界面按住十分钟。所以「慢活」一律走 `job_run`——丢到后台，立刻把话说回来，跑完自己插一条通知进对话。
+
+```
+job_run(cmd='ffmpeg -i D:\a.mp4 -c:v libx265 D:\a-out.mp4', title="压 4K", timeout=7200)
+```
+
+**为什么不干脆让 `run_shell` 支持后台**：两者的失败方式完全不同。前台工具失败，模型当场就能改；
+后台任务失败，模型早就在聊别的了，结果得靠「账本 + 通知」送到人眼前。做成两个工具，
+模型才不会在前台跑长命令然后把界面卡死。
+
+**账本**在 `data\jobs.json`，输出日志在 `data\jobs\<id>.log`，三种状态说得清楚：
+`pending` 等着起跑 / `running` 在跑 / `done` 跑完了 / `failed` 跑失败了 /
+`lost` 程序重启前就在跑、退出码没接住（这时只能翻日志，如实说，不假装成功）。
+
+**真机撞出来的一个假成功（这刀最重要的教训）**：`shell=True` 交给 cmd.exe，而 cmd.exe 把命令里的
+**换行当命令分隔符**。`python -c "import time` 换行 `for i in ..."` 这种多行写法会被拆成几条：
+python 只收到半截代码，**退出码 0、什么都没干**，账上却写着「跑完了」，0.1 秒就「成功」了。
+所以：
+
+- 多行**命令序列**（`echo a` 换行 `echo b`）→ 落成 `data\jobs\<id>.bat`（带 `chcp 65001`）再跑，这是对的
+- 多行**代码塞在引号里**（`-c "…"`、`-Command "…"`）→ **直接拒绝**，并给出路：
+  先用 `write_file` 写成 `.py`，再 `job_run` 那个文件。宁可明确失败，也不给一个没人会去看的「成功」
+
+## 装软件：install_app
+
+装软件本质就是「后台跑一条命令 + 装完核一遍」，所以它是 `job_run` 的特例——但它替你处理了三件
+拼命令时最容易漏的事：msiexec 的静默参数、退出码翻译、装后验收。
+
+```
+install_app(path=r"D:\下载\某软件.msi",
+            verify=r"file:C:\Program Files\某软件\某.exe")
+```
+
+**三条规矩**
+
+1. **`.msi` 自动带 `/qn /norestart`**，还顺手加 `/l*v <包>.install.log`——装失败时那份日志比退出码有用得多。
+   `.exe` 没有通用静默参数（Inno 是 `/VERYSILENT`、NSIS 是 `/S`、InstallShield 又一套），
+   不给就明说「它会弹向导等人点」，不瞎猜
+2. **退出码要翻成人话**：`1603` 多半是没权限/被占用/被杀软拦了，`1618` 是另一个安装正在进行，
+   `3010` 是装好了但要重启才算完。不认识的码老实说「没有对照表，去看日志」，不编
+3. **装完必须验**：退出码 0 只代表安装器自认为成功。`verify` 一行一条、全部要满足，
+   支持 `file:` / `cmd:` / `reg:` 三种前缀。没给 `verify` 会明确提醒「我只知道安装器说它成了」
+
+**不是管理员**：装到 Program Files 会弹 UAC 提权框，那一屏得人自己点「是」，不点就停在那儿——
+这话会提前写在返回里，免得人以为卡死了。
+
+**真机**：手边没有真安装包，`msiexec` 分支只有单测 + 桩验证；`.exe` 分支真机跑通过
+（拿 `cmd.exe` 当被装对象，`/c echo … > 文件`，退出码 0 + 装后验收通过 + 文件真落地）。
+第一次真装软件时即真机，先看 `<包>.install.log`。
+（顺带一个坑：cmd 的 `echo 中文 > 文件` 会按代码页写出乱码，要写中文内容请用 `write_file`。）
+
 ## 接 MCP 服务：别人写好的工具，直接变成它的工具
 
 MCP（Model Context Protocol）就是「工具服务端」的通用接口。接进来之后，
@@ -1978,6 +2034,7 @@ venv\Scripts\python.exe tests\test_sites.py         # 站点笔记：host 归一
 venv\Scripts\python.exe tests\test_imgfeed.py       # 截图回灌：图只活一轮 / 剥标记 / 不看图的模型降级，13 项
 venv\Scripts\python.exe tests\test_download.py      # 下载器：真起服务器演续传/忽略Range/断流/404/盘满/注错，38 项
 venv\Scripts\python.exe tests\test_progress_ui.py   # 进度显示：事件进状态栏 / 兜底 / 覆盖 / 回调不传染，19 项
+venv\Scripts\python.exe tests\test_job_run.py       # 后台跑命令 + 装软件：真起进程/真超时/真验收/多行假成功被拒/通知进对话，97 项
 venv\Scripts\python.exe tests\test_deepseek.py     # 真实打 DeepSeek，验证 Key 与流式
 venv\Scripts\python.exe tests\test_deepseek_thinking.py  # 真实验证思考开/关的差别
 venv\Scripts\python.exe tests\test_deepseek_plan.py      # 真机看它会不会自己列计划、中途更新

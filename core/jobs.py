@@ -15,6 +15,8 @@
 from __future__ import annotations
 
 import json
+import subprocess
+import re
 import threading
 import time
 from datetime import datetime, timedelta
@@ -24,6 +26,7 @@ from . import desktop, flows, logging as logmod
 
 ROOT = Path(__file__).resolve().parents[1]
 FILE = ROOT / "data" / "jobs.json"
+LOG_DIR = ROOT / "data" / "jobs"     # run 类任务的输出日志落这里
 
 TICK = 1.0                 # 每秒看一次表
 MIN_GAP = 5                # 再急也别快过 5 秒，不然截图都来不及
@@ -55,8 +58,8 @@ def save_all(items: list[dict]) -> None:
 
 def add(kind: str, **kw) -> dict:
     """加一条任务，next_ts 立刻算好。"""
-    if kind not in ("flow", "watch"):
-        raise ValueError(f"不认识的任务类型 {kind}，只有 flow / watch")
+    if kind not in ("flow", "watch", "run"):
+        raise ValueError(f"不认识的任务类型 {kind}，只有 flow / watch / run")
     items = load()
     n = 1
     while any(j.get("id") == f"j{n}" for j in items):
@@ -67,18 +70,42 @@ def add(kind: str, **kw) -> dict:
         if not str(job.get("flow") or "").strip():
             raise ValueError("flow 任务要给 flow（流程名）")
         job.setdefault("when", {"type": "once", "ts": time.time() + 30})
+    elif kind == "run":
+        if not str(job.get("cmd") or "").strip():
+            raise ValueError("run 任务要给 cmd（要跑的命令行）")
+        job.setdefault("timeout", 3600)
+        job.setdefault("cwd", "")
+        job.setdefault("verify", "")
+        job["state"] = "pending"
+        job["log"] = str(LOG_DIR / f"{job['id']}.log")
     else:
         if not str(job.get("window") or "").strip():
             raise ValueError("watch 任务要给 window（窗口标题关键词）")
         job.setdefault("mode", "change")
         job.setdefault("interval", 2)
         job.setdefault("settle", 3)
-    job["next_ts"] = next_time(job.get("when") if kind == "flow" else
-                               {"type": "every", "seconds": job.get("interval", 2)},
-                               time.time()) or (time.time() + MIN_GAP)
+    if kind == "run":
+        job["next_ts"] = time.time()          # 立刻起跑，不等表
+    else:
+        job["next_ts"] = next_time(job.get("when") if kind == "flow" else
+                                   {"type": "every", "seconds": job.get("interval", 2)},
+                                   time.time()) or (time.time() + MIN_GAP)
     items.append(job)
     save_all(items)
     return job
+
+
+def patch(job_id: str, **kw) -> dict | None:
+    """改一条任务并落盘。后台线程靠它把「跑完了」写回去。"""
+    items = load()
+    hit = None
+    for j in items:
+        if j.get("id") == job_id:
+            j.update(kw)
+            hit = j
+    if hit is not None:
+        save_all(items)
+    return hit
 
 
 def remove(job_id: str) -> bool:
@@ -124,6 +151,40 @@ def next_time(when: dict, now: float) -> float:
     return 0
 
 
+class _Skip(Exception):
+    """内部用：已经知道这条命令跑不了（比如多行代码塞在引号里），
+    跳过「起进程」那一步，直接去收尾把原因写回账上。"""
+
+
+def _as_bat(cmd: str, jid: str) -> tuple[str, str]:
+    """命令行里有换行就落地成 .bat 再跑。返回 (实际要执行的命令, 说明)。
+
+    为什么必须这么做：shell=True 是交给 cmd.exe，而 cmd.exe 把一条命令里的换行
+    当成「命令分隔符」。`python -c "import time\\nfor i ..."` 这种多行写法会被拆成
+    好几条：python 只收到半截代码，退出码 0，什么都没干——账上却写着「跑完了」。
+    第一次真机就撞上了：0.1 秒「成功」，日志里只有一行回显。这种假成功比报错更坏，
+    因为没人会去看它。
+    """
+    raw = str(cmd or "")
+    if "\n" not in raw and "\r" not in raw:
+        return raw, ""
+    # 把多行代码塞进引号参数（python -c "…"、pwsh -Command "…"）这种，
+    # 落成 bat 也救不了：bat 是逐行读的，引号里的换行照样把一行掰成几行，
+    # python 收到半截代码、退出码 0、什么都没干。这种「跑完了」比报错更害人。
+    # 所以宁可明确失败，并给出路（先写文件再跑），也不假装成功。
+    if re.search(r'(?:^|\s)(?:-c|-Command|-e)\s+"', raw):
+        raise ValueError(
+            "这条命令把多行代码塞进了引号里（-c \"…\"），cmd.exe 装不下："
+            "引号内的换行会被拆断，python 只拿到半截代码，退出码 0、其实什么都没干。\n"
+            "要跑多行：先用 write_file 写成 .py（或 .ps1）文件，再 job_run 那个文件。")
+    bat = LOG_DIR / f"{jid}.bat"
+    bat.parent.mkdir(parents=True, exist_ok=True)
+    body = ("@echo off\r\nchcp 65001 >nul\r\n"
+            + raw.replace("\r\n", "\n").replace("\n", "\r\n") + "\r\n")
+    bat.write_text(body, encoding="utf-8")
+    return f'cmd /c "{bat}"', f"（多行命令，已存成 {bat} 再跑）"
+
+
 def describe(job: dict) -> str:
     """给界面/模型看的一行说明。"""
     kind = job.get("kind")
@@ -140,6 +201,16 @@ def describe(job: dict) -> str:
         else:
             when = "时间没设对"
         return f"{when} 跑流程「{job.get('flow')}」"
+    if kind == "run":
+        # 名字要在前面：任务是「装 某某」「压 4K」这种，命令一长就全被截掉，
+        # 只剩一串路径，界面上根本分不清哪条是哪条。
+        name = str(job.get("title") or "后台命令")
+        cmd = " ".join(str(job.get("cmd") or "").split())
+        cmd = cmd if len(cmd) <= 50 else cmd[:47] + "…"
+        state = {"pending": "等着起跑", "running": "在跑",
+                 "done": "跑完了", "failed": "跑失败了",
+                 "lost": "重启前就在跑，结果没接住"}.get(str(job.get("state") or ""), "状态不明")
+        return f"{name}（{state}）：{cmd}"
     mode = "变了就叫" if job.get("mode") == "change" else f"连续 {job.get('settle')} 次不变就叫"
     return f"盯「{job.get('window')}」{mode}（每 {job.get('interval')} 秒看一眼）"
 
@@ -200,6 +271,7 @@ class Scheduler:
         self._stop = threading.Event()
         self._thread = None
         self._state: dict[str, dict] = {}      # job id → {hash, same}
+        self._runs: dict[str, threading.Thread] = {}   # job id → 正在跑命令的线程
 
     def start(self) -> None:
         if self._thread and self._thread.is_alive():
@@ -241,6 +313,8 @@ class Scheduler:
                 dirty |= self._run_flow(j, now)
             elif j.get("kind") == "watch":
                 dirty |= self._watch(j, now)
+            elif j.get("kind") == "run":
+                dirty |= self._run_cmd(j, now)
         if dirty:
             # temp 的任务（面板上点「跑一次」排的）跑完就不留痕，
             # 不然点十次就攒十条「停 · 成」的残行，还得手删
@@ -268,6 +342,115 @@ class Scheduler:
         logmod.log(f"定时流程「{name}」{'OK' if ok else 'FAIL'}")
         self._emit("flow" if ok else "fail", title, out)
         return True
+
+    def _run_cmd(self, j: dict, now: float) -> bool:
+        """后台跑一条命令。真正干活在 _do_run 里，这里只负责「起一次、别起第二次」。
+
+        为什么另起线程而不是 tick 里同步等：一条命令可能跑一小时（装软件、训练、
+        压视频），tick 被它占住的话，所有定时任务全停摆，界面也会以为任务系统死了。
+        """
+        jid = j.get("id") or ""
+        live = self._runs.get(jid)
+        if live is not None and live.is_alive():
+            return False
+        if j.get("state") == "running":
+            # 线程没了但账上写着在跑：这是程序重启前留下的，Popen 已经跟着进程走了，
+            # 退出码拿不回来。如实说，别假装还在跑，也别假装成功。
+            self._runs.pop(jid, None)
+            j["state"] = "lost"
+            j["enabled"] = False
+            j["next_ts"] = 0
+            self._emit("fail", j.get("title") or "后台命令",
+                       "这条命令在程序重启前就在跑，退出码和结尾输出没接住。\n"
+                       f"要看它到底跑完没有，翻日志：{j.get('log') or '（没记日志路径）'}")
+            return True
+        if j.get("state") in ("done", "failed"):
+            return False
+        j["state"] = "running"
+        j["started"] = now
+        t = threading.Thread(target=self._do_run, args=(jid, dict(j)),
+                             name=f"run-{jid}", daemon=True)
+        self._runs[jid] = t
+        t.start()
+        return True
+
+    def _do_run(self, jid: str, j: dict) -> None:
+        """跑命令 → 等退出码 → 读日志尾巴 → 校验 → 把结果写回账上并通知界面。"""
+        cmd = str(j.get("cmd") or "")
+        title = j.get("title") or "后台命令"
+        logp = Path(j.get("log") or (LOG_DIR / f"{jid}.log"))
+        timeout = max(1, int(j.get("timeout") or 3600))
+        code, err = None, ""
+        t0 = time.time()
+        raw_cmd = cmd
+        try:
+            cmd, bat_note = _as_bat(cmd, jid)
+        except ValueError as e:
+            # 这条命令根本没法按原样跑（多行代码塞引号里）。不跑，直接拿它当失败结论，
+            # 并且要说的是「怎么改」，不是「出异常了」。
+            cmd, bat_note, err = raw_cmd, "", str(e)
+        except Exception as e:                           # noqa: BLE001
+            bat_note = f"（多行命令落地失败：{type(e).__name__}: {e}）"
+
+        try:
+            logp.parent.mkdir(parents=True, exist_ok=True)
+            with open(logp, "wb") as fh:
+                fh.write(f"$ {raw_cmd}\n{bat_note}\n".encode("utf-8", "replace"))
+                fh.flush()
+                if err:
+                    raise _Skip()                        # 已经知道跑不了，别再起进程
+                p = subprocess.Popen(
+                    cmd, shell=True, cwd=(j.get("cwd") or None),
+                    stdout=fh, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+                try:
+                    code = p.wait(timeout=timeout)
+                except subprocess.TimeoutExpired:
+                    try:
+                        p.kill()
+                    except Exception:                    # noqa: BLE001
+                        pass
+                    err = f"跑超时了（{timeout} 秒），已经掐掉"
+                    code = -1
+        except _Skip:
+            pass
+        except FileNotFoundError as e:
+            err = f"起不来：{e}"
+        except Exception as e:                           # noqa: BLE001
+            err = f"{type(e).__name__}: {e}"
+
+        tail = ""
+        try:
+            txt = logp.read_text(encoding="utf-8", errors="replace")
+            tail = txt[-TEXT_KEEP:]
+        except Exception:                                # noqa: BLE001
+            pass
+
+        ok = (code == 0) and not err
+        # 装软件那种「跑完还得看看东西在不在」的活，交给 verify 判；它只能加分不能翻案：
+        # 命令本身失败就是失败，命令成功但校验不通过也算失败（装了个假的）。
+        check_note = ""
+        if ok and str(j.get("verify") or "").strip():
+            try:
+                from . import install
+                good, check_note = install.check(j.get("verify") or "")
+                ok = good
+            except Exception as e:                       # noqa: BLE001
+                check_note = f"装后校验没跑成：{type(e).__name__}: {e}"
+                ok = False
+
+        secs = round(time.time() - t0, 1)
+        text = err or (tail.strip() or "（命令没说任何话）")
+        if check_note:
+            text = f"{text}\n\n{check_note}"
+        patch(jid, state=("done" if ok else "failed"), enabled=False, next_ts=0,
+              ended=time.time(), code=code, seconds=secs,
+              last={"ts": time.time(), "ok": ok, "text": text[:TEXT_KEEP]})
+        # 线程跑完了就把登记撤掉：不撤的话每个跑过的任务都留一条死线程在字典里，
+        # 跑一天下来几十条，还会让「同 id 再起一次」判成「已经在跑」。
+        self._runs.pop(jid, None)
+        logmod.log(f"后台命令「{title}」{'OK' if ok else 'FAIL'} code={code} {secs}s")
+        self._emit("run" if ok else "fail", title, text[:TEXT_KEEP])
 
     def _watch(self, j: dict, now: float) -> bool:
         jid = j.get("id") or ""
