@@ -1402,6 +1402,21 @@ ModuleNotFoundError: No module named 'nosuchmodule_xyz'
 不带整份日志——几千行贴进去既烧上下文，又把关键那几行淹掉。日志尾是给模型看上下文的，
 真正定位靠那句「第一处像错的地方」。
 
+**「像错」怎么认的**：只认一眼就是坏的样子，宁可漏也不乱指——指错一行比不指更坏，
+人会照着那行改，改完还失败，然后开始怀疑整套办法。认的是三类：驼峰异常（首字母必须大写，
+`ModuleNotFoundError`、`IOException`）、整词 `error / exception / failed / failure / fatal /
+panic / denied`（不分大小写）、以及「错误 / 失败 / 无法 / 拒绝访问」这类中文。
+
+刻意**不认**的，全是拿真工具日志试出来的：`error-stack-parser` 这种带连字符的 npm 包名
+（`npm warn deprecated …` 里满地都是）、紧跟下划线或字母的 `error_handler`、
+`const isError = true` 里的变量名、路径里的 `error_logs` 目录、还有 `0 errors / no errors`
+这种报平安的行。这些认了就是一片假阳性，模型会被引到第 1 行那句无关的 warn 上去。
+
+真工程验过（TypeScript 5.6.3 现装，三文件 13 个真 error）：
+`tsc --noEmit a.ts b.ts c.ts` 的日志里，第一处判在第 1 行 `a.ts(5,7): error TS2322: …`，
+和编译器自己报的第一条一致；`npm install` 一个不存在的包（真 404），第一处判在
+`npm error code E404`，也是真根因那一行。
+
 真机一轮（本地 Qwen4-35B，零云端）：j1 失败 → 点一下 → 它 `read_file` 读了脚本、
 定位到第 6 行那句故意写的 `import nosuchmodule_xyz`、删掉、用 `run_shell` 原地重跑，
 退出码 0，然后报「修好了，验收通过」。跑—失败—定位—改，一次接通。

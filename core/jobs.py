@@ -108,10 +108,14 @@ def peek_progress(text: str) -> dict:
 # 只认「一眼看就是坏了」的样子。宁可漏，不要乱指——指错一行比不指更坏：
 # 人会照着那行去改，改完还是失败，然后开始怀疑整套东西。
 _ERR_WORDS = re.compile(
-    # \w*(error|exception) 是为了 `ModuleNotFoundError`、`PermissionError` 这种
-    # 贴在类名尾巴上的——单靠 \berror\b 一个都抓不到（前面是字母，没有词边界）
-    r"(?i)\b(traceback|fatal|failed|failure|panic|denied)\b"
-    r"|\w*(error|exception)\b"
+    # 驼峰异常（`ModuleNotFoundError`、`PermissionError`、`IOException`）：贴在类名尾巴上的，
+    # 单靠 \berror\b 一个都抓不到（前面是字母，没有词边界）。但**首字母必须大写**——
+    # `const isError = true` 里的 `isError` 是变量名，日志里贴代码时极常见，不能当错。
+    r"\b[A-Z][A-Za-z0-9_]*(?:Error|Exception)\b"
+    # 普通整词，不分大小写；后面紧跟 `-` 或字母的不算——`error-stack-parser` 是 npm 包名，
+    # 这种词在 warn / 依赖树里到处都是，认了就是一片假阳性。
+    r"|(?i:\b(?:traceback|fatal|failed|failure|panic|denied)\b)"
+    r"|(?i:\b(?:error|exception)\b)(?![-\w])"
     r"|错误|失败|异常|无法|不能|被拒绝|拒绝访问|未找到|找不到|不是内部或外部命令"
     r"|没有那个文件|权限不够|不允许"
 )

@@ -501,6 +501,35 @@ def main() -> int:
             except OSError:
                 pass
 
+        # 14d 真工程噪音：这些行是照着真实工具输出抄的，别再退回去误报
+        def first(body: str):
+            return jobs.scan_error(log_of("noise.log", body))
+
+        hit = first("a.ts(5,7): error TS2322: Type 'string' is not assignable to type 'number'.\n")
+        check("认得 tsc 的 error TS2322", bool(hit) and "TS2322" in hit["text"], hit)
+
+        hit = first("加载 error-stack-parser 模块\nError: 真正的错\n")
+        check("npm 包名 error-stack-parser 不算错，报下一行真错",
+              bool(hit) and hit["line"] == 2, hit)
+
+        hit = first("npm warn deprecated error-stack-parser@2.1.4: use newer\n"
+                    "npm error code E404\n")
+        check("npm 的 warn 行不算错，落到 npm error",
+              bool(hit) and "E404" in hit["text"], hit)
+
+        check("变量名 isError 不算错", first("const isError = true;\n") == {},
+              first("const isError = true;\n"))
+        check("路径里的 error_logs 目录不算错",
+              first("正在扫描 D:\\proj\\error_logs\\a.txt\n完成\n") == {},
+              first("正在扫描 D:\\proj\\error_logs\\a.txt\n完成\n"))
+
+        hit = first("ModuleNotFoundError: No module named 'x'\n")
+        check("首字母大写的驼峰异常仍认得", bool(hit), hit)
+        hit = first("IOException: 读不了\n")
+        check("IOException 也认得", bool(hit), hit)
+        hit = first("Build FAILED\n")
+        check("大写 FAILED 仍认得", bool(hit), hit)
+
         print("== 15. 界面：通知进对话（真 _on_job_done）==")
         import os
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
