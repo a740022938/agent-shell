@@ -22,6 +22,7 @@ ZH = {
     "write_file": "写文件",
     "restore_file": "回退文件",
     "fs_batch": "批量整理",
+    "grep": "搜内容",
     "update_plan": "更新计划",
     "run_shell": "跑命令",
     "run_python": "跑 Python",
@@ -59,6 +60,10 @@ ZH = {
     "job_list": "看任务",
     "job_remove": "删任务",
     "install_app": "装软件",
+    "uninstall_app": "卸软件",
+    # ---- 跨会话记忆（core/tools/builtin/memory.py）----
+    "remember": "记一条",
+    "recall": "翻记忆",
     # ---- 浏览器（mcp/browser_server.py）----
     "browser:open": "打开网址",
     "browser:read": "读正文",
@@ -117,6 +122,7 @@ GROUPS = {
     "plan": "计划",
     "shell": "命令",
     "text": "文本",
+    "memory": "记忆",
     "web": "联网",
     "browser": "浏览器",
     "demo": "样例",
