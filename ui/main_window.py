@@ -16,8 +16,8 @@ from PySide6.QtWidgets import (
     QVBoxLayout, QWidget,
 )
 
-from core import (attach, config, context, events, flows, jobs, journal,
-                  llamasrv, mcp, ocr, searxng, store, tools)
+from core import (attach, config, context, discover, events, flows, jobs,
+                  journal, llamasrv, mcp, ocr, searxng, store, tools)
 from core.agent import Agent
 from core.logging import log
 from core.session import Session
@@ -82,6 +82,7 @@ class _Composer(QPlainTextEdit):
 class MainWindow(QMainWindow):
     web_ready = Signal(bool, str)       # 本地搜索预热结果（ok, 说明）
     mcp_ready = Signal(int, list)       # MCP 工具数 + 错误列表
+    served_ready = Signal(str, str)     # base_url + 服务端实跑模型的短说明
     job_done = Signal(str, str, str)    # 后台任务有结果：kind / 标题 / 正文
 
     def __init__(self):
@@ -93,6 +94,9 @@ class MainWindow(QMainWindow):
         self.load_errors = {}
         self._call_count = 0
         self._ctx = {}
+        # 服务端实跑模型：_build_ui 里就会渲染模型名，所以这两样必须先生好
+        self._served = {}               # base_url → "IQ2_XS · 32K · 纯文本"
+        self._served_probing = False
 
         # 上次用的是哪个服务商/模型，一开机就把那档窗口套上（不然会退回全局值）
         _p = config.active(self.cfg)
@@ -129,6 +133,10 @@ class MainWindow(QMainWindow):
         # 本地搜索：延后一点、丢到后台线程去探，别让界面等它
         self.web_ready.connect(self._on_web_ready)
         QTimer.singleShot(1200, self._warm_web)
+
+        # 服务端实跑模型：配置里那个名字是"想跑的"，8686 上真跑什么要问它自己
+        self.served_ready.connect(self._on_served)
+        QTimer.singleShot(1500, self._probe_served)
 
         # MCP：拉 server 进程也要时间，同样丢后台，拉完再刷工具面板
         self.mcp_ready.connect(self._on_mcp_ready)
@@ -203,6 +211,62 @@ class MainWindow(QMainWindow):
         else:
             # 别弹窗打断，只在输入框下面说一句，用户要用搜索时自然看得见
             self.composer_hint.setText(f"本地搜索没起来：{why}")
+
+    # ---------- 服务端实跑模型 ----------
+
+    @staticmethod
+    def _is_local(p: dict) -> bool:
+        base = str(p.get("base_url") or "").lower()
+        return any(h in base for h in ("127.0.0.1", "localhost", "::1", "0.0.0.0"))
+
+    def _probe_served(self) -> None:
+        """问一句服务端真跑的是哪个模型。
+
+        必须走后台线程：本地 35B 正在算的时候 /models 也可能等上几百毫秒，
+        在主线程里等就是界面白给。规则和 MCP 预热一样，子线程只发信号。
+        """
+        p = self._active()
+        if not self._is_local(p) or getattr(self, "_served_probing", False):
+            return
+        base = str(p.get("base_url") or "")
+        key = p.get("api_key") or ""
+        self._served_probing = True
+
+        def work():
+            try:
+                info = discover.served_model(base, key)
+            except Exception:                          # noqa: BLE001
+                info = {}
+            self.served_ready.emit(base, discover.served_summary(info))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _on_served(self, base: str, text: str) -> None:
+        self._served_probing = False
+        served = getattr(self, "_served", None) or {}
+        old = served.get(base)
+        served[base] = text
+        self._served = served
+        if old != text:
+            self._refresh_status()
+
+    def _model_text(self) -> str:
+        """界面上那行模型名：配置写的 + 服务端真跑的。
+
+        两者对不上时必须写出来。否则用户在启动器里换了档、界面还挂着
+        "Q4 主力"，看到的人（包括模型自己复盘时）全跟着错——这一轮就是
+        这么误判的：真跑 IQ2_XS，界面写着 Q4。
+        """
+        p = self._active()
+        base = f"{p['label']} / {config.short_model(p['model'])}"
+        served = (getattr(self, "_served", None) or {}).get(
+            str(p.get("base_url") or ""))
+        if not served:
+            return base
+        quant = served.split(" · ")[0]
+        if not discover.same_quant(base, quant):
+            return f"{base}　⚠ 实跑 {served}"
+        return base
 
     # ---------- 配置 ----------
 
@@ -499,6 +563,8 @@ class MainWindow(QMainWindow):
         if r.get("ok"):
             self.agent.cfg = self.cfg       # 换档改的是同一个 dict，这里只是明说
             self._sync_bar()                # 模型名、窗口、思考开关一起对齐
+            self._served.clear()            # 换档了，上一份"实跑"作废，重新问一次
+            QTimer.singleShot(300, self._probe_served)
             self.composer_hint.setText(r.get("detail") or "好了")
         else:
             self.composer_hint.setText("本地服务：失败")
@@ -628,12 +694,11 @@ class MainWindow(QMainWindow):
         usable = len(tools.schemas()) if caps.get("tools") else 0
         bad = sum(len(v) for v in (self.load_errors or {}).values())
         extra = f" · {bad} 个工具加载失败" if bad else ""
-        p = self._active()
         acc = self.access_box.currentText() if hasattr(self, "access_box") else ""
         acc = f" · {acc}权限" if acc else ""
         no_tools = "" if caps.get("tools") else " · 该模型不能调工具"
         self.status.setText(
-            f"{p['label']} / {config.short_model(p['model'])} · {tools.WORK_DIR}{acc} · "
+            f"{self._model_text()} · {tools.WORK_DIR}{acc} · "
             f"可用工具 {usable}{no_tools}{extra}"
         )
         self._update_info()
@@ -653,7 +718,7 @@ class MainWindow(QMainWindow):
         else:
             tool_txt = "不可用（该模型不支持工具调用）"
         self.info.update_info({
-            "模型": f"{p['label']} / {config.short_model(p['model'])}",
+            "模型": self._model_text(),
             "工作目录": str(tools.WORK_DIR),
             "认字": ocr.status(),
             "消息": f"{len(self.agent.session.messages)} 条",
@@ -938,6 +1003,8 @@ class MainWindow(QMainWindow):
         text = self.input.toPlainText().strip()
         if not text and not self._atts:      # 光贴一张图不发字也算数
             return
+
+        self._probe_served()                 # 开工前对一次账：8686 上现在是谁
 
         self.input.clear()
         atts = list(self._atts)

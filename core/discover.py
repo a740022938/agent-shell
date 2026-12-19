@@ -11,6 +11,7 @@
 """
 
 import json
+import re
 import urllib.error
 import urllib.request
 
@@ -67,6 +68,70 @@ def list_models(base_url: str, api_key: str = "", timeout: float = 10) -> list:
         if mid and mid not in out:
             out.append(mid)
     return out
+
+
+def served_model(base_url: str, api_key: str = "", timeout: float = 2.5) -> dict:
+    """服务端此刻真正加载的是哪个模型。
+
+    配置里写的那个名字是"我们想让它跑哪个"，它在界面上是不会动的；可 8686
+    上实际跑什么——换了档、被另一个启动器拉起、跑了另一个量化——只有服务端
+    自己知道。所以要显示模型名，就去问它一次，别信配置文件。
+
+    返回 {} 表示问不到（没起、端口不对、不是 OpenAI 兼容口）。
+    """
+    try:
+        d = _get(base_url.rstrip("/") + "/models", api_key, timeout)
+    except Exception:                                  # noqa: BLE001
+        return {}
+    arr = d.get("data") or d.get("models") or []
+    m = arr[0] if arr and isinstance(arr[0], dict) else {}
+    if not m:
+        return {}
+    mid = str(m.get("id") or m.get("name") or "")
+    meta = m.get("meta") or {}
+    arch = m.get("architecture") or {}
+    # llama.cpp 的 meta.ftype 是 "IQ2_XS - 2.3125 bpw"，前半段正是量化档
+    quant = str(meta.get("ftype") or "").split(" - ")[0].strip()
+    fn = mid.replace("\\", "/").rsplit("/", 1)[-1]
+    if not quant and fn:
+        hit = re.search(r"(UD-)?(I?Q\d[\w_]*|F16|F32|BF16)", fn, re.I)
+        if hit:
+            quant = (hit.group(1) or "") + hit.group(2)
+    mods = [str(x).lower() for x in (arch.get("input_modalities") or [])]
+    return {
+        "file": fn,
+        "quant": quant,
+        "n_ctx": int(meta.get("n_ctx") or 0),
+        "vision": "image" in mods,
+    }
+
+
+def served_summary(info: dict) -> str:
+    """把 served_model 的结果压成界面上一行：`IQ2_XS · 32K · 纯文本`。"""
+    if not info:
+        return ""
+    bits = []
+    if info.get("quant"):
+        bits.append(str(info["quant"]))
+    n = int(info.get("n_ctx") or 0)
+    if n:
+        bits.append(f"{round(n / 1024)}K" if n >= 1024 else str(n))
+    bits.append("能看图" if info.get("vision") else "纯文本")
+    return " · ".join(bits)
+
+
+def same_quant(configured: str, quant: str) -> bool:
+    """配置里那个名字是否已经写着这个量化档。
+
+    `Qwen4-35B-A3B-UD-Q4_K_M` 含 `Q4_K_M` 就算对得上；服务端报 IQ2_XS
+    而对不上，就是界面该标「⚠ 实跑」的情况。剥掉 UD- 前缀再比——它常在
+    文件名里、不一定跟着短名走。
+    """
+    q = (quant or "").upper().replace("-", "_").replace("UD_", "")
+    c = (configured or "").upper().replace("-", "_").replace("UD_", "")
+    if not q:
+        return True
+    return q in c
 
 
 _props_cache = {}
