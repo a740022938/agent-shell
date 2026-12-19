@@ -20,7 +20,21 @@ import time
 
 USER_FONT_PX = 15
 BUBBLE_PAD = 34          # QSS 里左右 padding 共 28，再留点余量
-COLLAPSE_LINES = 60      # 超过这么多行的回复默认折起来
+COLLAPSE_LINES = 60      # 纯文字回复：超过这么多行就折起来
+COLLAPSE_HEAD = 40       # 纯文字折起来时露出的行数
+CODE_FOLD_LINES = 600    # 带代码块的回复：放宽到这里才折，代码要能看全
+CODE_FOLD_HEAD = 150     # 带代码块折起来时露出的行数
+
+
+def fold_limit(md_text: str) -> int:
+    """超过几行才折。贴了代码块就放宽——代码是要拿走的东西，藏起来没意义；
+    纯散文仍按 60 行折，免得一屏全是字。"""
+    return CODE_FOLD_LINES if "```" in md_text else COLLAPSE_LINES
+
+
+def fold_head(md_text: str) -> int:
+    """真折起来时露几行。"""
+    return CODE_FOLD_HEAD if "```" in md_text else COLLAPSE_HEAD
 
 WELCOME = (
     "**Agent Shell** 已就绪。\n\n"
@@ -129,7 +143,8 @@ class BotMessage(QTextBrowser):
         text = md + ("▌" if cursor else "")     # 结尾那根竖线就是"正在打字"
         self.setHtml(render(text, colors, codes=self._codes,
                             collapsed=self._collapsed,
-                            max_lines=COLLAPSE_LINES))
+                            max_lines=fold_limit(md),
+                            head_lines=fold_head(md)))
         self.fit_height()
 
     def fit_height(self) -> None:
@@ -334,7 +349,7 @@ class BotRow(QWidget):
         v.addWidget(self.reason)
 
         self.body = BotMessage()
-        self.body.set_md(md, colors, collapsed=len(md.split("\n")) > COLLAPSE_LINES)
+        self.body.set_md(md, colors, collapsed=len(md.split("\n")) > fold_limit(md))
         v.addWidget(self.body)
 
         bar = QWidget()

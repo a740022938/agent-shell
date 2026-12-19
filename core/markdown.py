@@ -66,8 +66,11 @@ def _inline(text: str, c: dict) -> str:
         tokens.append(fragment)
         return f"\x00{len(tokens) - 1}\x00"
 
-    s = html.escape(text)
-    s = _CODE.sub(lambda m: stash(_code_html(m.group(1), c)), s)
+    # 行内码先抠出来、再整体转义。_code_html 自己会转义一次，这里要是先
+    # escape 再交给它，`<目录>` 就成了 &amp;lt;目录&amp;gt;，到 Qt 手里解析
+    # 一趟就显示成字面的 &lt;目录&gt;——模型写命令示例最爱用 <目录> 这种占位符。
+    s = _CODE.sub(lambda m: stash(_code_html(m.group(1), c)), text)
+    s = html.escape(s)
     s = _LINK.sub(lambda m: stash(
         f'<a href="{m.group(2)}" style="color:{c["accent"]};'
         f'text-decoration:none;">{m.group(1)}</a>'), s)
@@ -135,15 +138,18 @@ def _pre_html(code: str, lang: str, c: dict, codes) -> str:
              f'text-decoration:none;">复制</a>')
     # 标题栏用两个单元格做左右分栏（Qt 的 HTML 子集没有 flex，只能这么来）。
     # 代价是两个单元格之间会有一条 1px 的分隔线，不影响使用。
+    # Qt 的 HTML 子集没有 flex，左右分栏只能用表格。但 table 上的 border 会被
+    # Qt 应用到每个单元格，两个单元格之间就多出一条 1px 竖线（看着像根柱子）。
+    # 所以表格自己不带框：顶栏与下面的 pre 同色，贴上去就是一条标题条。
     bar = ('<table width="100%" border="0" cellspacing="0" cellpadding="0" '
-           f'style="background:{c["pre_bg"]};border:1px solid {c["border"]};'
+           f'style="background:{c["pre_bg"]};border:0;'
            'margin:10px 0 0 0;"><tr>'
-           f'<td style="padding:4px 10px;border:none;">{left}</td>'
-           f'<td align="right" style="padding:4px 10px;border:none;">{right}</td>'
+           f'<td style="padding:5px 12px;border:0;">{left}</td>'
+           f'<td align="right" style="padding:5px 12px;border:0;">{right}</td>'
            "</tr></table>")
     return (bar + f'<pre style="background:{c["pre_bg"]};color:{c["pre_fg"]};'
             f'font-family:{MONO};font-size:{BODY_PX - 2}px;'
-            f'border:1px solid {c["border"]};border-top:none;'
+            f'border:1px solid {c["border"]};'
             'padding:10px 12px;margin:0 0 10px 0;white-space:pre-wrap;">'
             + body + "</pre>")
 
@@ -160,7 +166,9 @@ def render(md: str, colors: dict = None, codes: list = None,
     hidden = 0
 
     if collapsed and len(lines) > max_lines:
-        hidden = len(lines) - head_lines
+        # 兜一层：head_lines 比总行数还大时不能算出负数，
+        # 否则会冒出「展开全部（还有 -50 行）」这种话。
+        hidden = max(0, len(lines) - head_lines)
         lines = lines[:head_lines]
         if sum(1 for x in lines if x.lstrip().startswith("```")) % 2:
             lines = lines + ["```"]        # 别把代码块剖开

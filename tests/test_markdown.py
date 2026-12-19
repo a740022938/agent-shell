@@ -59,6 +59,14 @@ def main() -> int:
     h = md.render("```\nhttps://in.code\n```", c)
     chk("代码块里的网址不动", "<a href=" not in h, h)
 
+    print("— 转义只做一次 —")
+    h = md.render("跑 `python demo.py <目录>` 就行", c)
+    chk("行内码含尖括号只转义一次", "&amp;lt;" not in h and "&lt;目录&gt;" in h, h)
+    h = md.render("命令 `a & b` 这样", c)
+    chk("行内码含 & 只转义一次", "&amp;amp;" not in h, h)
+    h = md.render("比较 a < b 和 c > d", c)
+    chk("正文里的尖括号照样转义", "&lt;" in h and "&gt;" in h, h)
+
     print("— 加粗包网址 —")
     h = md._inline("**https://www.google.com** 打开即可", c)
     chk("粗体包网址能正常加粗", "<b>" in h and "</b>" in h, h)
