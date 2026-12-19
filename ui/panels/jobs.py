@@ -39,6 +39,8 @@ class JobsPanel(QWidget):
         v.addLayout(self._box)
         v.addStretch(1)
 
+        self._tails: dict = {}          # 任务 id → 打开的日志窗（同一条只开一个）
+
         self.reload()
 
     # ---------- 拼界面 ----------
@@ -118,6 +120,13 @@ class JobsPanel(QWidget):
         when.setToolTip(self._last_text(j))
         h.addWidget(when)
 
+        # 「看」：日志尾巴（run 类）或上次结论（flow/watch 类）。
+        # 全程不经过模型、不进对话，所以不烧 token——瞄一眼「到哪了」就该这么便宜
+        look = self._tiny("看", "看它跑到哪了（不经过模型，不烧 token）",
+                          act="tail", row_id=j.get("id") or "")
+        look.clicked.connect(lambda _=False, jid=j.get("id"): self.open_tail(jid))
+        h.addWidget(look)
+
         b = self._tiny("删", "删掉这个任务", act="del", row_id=j.get("id") or "")
         b.clicked.connect(lambda _=False, jid=j.get("id"): self._remove_job(jid))
         h.addWidget(b)
@@ -174,6 +183,26 @@ class JobsPanel(QWidget):
         jobs.remove(jid)
         self.reload()
         self.changed.emit()
+
+    def open_tail(self, jid: str) -> None:
+        """开「看跑到哪了」窗口。同一条任务只开一个，再点就把旧的提到前面。"""
+        from ui.dialogs.job_log import JobLogDialog
+
+        jid = str(jid or "")
+        dlg = self._tails.get(jid)
+        if dlg is not None:
+            try:
+                dlg.refresh()
+                dlg.raise_()
+                dlg.activateWindow()
+                return
+            except RuntimeError:               # 窗口已被销毁
+                self._tails.pop(jid, None)
+        dlg = JobLogDialog(jid, self)
+        dlg.setAttribute(Qt.WA_DeleteOnClose, True)
+        dlg.destroyed.connect(lambda *_, k=jid: self._tails.pop(k, None))
+        self._tails[jid] = dlg
+        dlg.show()
 
     @staticmethod
     def _vars_of(name: str) -> list:

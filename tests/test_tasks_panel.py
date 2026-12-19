@@ -114,6 +114,56 @@ def run() -> int:
         ok(not flows.load(TMP_FLOW), "流程文件没了")
         ok(all(f["name"] != TMP_FLOW for f in flows.list_flows()), "列表里也没有了")
 
+        # ⑦ 「看」：任务行点开一个日志窗，全程不经过模型
+        jobs.add("flow", flow=TMP_FLOW, when={"type": "daily", "at": "09:00"},
+                 title="看它跑到哪了")
+        panel.reload()
+        flow_job = next(j for j in jobs.load() if j.get("title") == "看它跑到哪了")
+        look = btn(panel, "tail", flow_job["id"])
+        ok(look is not None, "任务行有「看」")
+        look.click()
+        dlg = panel._tails.get(flow_job["id"])
+        ok(dlg is not None and dlg.isVisible(), "点了就弹出窗口")
+        ok(jobs.describe(flow_job).split("（")[0] in dlg.head.text()
+           or "看它跑到哪了" in dlg.head.text(), f"窗口头写着是哪条：{dlg.head.text()}")
+        ok("一次都没跑过" in dlg.body.toPlainText(),
+           f"没跑过的说清楚：{dlg.body.toPlainText()[:40]}")
+        ok(not dlg._timer.isActive(), "没在跑就不用定时刷")
+        again = panel._tails.get(flow_job["id"])
+        panel.open_tail(flow_job["id"])
+        ok(panel._tails.get(flow_job["id"]) is again, "同一条再点不会开出第二个窗口")
+        dlg.close()
+
+        # ⑧ run 类：窗口正文与模型的 job_tail 是同一份话
+        jr = jobs.add("run", cmd='"cmd.exe" /c echo 第一行', timeout=60, title="测试后台命令")
+        jid_run = jr["id"]
+        logp = jobs.LOG_DIR / f"{jid_run}.log"
+        jobs.LOG_DIR.mkdir(parents=True, exist_ok=True)
+        logp.write_text("$ echo 第一行\n第一行\n", "utf-8")
+        jobs.patch(jid_run, state="done", code=0, seconds=0.4,
+                   log=str(logp), started=time.time() - 1, ended=time.time())
+        panel.reload()
+        btn(panel, "tail", jid_run).click()
+        d2 = panel._tails.get(jid_run)
+        ok(d2 is not None, "run 类也能点开")
+        from core.tools.builtin import jobs as jtools
+        want = jtools.job_tail(jid_run, 60)
+        want_body = "\n".join(want.splitlines()[1:])       # 第一行是头，窗口顶栏已说
+        ok(d2.body.toPlainText() == want_body, "窗口里的话和模型看到的一致（只去掉重复的头一行）")
+        ok(not d2.body.toPlainText().startswith("[j"), "不把「[j1 跑完了]」再说一遍")
+        ok("正常结束" in d2.body.toPlainText(), "退出码翻译成「正常结束」而不是「装好了」")
+        ok("第一行" in d2.body.toPlainText(), "日志尾巴真读到了")
+        d2.close()
+
+        # ⑨ 任务被删了：窗口该说明白，而不是空白
+        jobs.remove(jid_run)
+        panel.reload()
+        d3 = None
+        from ui.dialogs.job_log import JobLogDialog
+        d3 = JobLogDialog(jid_run, panel)
+        ok("不在了" in d3.head.text(), f"删掉的说明白：{d3.head.text()}")
+        d3.close()
+
     finally:
         # ---------- 还原现场：清空再照备份写回 ----------
         if flows.DIR.is_dir():

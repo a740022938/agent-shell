@@ -150,7 +150,8 @@ def job_run(cmd: str, title: str = "", cwd: str = "", timeout: int = 3600,
     brief = text[:80] + ("…" if len(text) > 80 else "")
     return (f"已经丢到后台跑了（{job['id']}）：{brief}\n"
             f"日志在 {job.get('log')}{extra}。\n"
-            "跑完结果会自己出现在对话里；想知道现在到哪一步了，用 job_list 看。")
+            "跑完结果会自己出现在对话里；想知道现在到哪一步了，用 job_tail 问它，"
+            "或者到右边「任务」面板那行点「看」。")
 
 
 @tool(
