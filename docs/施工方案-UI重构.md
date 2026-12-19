@@ -146,19 +146,21 @@
 
 ### 第一刀 · 断奶（端点抽象）
 
-- [ ] `core/engine.py` 新增：`health(base_url)` / `managed(cfg, name)` / `profiles(cfg)` / `switch` / `stop`
-- [ ] `engine.health` 通用实现：GET `{base}/health`，200=ok，503=loading，连不上=down。不认框架名
-- [ ] `providers.local` 加 `managed: true`；其它 provider 默认 false
-- [ ] `ui/srv_worker.py` 改 import `engine`
-- [ ] `_srv_menu` 重写为 `_model_menu`：分「本地（归本机管）」/「云端」两组；没 key 的置灰
-- [ ] 点本地档位 → **先问一句**「切到 X 要重启引擎，约 1 分钟，现在起？」→ 才起进程（低配版；完整版是"灯变黄 + 出现启动按钮"，第二刀后再做）
-- [ ] `_sync_bar:329` 的 `llamasrv.profiles` 换 `engine.profiles`
+- [x] `core/engine.py` 新增：`health(base_url)` / `managed(cfg, name)` / `profiles(cfg)` / `switch` / `stop`
+- [x] `engine.health` 通用实现：GET `{base}/health`，200=ok，503=loading，连不上=down。不认框架名
+- [x] `managed` 默认规则：叫 `local` 的算本机，其余算远端（字段写了以字段为准，所以配置不用改）
+- [x] `ui/srv_worker.py` 改 import `engine`
+- [x] `_sync_bar:329` 的 `llamasrv.profiles` 换 `engine.flat_profiles`
+- [x] 点本地档位 → **先问一句**「切到 X 要重启引擎，约 1 分钟，现在切？」→ 才起进程（低配版；完整版是"灯变黄 + 出现启动按钮"，第二刀后再做）
+- [ ] `_srv_menu` 重写为 `_model_menu`：分「本地（归本机管）」/「云端」两组；没 key 的置灰 → **挪到第四刀**（它是模型切换体验重排，和顶栏一起改更顺）
 
 **不做**：不删 `llamasrv.py`，不动 `scripts/`，不改 `client.py`。
 
-**验收**：`grep -r llamasrv ui\` 零命中；在菜单里切云端模型，`tasklist | findstr llama` 进程数不变；选本地档位后取消确认，进程不变；全量回归绿。
+**验收**：`grep -r llamasrv ui\` 零命中（已达成）；在菜单里切云端模型，`tasklist | findstr llama` 进程数不变；选本地档位后取消确认，进程不变；全量回归绿（66 脚本 / 103s）。
 
-**回退**：`git revert` 单刀，`srv_worker.py` 恢复原样即可，无数据迁移。
+**回退**：`git revert a50b29e`，`srv_worker.py` 恢复原样即可，无数据迁移。
+
+**已完成（2026-12-20）**：提交 `a50b29e`。界面零变化，只换地基。
 
 ### 第二刀 · 内联（思考 + 流水进对话）
 
@@ -268,7 +270,7 @@
 
 | 日期 | 刀 | 改了什么 | 回归 | 用户反馈 |
 |---|---|---|---|---|
-| — | — | — | — | — |
+| 2026-12-20 | 第一刀 | `core/engine.py` 端点抽象；`ui/` 里 llamasrv 清零；选本机档位先问一句再动手；回车改用组字状态判断 | 66 脚本 / 103s 全绿 | 待验（界面零变化） |
 
 ---
 

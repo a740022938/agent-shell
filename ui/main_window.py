@@ -559,7 +559,7 @@ class MainWindow(QMainWindow):
         for name, p in pf.items():
             act = m.addAction(("✓ " if name == cur else "     ") + name
                               + (f"  ·  {p.get('note')}" if p.get("note") else ""))
-            act.triggered.connect(lambda _=False, n=name: self._srv_switch(n))
+            act.triggered.connect(lambda _=False, n=name: self._pick_profile(n))
         if not pf:
             a = m.addAction("（还没配档位）")
             a.setEnabled(False)
@@ -571,6 +571,28 @@ class MainWindow(QMainWindow):
         stp.setEnabled(bool(st.get("procs")))
         stp.triggered.connect(lambda: self._srv_switch("", "stop"))
         m.exec(self.srv_chip.mapToGlobal(self.srv_chip.rect().bottomLeft()))
+
+    def _pick_profile(self, name: str) -> None:
+        """选了一个本机档位：先把代价说清，再动手。
+
+        这一步不是为了多一次点击，是为了让「换模型」和「重启引擎」分开。
+        原来点一下就直接停旧起新，用户看到的是"我只是换个模型，怎么电脑
+        开始跑东西了"——动作是隐形的，账就糊涂了。现在点下去之前就知道
+        要等多久，也可以选择先不切。
+        """
+        cur = engine.status(self.cfg, deep=False).get("profile") or ""
+        if name == cur:
+            self.composer_hint.setText(f"{name} 已经在跑了")
+            return
+        ok = QMessageBox.question(
+            self, "换档位",
+            f"切到「{name}」要停掉当前引擎再起新的。\n"
+            f"8B 约十几秒，35B 约一两分钟，这期间发消息会失败。\n\n现在就切吗？",
+            QMessageBox.Yes | QMessageBox.No, QMessageBox.Yes)
+        if ok == QMessageBox.Yes:
+            self._srv_switch(name)
+        else:
+            self.composer_hint.setText("没切，还是原来那一档")
 
     def _srv_switch(self, name: str, action: str = "switch") -> None:
         if getattr(self, "_srv_busy", False):
