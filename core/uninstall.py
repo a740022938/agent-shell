@@ -28,6 +28,7 @@ import os
 import re
 import shutil
 import subprocess
+import time
 from pathlib import Path
 
 
@@ -315,14 +316,59 @@ def is_user_scope(key: str) -> bool:
     return _norm_key(key).startswith("hkey_current_user")
 
 
-def delete_reg(key: str) -> tuple[bool, str]:
-    """删一个注册表键（含子树）。只删 HKCU，别的拒。"""
+def backup_root() -> Path:
+    """备份放哪儿：`data\\backups\\uninstall\\`（跟着工作区走，不散落在系统里）。"""
+    from . import config
+    return Path(config.data_dir("backups", "uninstall"))
+
+
+def backup_reg(key: str, base: Path | None = None) -> tuple[Path | None, str]:
+    """删键之前，先把整棵键导出一份 `.reg`。
+
+    为什么必须先备份再删：`reg delete` 没有回收站，删错了就真没了。上一刀就是这么
+    把 3.12 / 3.13 的组件登记项删掉的——判据没错、范围错了，而错了没有退路。
+    所以规矩定死：**备份不成功就不许删**。宁可这次没清干净，也不许制造一个不可逆的动作。
+
+    恢复只要一句：`reg import "备份.reg"`。
+    """
+    if not str(key or "").strip():
+        return None, "备份失败：没给键名"
+    base = Path(base) if base else backup_root()
+    base.mkdir(parents=True, exist_ok=True)
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    safe = re.sub(r"[^0-9A-Za-z._-]+", "_", str(key)).strip("_")[-60:] or "key"
+    out = base / f"{stamp}-{safe}.reg"
+    code, txt = _run(f'reg export "{key}" "{out}" /y', timeout=60)
+    if code == 0 and out.exists() and out.stat().st_size > 0:
+        return out, f"已备份 {out.stat().st_size} 字节 → {out}"
+    return None, f"导出备份失败，所以不动它：{txt.strip()[:160]}"
+
+
+def note_removed_dirs(paths: list[str], base: Path | None = None) -> str:
+    """删掉的空目录没内容可备份，但得留一笔账：删过什么、什么时候删的。"""
+    if not paths:
+        return ""
+    base = Path(base) if base else backup_root()
+    base.mkdir(parents=True, exist_ok=True)
+    log = base / "removed-dirs.log"
+    stamp = time.strftime("%Y-%m-%d %H:%M:%S")
+    with open(log, "a", encoding="utf-8") as f:
+        for p in paths:
+            f.write(f"{stamp}\t{p}\n")
+    return f"删过的空目录记在 {log}"
+
+
+def delete_reg(key: str, backup_dir: Path | None = None) -> tuple[bool, str]:
+    """删一个注册表键（含子树）。只删 HKCU，别的拒；**先备份，备份不成就删**。"""
     if not is_user_scope(key):
         return False, f"拒绝：{key} 不在 HKEY_CURRENT_USER 下（动 HKLM 要管理员，而且风险太大）"
+    bak, why = backup_reg(key, backup_dir)
+    if bak is None:
+        return False, why
     code, txt = _run(f'reg delete "{key}" /f', timeout=30)
     if code == 0:
-        return True, f"删了 {key}"
-    return False, f"删不掉 {key}：{txt.strip()[:160]}"
+        return True, f"删了 {key}（已备份到 {bak.name}，后悔就 reg import 回来）"
+    return False, f"删不掉 {key}：{txt.strip()[:160]}（备份仍在 {bak}）"
 
 
 def rmdir_tree(path: str) -> tuple[bool, str]:

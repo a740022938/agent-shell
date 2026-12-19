@@ -22,7 +22,8 @@ from ..registry import tool
     "watch 给「卸完该变空的地方」（注册表键、目录），它会在卸前卸后各拍一次快照，"
     "把只剩空壳的挑出来；own 给「这次卸的是哪一块」，**清只清 own 里面的**，"
     "不给 own 就不清（watch 的父键里可能还躺着别人，真机上就是这么误删过）。"
-    "clean=true 才真删，而且只删空壳、只动 HKCU。",
+    "clean=true 才真删，而且只删空壳、只动 HKCU；删注册表前**先导出 .reg 备份**，"
+    "备份不成功就不删（备份在 data\\backups\\uninstall\\，后悔了一句 reg import 就回来）。",
     {
         "type": "object",
         "properties": {
@@ -123,14 +124,20 @@ def uninstall_app(path: str, silent: str = "", verify: str = "",
             lines.append("clean 开了但没给 own，**一个都没清**：watch 的父键里可能还躺着别的软件，"
                          "我只清你指名的那一块。要清就加 own=reg:HKCU\\Software\\某软件")
         elif clean and mine:
-            lines.append("清（只清 own 里的空壳、只动 HKCU）：")
+            lines.append("清（只清 own 里的空壳、只动 HKCU；删之前先备份）：")
+            gone_dirs = []
             for s in mine:
                 if s["kind"] == "reg":
                     done, why = uninstall.delete_reg(s["path"])
                 else:
                     done, why = uninstall.rmdir_tree(s["path"])
+                    if done:
+                        gone_dirs.append(s["path"])
                 lines.append(("  ✔ " if done else "  ✘ ") + why)
                 cleaned = cleaned and done
+            note = uninstall.note_removed_dirs(gone_dirs)
+            if note:
+                lines.append("  " + note)
         elif clean and not mine:
             lines.append("own 里没有空壳，不用清。")
         elif not clean:

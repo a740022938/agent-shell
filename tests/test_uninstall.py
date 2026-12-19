@@ -13,6 +13,7 @@
 """
 from __future__ import annotations
 
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -275,6 +276,51 @@ def main() -> int:
     ok(snap[f"file:{tmp}"]["files"] >= 1, "目录快照会往下数")
     ok(snap[f"reg:{nokey}"]["exists"] is False, "不存在的键 exists=False")
     ok(snap["junk:x"]["exists"] is None, "不认识的类型不炸（exists=None）")
+
+    # ---------------------------------------------------- 11. 删之前必须备份
+    print("\n[11] 删之前先备份（备份不成就别删）")
+    TESTKEY = r"HKCU\Software\__agent_shell_un_test__"
+    bak_dir = tmp / "bak"
+    subprocess.run(f'reg add "{TESTKEY}\\sub" /v a /t REG_SZ /d 1 /f', shell=True,
+                   capture_output=True)
+    subprocess.run(f'reg add "{TESTKEY}" /v b /t REG_SZ /d 2 /f', shell=True,
+                   capture_output=True)
+    try:
+        existed = subprocess.run(f'reg query "{TESTKEY}"', shell=True,
+                                 capture_output=True).returncode == 0
+        ok(existed, "测试键建起来了")
+
+        bak, why = un.backup_reg(TESTKEY, bak_dir)
+        ok(bak is not None and bak.exists() and bak.stat().st_size > 0,
+           "备份文件真写出来了（有内容就算数）")
+        text = bak.read_bytes().decode("utf-16", "replace") if bak else ""
+        ok("HKEY_CURRENT_USER" in text.upper(), "备份里是真正的 .reg 内容（含键路径）")
+        ok("agent_shell_un_test" in (bak.name if bak else ""),
+           "文件名带着键名（事后翻得到是哪个键）")
+
+        good, why = un.delete_reg(TESTKEY, bak_dir)
+        ok(good, f"备份成功后允许删：{why[:40]}")
+        gone = subprocess.run(f'reg query "{TESTKEY}"', shell=True,
+                              capture_output=True).returncode != 0
+        ok(gone, "键真没了")
+        ok(bak.exists(), "备份还在（后悔能 import 回来）")
+
+        # 备份失败 → 不许删
+        bad_key = r"HKCU\Software\__agent_shell_no_such_key__"
+        bak2, why2 = un.backup_reg(bad_key, bak_dir)
+        ok(bak2 is None, "键不存在 → 导不出备份")
+        ok("不动它" in why2, "备份失败时说明白「不动它」")
+        no, why3 = un.delete_reg(bad_key, bak_dir)
+        ok(not no and "不动它" in why3, "备份失败就不删（返回 false + 原因）")
+
+        # 目录清理留账
+        log_note = un.note_removed_dirs([str(tmp / "空目录A"), str(tmp / "空目录B")], bak_dir)
+        log = bak_dir / "removed-dirs.log"
+        ok(log.exists() and "空目录A" in log.read_text(encoding="utf-8"),
+           "删过的空目录记了一笔账")
+        ok("removed-dirs.log" in log_note, "账本路径会告诉人")
+    finally:
+        subprocess.run(f'reg delete "{TESTKEY}" /f', shell=True, capture_output=True)
 
     print(f"\n卸载器测试：{PASS} 通过 / {FAIL} 失败")
     return 0 if FAIL == 0 else 1
