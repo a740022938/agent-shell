@@ -11,7 +11,7 @@
 为什么中文名当主标题、英文名缩成小灰字：界面是给人看的，英文名只在
 配置和日志里对得上才有用；但真出问题时你得能照着英文名去搜，所以留着。
 """
-from PySide6.QtCore import QRectF, Qt, QVariantAnimation, Signal
+from PySide6.QtCore import QRectF, Qt, QTimer, QVariantAnimation, Signal
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QLineEdit,
                                QListWidget, QListWidgetItem, QPushButton,
@@ -224,10 +224,11 @@ class ToolSettingsPanel(QWidget):
     「定时跑流程」这种名字放不下；竖排还顺带能显示每组的开关计数。
     """
 
-    def __init__(self, on_toggle=None, on_bulk=None, parent=None):
+    def __init__(self, on_toggle=None, on_bulk=None, provider_label="", parent=None):
         super().__init__(parent)
         self._on_toggle = on_toggle
         self._on_bulk = on_bulk
+        self.provider_label = provider_label or ""
         self._cards: dict = {}
         self._heads: dict = {}
         self._groups: list = []
@@ -265,7 +266,7 @@ class ToolSettingsPanel(QWidget):
         bar.addWidget(self.summary)
         v.addLayout(bar)
 
-        self.hint = QLabel("拨一下立刻生效，不用点保存。关掉的工具模型看不见，也就不占上下文。")
+        self.hint = QLabel(self._hint_text())
         self.hint.setObjectName("muted")
         self.hint.setWordWrap(True)
         v.addWidget(self.hint)
@@ -302,6 +303,11 @@ class ToolSettingsPanel(QWidget):
         self.reload()
 
     # ---------- 数据 ----------
+
+    def _hint_text(self) -> str:
+        who = f"「{self.provider_label}」" if self.provider_label else "当前"
+        return (f"正在设置{who}这一档的工具。拨一下立刻生效，不用点保存；"
+                f"各服务商各存一套，换模型自动换成那一档，关掉的工具不占上下文。")
 
     def reload(self) -> None:
         groups = tools.groups()
@@ -396,12 +402,24 @@ class ToolSettingsPanel(QWidget):
         head = self._heads.get(gname)
         if head is not None:
             self.scroll.ensureWidgetVisible(head, 0, 0)
+            # 布局这会儿还在变（长描述换行、卡片高度重算），当场取 y 拿到的是
+            # 中间态——一设就滚过头，组标题跑到视口外面去。等这一轮事件走完
+            # 再对一次；第一次显示时一轮没算完，60ms 再兜一次。
+            for delay in (0, 60):
+                QTimer.singleShot(delay, lambda h=head: self._snap_top(h))
         for i in range(self.nav.count()):
             if self.nav.item(i).data(Qt.UserRole) == gname:
                 self.nav.blockSignals(True)
                 self.nav.setCurrentRow(i)
                 self.nav.blockSignals(False)
                 break
+
+    def _snap_top(self, head) -> None:
+        """把某组标题对齐到滚动区顶部（不是「让它可见」——那个会留半截上一组）。"""
+        bar = self.scroll.verticalScrollBar()
+        if bar.maximum() <= 0 or not head.isVisible():
+            return
+        bar.setValue(max(0, head.y() - 4))
 
     def showEvent(self, ev):
         """第一次显示时补滚一次。

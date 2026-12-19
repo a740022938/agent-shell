@@ -254,8 +254,12 @@ class SettingsDialog(QDialog):
         btns.button(QDialogButtonBox.Cancel).setText("取消")
 
         # --- 工具页：分类在左、卡片在右，拨一下立即生效 ---
+        # 标题带上当前这档的名字：开关是按服务商分存的，不写清在给谁设
+        # 就会出现「我在云端页关了一堆、其实改的是本地那套」的糊涂账。
+        _prov = cfg.get("provider") or "local"
+        _label = ((cfg.get("providers") or {}).get(_prov) or {}).get("label") or _prov
         self.tools_page = ToolSettingsPanel(
-            on_toggle=on_tool_toggle, on_bulk=on_tool_bulk)
+            on_toggle=on_tool_toggle, on_bulk=on_tool_bulk, provider_label=_label)
         self.tabs.addTab(page_model, "模型")
         self.tabs.addTab(self.tools_page, "工具")
 

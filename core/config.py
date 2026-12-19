@@ -160,7 +160,9 @@ DEFAULTS = {
         "reserve": 8000,
         "min_keep": 2,
     },
-    "tools": {"disabled": []},
+    # 工具开关按服务商各存一份：本地小模型工具少反而选得准，云端可以全开。
+    # 结构是 {服务商名: [停用的工具名]}，没配过的那档就是全开。
+    "tools": {"disabled": {}},
     "mcp": {                    # 外部 MCP server：命令 + 参数，见 core/mcp.py
         "servers": {},
     },
@@ -199,7 +201,41 @@ def _migrate(cfg: dict) -> dict:
     cfg["providers"] = providers
     if cfg.get("provider") not in providers:
         cfg["provider"] = next(iter(providers)) if providers else "local"
+
+    # 工具开关原先是一份全局列表，现在改成按服务商各存一份。
+    # 老配置原样保留不了——归到当前在用的那档，其余档默认全开
+    # （用户的心思就是「本地省着开、云端全开」，默认值正好合上）。
+    tools_cfg = cfg.get("tools")
+    if not isinstance(tools_cfg, dict):
+        tools_cfg = {}
+    dis = tools_cfg.get("disabled")
+    if isinstance(dis, list):
+        tools_cfg["disabled"] = {cfg["provider"]: list(dis)} if dis else {}
+    elif not isinstance(dis, dict):
+        tools_cfg["disabled"] = {}
+    cfg["tools"] = tools_cfg
     return cfg
+
+
+def tool_switch(cfg: dict, provider: str = None) -> list:
+    """某个服务商这档的停用清单。没配过的档就是空（全开）。"""
+    d = (cfg.get("tools") or {}).get("disabled")
+    if isinstance(d, list):          # 没走迁移的老结构，直接认
+        return list(d)
+    prov = provider or cfg.get("provider") or "local"
+    return list((d or {}).get(prov) or [])
+
+
+def set_tool_switch(cfg: dict, names, provider: str = None) -> None:
+    """改某一档的停用清单；别的档一个字都不动。"""
+    d = (cfg.get("tools") or {}).get("disabled")
+    if isinstance(d, list):
+        d = {cfg.get("provider") or "local": d}
+    elif not isinstance(d, dict):
+        d = {}
+    prov = provider or cfg.get("provider") or "local"
+    d[prov] = sorted(set(names))
+    cfg.setdefault("tools", {})["disabled"] = d
 
 
 def load() -> dict:

@@ -102,7 +102,13 @@ def configure(cfg: dict) -> None:
     global WORK_DIR, SHELL_ALLOWED, DISABLED, ACCESS, SETTINGS, EXTRA_ROOTS
     WORK_DIR = Path(cfg.get("work_dir") or Path.cwd()).resolve()
     SHELL_ALLOWED = bool(cfg.get("enable_shell"))
-    DISABLED = set((cfg.get("tools") or {}).get("disabled") or [])
+    # 停用清单按服务商分档：本地那档可以关掉一堆，云端那档全开。
+    # 老结构（一份 list）也认，不至于让没迁移的调用方用不成。
+    raw = (cfg.get("tools") or {}).get("disabled")
+    if isinstance(raw, dict):
+        DISABLED = set(raw.get(cfg.get("provider") or "local") or [])
+    else:
+        DISABLED = set(raw or [])
     SETTINGS = dict(cfg.get("web") or {})
     # 例外目录：浏览器的下载夹在 data 下，不进这个名单模型就读不到自己刚下的文件
     roots = []

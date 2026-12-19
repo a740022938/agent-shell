@@ -627,6 +627,9 @@ class MainWindow(QMainWindow):
         self.agent.session.ctx_ratio = context.load_ratio(self.agent._pname, p["name"])
         self.agent.cfg = self.cfg
         self.agent.client.cfg = self.cfg
+        # 工具开关是按服务商分档存的，换了模型就得重新认一遍这档的清单。
+        # 不重配的话，界面上说的和模型真能拿到的手里是两套账。
+        tools.configure(self.cfg)
         return applied
 
     def _on_access_changed(self, idx: int) -> None:
@@ -854,12 +857,12 @@ class MainWindow(QMainWindow):
         self._warm_mcp()
 
     def _on_tool_toggle(self, name: str, enabled: bool) -> None:
-        disabled = set((self.cfg.get("tools") or {}).get("disabled") or [])
+        disabled = set(config.tool_switch(self.cfg))
         if enabled:
             disabled.discard(name)
         else:
             disabled.add(name)
-        self.cfg.setdefault("tools", {})["disabled"] = sorted(disabled)
+        config.set_tool_switch(self.cfg, disabled)
         config.save(self.cfg)
         tools.configure(self.cfg)
         self._refresh_status()
@@ -870,7 +873,7 @@ class MainWindow(QMainWindow):
         走单个 _on_tool_toggle 会写四十多次 config.json——机械盘上能卡半秒，
         而且每写一次都要重新 configure 一遍。
         """
-        self.cfg.setdefault("tools", {})["disabled"] = sorted(set(disabled))
+        config.set_tool_switch(self.cfg, set(disabled))
         config.save(self.cfg)
         tools.configure(self.cfg)
         self._refresh_status()
