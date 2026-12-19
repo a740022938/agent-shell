@@ -33,6 +33,7 @@ ZH = {
     "list_windows": "看窗口",
     "focus_window": "切窗口",
     "screen_shot": "截屏",
+    "click_text": "点文字",
     "mouse_act": "动鼠标",
     "key_input": "敲键盘",
     "read_clipboard": "读剪贴板",

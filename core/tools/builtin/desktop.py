@@ -17,13 +17,16 @@ from ... import attach, desktop, flows
 from .. import registry
 from ..registry import tool
 
-# 最近一次截图的原点（虚拟桌面上的坐标）。多屏时图上坐标要加这个偏移才能落到真屏幕。
-# 单屏时它就是 (0,0)，所以模型报图上的坐标永远是对的。
-_origin = {"x": 0, "y": 0}
+# 最近一次截图的原点（虚拟桌面上的坐标）和放大倍数。
+# 多屏时图上坐标要加这个偏移才能落到真屏幕；用 region 截小块时会放大 2 倍，
+# 图上坐标是放大的，除回去才对得上。两件事都在这儿，模型只管报图上的坐标。
+_origin = {"x": 0, "y": 0, "k": 1}
 
 
 def _abs(x, y) -> tuple[int, int]:
-    return int(_origin["x"]) + int(x), int(_origin["y"]) + int(y)
+    k = float(_origin.get("k") or 1)
+    return (int(_origin["x"] + round(float(x) / k)),
+            int(_origin["y"] + round(float(y) / k)))
 
 
 def flow_note(do: str, **kw) -> None:
@@ -94,6 +97,8 @@ def focus_window(title: str) -> str:
     "screen_shot",
     "截屏给模型看。默认截整个屏幕；给 window 就只截那个窗口（会先把它激活）。"
     "图上带尺寸，**图上任意一点的坐标就是你要传给 click 的坐标**，工具会自己换算到屏幕。"
+    "字太多太小看不清时给 region 只截一块（会自动放大两倍）；"
+    "想知道「哪行字在哪儿」就设 ocr=true，会在图后面附一份「文字 @(坐标)」清单。"
     "每做完一步操作都该再截一张，确认结果对不对。",
     {
         "type": "object",
@@ -102,16 +107,32 @@ def focus_window(title: str) -> str:
                 "type": "string",
                 "description": "只截这个窗口（标题关键词或 hwnd）。不填就截整个屏幕。",
             },
+            "region": {
+                "type": "string",
+                "description": "只截一块，格式「x,y,w,h」（屏幕坐标）。字小看不清就用它，"
+                               "截出来会放大两倍。和 window 同时给时以 region 为准。",
+            },
+            "ocr": {
+                "type": "boolean",
+                "description": "true 时顺带把图上的字认出来，附成「文字 @(x,y)」清单——"
+                               "坐标和图上的坐标同一套，可以直接喂 click。慢 0.3~0.6 秒。",
+            },
         },
     },
     group="desktop",
     mode="read",
 )
-def screen_shot(window: str = "") -> str:
+def screen_shot(window: str = "", region: str = "", ocr: bool = False) -> str:
     vx, vy, vw, vh = desktop.virtual_screen()
     rect = None
     label = ""
-    if (window or "").strip():
+    if (region or "").strip():
+        try:
+            rect, note = _parse_region(region, (vx, vy, vw, vh))
+        except ValueError as e:
+            return str(e)
+        label = f"区域 {note} "
+    elif (window or "").strip():
         d = desktop.find_window(window)
         if not d:
             return f"没找到标题含「{window}」的窗口，先用 list_windows 看看有什么。"
@@ -134,6 +155,16 @@ def screen_shot(window: str = "") -> str:
         return f"截图失败：{type(e).__name__}: {e}"
 
     _origin["x"], _origin["y"] = ox, oy
+    _origin["k"] = 1
+    zoom = ""
+    if (region or "").strip():
+        # 小字放大两倍：整屏截图里 10 像素的字，模型和 OCR 都吃力
+        from PIL import Image as _Image
+        w0, h0 = im.size
+        if w0 * 2 <= 6000 and h0 * 2 <= 6000:
+            im = im.resize((w0 * 2, h0 * 2), _Image.LANCZOS)
+            _origin["k"] = 2
+            zoom = "已放大 2 倍，上面报的是图上的坐标，除回去我来做"
     buf = io.BytesIO()
     im.save(buf, "PNG")
     try:
@@ -146,7 +177,145 @@ def screen_shot(window: str = "") -> str:
             f"图上的坐标直接用：点图上 (100,200)，就传 x=100 y=200。")
     if ox or oy:
         head += f"（这块区域在屏幕上的原点是 ({ox},{oy})，换算我来做）"
-    return head + f"\n[[attach:att://{aid}]]"
+    if zoom:
+        head += f"（{zoom}）"
+    out = head + f"\n[[attach:att://{aid}]]"
+    if ocr:
+        out += _ocr_lines_for(im, int(_origin["k"]))
+    return out
+
+
+def _parse_region(spec: str, vscreen):
+    """「x,y,w,h」→ ((x,y,w,h), 一句说明)。写错就抛 ValueError 带人话。"""
+    raw = str(spec or "").replace("，", ",").replace(" ", ",")
+    nums = []
+    for piece in raw.split(","):
+        piece = piece.strip()
+        if not piece:
+            continue
+        try:
+            nums.append(int(float(piece)))
+        except ValueError:
+            raise ValueError(f"区域要写成「x,y,w,h」四个数字，比如「100,200,800,600」。"
+                             f"收到的是「{spec}」")
+    if len(nums) != 4:
+        raise ValueError(f"区域要四个数字（x,y,宽,高），收到 {len(nums)} 个：「{spec}」")
+    x, y, w, h = nums
+    if w <= 8 or h <= 8:
+        raise ValueError(f"区域太小了（{w}×{h}），至少 8×8 才截得到东西")
+    vx, vy, vw, vh = vscreen
+    x1, y1 = max(x, vx), max(y, vy)
+    x2, y2 = min(x + w, vx + vw), min(y + h, vy + vh)
+    if x2 - x1 < 8 or y2 - y1 < 8:
+        raise ValueError(f"区域 ({x},{y},{w},{h}) 完全在屏幕外（屏幕 {vw}×{vh} @({vx},{vy})）")
+    return (x1, y1, x2 - x1, y2 - y1), f"({x1},{y1}) {x2 - x1}×{y2 - y1}"
+
+
+def _ocr_lines_for(im, scale: int) -> str:
+    """图上的字 → 「文字 @(x,y)」清单。
+
+    **坐标不除缩放**：这里给的就是图上坐标，和模型点图报的坐标同一套；
+    缩放和原点都由 mouse_act 的 _abs 统一换算。这里再除一遍就是除两次，点会偏到左上角。
+    """
+    from ... import see
+    try:
+        boxes = see.from_image(im)
+    except Exception as e:                        # noqa: BLE001
+        return f"\n（认字失败：{type(e).__name__}: {e}）"
+    if not boxes:
+        return "\n（这张图里没认出字——纯画面。可以调小 region 再试，或者直接看图）"
+    txt = see.as_text(boxes)
+    if not txt:
+        return "\n（这张图里没认出字——纯画面）"
+    return f"\n图上的字（坐标可直接给 mouse_act）：\n{txt}"
+
+
+@tool(
+    "click_text",
+    "按画面上的一段字直接点，不用坐标——窗口改版、分辨率变了、字挪了位置都还能点到。"
+    "控件树读不到的界面（游戏、画布、Electron 自绘、网页里的按钮）就靠它。"
+    "默认**不激活窗口、不打扰你**；点之前会先确认那个位置没被别的窗口压住。"
+    "找不到会告诉你画面上现在有哪些字，照着改口再试。",
+    {
+        "type": "object",
+        "properties": {
+            "text": {"type": "string", "description": "要点的字。可以是整行的一部分，比如行是「保存(S)」，给「保存」就行"},
+            "window": {"type": "string", "description": "在哪个窗口里找（标题关键词）。不填就在整个屏幕上找"},
+            "index": {"type": "integer", "description": "找到好几处时点第几个（从 0 数）。默认 0"},
+            "button": {
+                "type": "string",
+                "enum": ["left", "right", "double"],
+                "description": "left 单击（默认）/ right 右键 / double 双击",
+            },
+            "exact": {"type": "boolean", "description": "true 时要求整行字完全一样，不做「包含」匹配"},
+            "dry_run": {"type": "boolean", "description": "true 时只找不点，先看看找得准不准"},
+        },
+        "required": ["text"],
+    },
+    group="desktop",
+    mode="write",
+)
+def click_text(text: str, window: str = "", index: int = 0, button: str = "left",
+               exact: bool = False, dry_run: bool = False) -> str:
+    from ... import see
+    want = str(text or "").strip()
+    if not want:
+        return "要给 text——画面上那段字是什么。"
+    got = see.locate(want, window=window, exact=exact)
+    if got["error"]:
+        return got["error"]
+    hits = got["hits"]
+    if not hits:
+        head = f"画面里没找到「{want}」。"
+        listing = got.get("text") or ""      # 第一次 locate 已经认过字，别为报错再截一次
+        if listing:
+            lines = listing.splitlines()
+            return (head + "现在画面上有这些字（挑一个准确的给我）：\n"
+                    + "\n".join(lines[:15]) + ("\n…" if len(lines) > 15 else ""))
+        return (head + "而且这张图里一个字都没认出来——可能是纯图形界面，"
+                "或者字太小。用 screen_shot 的 region 截小一点、放大再看。")
+
+    idx = int(index or 0)
+    if idx < 0 or idx >= len(hits):
+        return (f"「{want}」找到 {len(hits)} 处，index 只能是 0~{len(hits) - 1}。"
+                "它们分别在：" + "、".join(f"({h['cx']},{h['cy']})" for h in hits[:6]))
+    hit = hits[idx]
+    ax, ay = hit["cx"], hit["cy"]
+    where = f"「{got['title']}」里" if got["title"] else "屏幕上"
+
+    # 遮挡检查：按窗口矩形截的图，被挡住的地方截到的是挡它的那个窗口。
+    # 所以「字在图里」不等于「点下去能点到它」——这一条不查，就会点在别的程序上。
+    if (window or "").strip():
+        d = desktop.find_window(window)
+        if d:
+            at = desktop.window_at(ax, ay)
+            if at and at != d["hwnd"]:
+                who = desktop.title_of(at) or f"hwnd {at}"
+                return (f"「{want}」在 {where} ({ax},{ay})，但那个位置现在被「{who}」挡住了，"
+                        "点下去会点到它上面。先 focus_window 把目标切到前台，或者把它挪开再试。")
+
+    if dry_run:
+        return (f"找到了：{where} ({ax},{ay})，文字「{hit['text']}」"
+                f"（共 {len(hits)} 处，这是第 {idx + 1} 处）。dry_run 没点。")
+
+    try:
+        if button == "double":
+            ok = desktop.click(ax, ay, times=2)
+        elif button == "right":
+            ok = desktop.click(ax, ay, button="right")
+        else:
+            ok = desktop.click(ax, ay)
+    except Exception as e:                        # noqa: BLE001
+        return f"点击失败：{type(e).__name__}: {e}"
+    if not ok:
+        return (f"系统没接受这次点击（{ax},{ay}）。目标要是「以管理员身份运行」的，"
+                "普通权限注入不进去。")
+    if (window or "").strip():
+        # 记成流程步骤（和 flows 的 click_text 动作同名），干完顺手存流程就能直接回放
+        flow_note("click_text", window=window, text=want)
+    more = f"（共 {len(hits)} 处，点的第 {idx + 1} 处）" if len(hits) > 1 else ""
+    return (f"点了{where}「{hit['text']}」@({ax},{ay}){more}。"
+            "再用 screen_shot 看一眼反应对不对。")
 
 
 @tool(

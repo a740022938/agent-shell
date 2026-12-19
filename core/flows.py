@@ -12,13 +12,11 @@
 from __future__ import annotations
 
 import json
-import os
 import re
-import tempfile
 import time
 from pathlib import Path
 
-from . import attach, desktop, logging as logmod, ocr
+from . import attach, desktop, logging as logmod
 
 ROOT = Path(__file__).resolve().parents[1]
 DIR = ROOT / "data" / "flows"
@@ -163,45 +161,21 @@ def _validate(steps) -> list:
 # 所以每个鼠标步骤尽量带一个 label（当初点的是什么字），点空了就拿它重新找。
 
 def _window_boxes(window: str):
-    """把窗口画面认一遍字 → (每行文字+窗口内位置, 窗口左上角屏幕坐标)。"""
-    d = desktop.find_window(window)
-    if not d:
-        return [], (0, 0)
-    x, y, w, h = desktop._rect(d["hwnd"])
-    if w < 16 or h < 16:
-        return [], (x, y)
-    im, _ox, _oy = desktop.grab((x, y, w, h))
-    fd, name = tempfile.mkstemp(suffix=".png", prefix="look-")
-    os.close(fd)
-    tmp = Path(name)
-    try:
-        im.save(tmp, "PNG")
-        return ocr.ocr_boxes(tmp), (x, y)
-    except Exception:                                    # noqa: BLE001
-        return [], (x, y)
-    finally:
-        try:
-            tmp.unlink()
-        except OSError:
-            pass
+    """把窗口画面认一遍字 → (每行文字+窗口内位置, 窗口左上角屏幕坐标)。
+
+    实现在 core/see.py，工具层的 click_text 用的是同一份——两份实现一定会漂移。
+    这里要的是**窗口内相对坐标**（录制时记的 dx,dy 就是相对的），所以 absolute=False。
+    """
+    from . import see                                        # 延迟导入，别拖慢启动
+    boxes, origin, _title, _size = see.window_boxes(str(window or ""), absolute=False)
+    return boxes, origin
 
 
 def _text_hits(window: str, needle: str) -> list[tuple[int, int]]:
     """窗口里这段字在哪（屏幕坐标，取每行中心）。找不到就是空列表。"""
-    want = str(needle or "").replace(" ", "").strip()
-    if not want:
-        return []
+    from . import see
     boxes, (wx, wy) = _window_boxes(str(window or ""))
-    hits = []
-    for b in boxes:
-        t = str(b.get("text") or "").replace(" ", "").strip()
-        if not t:
-            continue
-        # 双向包含：存的是整行「保存(S)」，要找的可能是「保存」；反过来也一样
-        if want in t or (len(t) >= 2 and t in want):
-            hits.append((wx + int(b["x"]) + int(b["w"]) // 2,
-                         wy + int(b["y"]) + int(b["h"]) // 2))
-    return hits
+    return [(wx + h["cx"], wy + h["cy"]) for h in see.match(boxes, needle)]
 
 
 def _try_heal(do: str, st: dict, vars: dict):
