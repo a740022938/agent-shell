@@ -18,6 +18,8 @@ from ..registry import tool
     "uninstall_app",
     "卸一个软件：跑它的卸载器，跑完查一遍「该没的是不是真没了」，再清点残留。"
     "path 给安装包（.msi 走 msiexec /x）或软件目录里的 unins000.exe / uninstall.exe。"
+    "**没有卸载器就干脆别给 path**（绿色软件、卸载器被删了、安装器只解压不登记，"
+    "真机上 Python 3.11.9 就这样）：这时只按 own 指的位置清残留，不跑任何命令。"
     "**一定要给 verify**（file:/reg:/cmd:，期待结果是「都不存在了」），不然只知道卸载器自己说它卸了。"
     "watch 给「卸完该变空的地方」（注册表键、目录），它会在卸前卸后各拍一次快照，"
     "把只剩空壳的挑出来；own 给「这次卸的是哪一块」，**清只清 own 里面的**，"
@@ -28,7 +30,8 @@ from ..registry import tool
         "type": "object",
         "properties": {
             "path": {"type": "string",
-                     "description": "卸载器或安装包路径：.msi、unins000.exe、uninstall.exe"},
+                     "description": "卸载器或安装包路径：.msi、unins000.exe、uninstall.exe。"
+                                    "**找不到卸载器就别填**，只清残留时留空即可"},
             "silent": {"type": "string",
                        "description": "静默参数。不给就按文件名猜（unins*.exe → /VERYSILENT，"
                                       "uninstall*.exe → /S）；.msi 默认 /qn /norestart"},
@@ -50,44 +53,46 @@ from ..registry import tool
             "timeout": {"type": "integer", "description": "最多等多久（秒），默认 300"},
             "title": {"type": "string", "description": "任务名，默认「卸 某卸载器」"},
         },
-        "required": ["path"],
+        "required": [],
     },
     group="shell",
     mode="exec",
 )
-def uninstall_app(path: str, silent: str = "", verify: str = "",
+def uninstall_app(path: str = "", silent: str = "", verify: str = "",
                   watch: str = "", own: str = "", clean: bool = False,
                   timeout: int = 300, title: str = "") -> str:
-    dst = Path(str(path or "").strip().strip('"')).expanduser()
-    try:
-        cmd, note = uninstall.build(str(dst), silent=silent)
-    except uninstall.UninstallError as e:
-        return str(e)
-
+    raw = str(path or "").strip().strip('"')
     verify = (verify or "").strip()
     watch_items = uninstall.split_items(watch or verify)
     own_items = uninstall.split_items(own)
-    t0 = time.time()
 
-    before = uninstall.snapshot(watch_items) if watch_items else {}
-    code, out = uninstall._run(cmd, timeout=max(30, int(timeout or 300)))
-    seconds = round(time.time() - t0, 1)
-    after = uninstall.snapshot(watch_items) if watch_items else {}
-
-    lines = [f"卸完了：{dst.name}（退出码 {code} · {uninstall.explain(code)} · {seconds} 秒）",
-             f"命令：{cmd}"]
+    dst = None
+    cmd, note, code, out, seconds = "", "", None, "", 0.0
+    if raw:
+        dst = Path(raw).expanduser()
+        try:
+            cmd, note = uninstall.build(str(dst), silent=silent)
+        except uninstall.UninstallError as e:
+            return str(e)
+        t0 = time.time()
+        before = uninstall.snapshot(watch_items) if watch_items else {}
+        code, out = uninstall._run(cmd, timeout=max(30, int(timeout or 300)))
+        seconds = round(time.time() - t0, 1)
+        after = uninstall.snapshot(watch_items) if watch_items else {}
+        lines = [f"卸完了：{dst.name}（退出码 {code} · {uninstall.explain(code)} · {seconds} 秒）",
+                 f"命令：{cmd}"]
+    else:
+        if not own_items:
+            return ("没给 path（那就没有卸载器可跑），也没给 own（要清哪里）——我什么也没做。\n"
+                    "要清残留就这样给：own=reg:HKCU\\Software\\某软件（可多行）、clean=true。")
+        before, after = {}, uninstall.snapshot(own_items)
+        lines = ["没跑卸载器（你没给 path）：只按 own 指的位置清残留，"
+                 "命令没执行——绿色软件、卸载器已经没了的时候走这条。"]
     if note:
         lines.append(f"说明：{note}")
     tail = "\n".join([ln for ln in out.strip().splitlines() if ln.strip()][-12:])
     if tail:
         lines += ["卸载器自己说的最后几行：", tail]
-
-    # ------------------------------------------------ 反向验收：该没的真没了？
-    ok, msg = uninstall.check_gone(verify)
-    lines += ["", "—— 反向验收 ——", ("✅ " if ok else "❌ ") + msg]
-    if not verify:
-        lines.append("提醒：没给 verify，我只能转述卸载器自己的退出码，没法证明真卸干净了。"
-                     "下次带上 file: / reg: 里的一条（写「应该没了」的那个位置）。")
 
     # ------------------------------------------------ 查不到的位置（watch 写错了？）
     blind = [e for e, a in (before or {}).items()
@@ -104,18 +109,24 @@ def uninstall_app(path: str, silent: str = "", verify: str = "",
                      "整个位置就查不到，界面显示「没有空壳」——那是假干净）")
 
     # ------------------------------------------------ 残留清点：还剩什么壳
-    shells = uninstall.hollow(before, after) if watch_items else []
+    if raw:
+        shells = uninstall.hollow(before, after) if watch_items else []
+    else:
+        shells = uninstall.residue(after)          # 没卸载器：只有「现在」可比
     mine: list = []
     cleaned = True                       # 清的时候有没有全清成功
     if shells:
         others = []
         for s in shells:
             (mine if uninstall.in_scope(s["path"], s["kind"], own_items) else others).append(s)
-        lines += ["", f"—— 残留清点：{len(shells)} 处空壳，其中 {len(mine)} 处属于这次卸载 ——"]
+        head = (f"—— 残留清点：{len(shells)} 处空壳，其中 {len(mine)} 处属于这次卸载 ——" if raw
+                else f"—— 残留清点：{len(shells)} 处空壳（按 own 指的位置查的）——")
+        lines += ["", head]
         for s in shells:
             who = "这次卸载" if any(s is m for m in mine) else "别人的（不动）"
             lines.append(f"  • [{who}] {'注册表' if s['kind'] == 'reg' else '目录'} {s['path']}")
-            lines.append(f"    {s['note']}（卸之前有 {s.get('before_values') or s.get('before_files') or 0} 项）")
+            have = s.get("before_values") or s.get("before_files") or 0
+            lines.append(f"    {s['note']}（{'卸之前' if raw else '现在'}有 {have} 项）")
         if others:
             lines.append("上面标「别人的」那些落在 watch 范围内、但不属于这次卸载——"
                          "它们可能对应还装着的软件（版本号这类值本来就不指向任何文件），"
@@ -151,9 +162,27 @@ def uninstall_app(path: str, silent: str = "", verify: str = "",
                   "没给 watch，没查空壳。下次可以给 reg:HKCU\\Software\\某软件 或 "
                   "file:D:\\某目录，我卸前卸后各拍一次快照比给你看。"]
 
+    # ------------------------------------------------ 反向验收：该没的真没了？
+    # 放在清理**之后**：清残留也算「卸」的一部分，要验的是最终状态。
+    # （以前验在清理前面，报告里写着「❌ 还有东西在」而东西其实刚被清掉了——
+    #   真机上模型自己都发现了这一点，还专门回头复查了一遍）
+    ok, msg = uninstall.check_gone(verify)
+    lines += ["", "—— 反向验收（清理之后看最终状态） ——", ("✅ " if ok else "❌ ") + msg]
+    if not verify:
+        lines.append("提醒：没给 verify，我只能转述卸载器自己的退出码，没法证明真卸干净了。"
+                     "下次带上 file: / reg: 里的一条（写「应该没了」的那个位置）。")
+
     # ------------------------------------------------ 收尾结论（不许含糊）
     lines.append("")
     wiped = bool(clean and mine and cleaned)
+    if not raw:
+        if wiped:
+            lines.append("结论：残留清掉了（没跑卸载器，只按 own 指的位置清；删之前都导了备份）。")
+        elif ok or not shells:
+            lines.append("结论：该清的位置查过了，没有需要动的东西。")
+        else:
+            lines.append("结论：还有壳没清（clean 没开，或者它不在 own 里）——见上面的清点。")
+        return "\n".join(lines)
     if code in (0, 1605, 1614) and (ok or wiped):
         took = "（own 里的空壳已清）" if wiped else ""
         if not ok and wiped:

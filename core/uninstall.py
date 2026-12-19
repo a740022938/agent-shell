@@ -311,6 +311,47 @@ def hollow(snap_before: dict, snap_after: dict) -> list[dict]:
     return out
 
 
+def residue(snap: dict) -> list[dict]:
+    """没有卸载器可跑时的残留判定：只对你指名的位置做一次体检。
+
+    现实里有一大类东西没有卸载器：绿色软件、卸载器已经被删、安装器只解压不登记
+    （真机遇到的 Python 3.11.9 就是这样——目录、注册表登记都在，`unins*.exe` 却没有）。
+    这种情况没有「卸载前后」可比，能比的只有「这地方现在还有没有用」——
+    所以判据不变，还是那两种壳：一条值都没有 / 有值但全指向空。
+
+    和 `hollow()` 的区别只有两点：① 不需要 before；② 不做「卸前有值才算」的认领过滤
+    （own 是你亲自指名的，本来就该由你负责）。
+    """
+    out = []
+    for _e, a in (snap or {}).items():
+        if a.get("kind") == "reg":
+            if not a.get("exists"):
+                continue                     # 整个键都没了，最理想
+            keys = a.get("keys") or {}
+            dead = [(k, _shell_kind(keys, k)) for k in keys]
+            dead = [(k, kind) for k, kind in dead if kind]
+            dead_keys = [k for k, _k in dead]
+            for k, kind in dead:
+                if any(k != o and k.startswith(o + "\\") for o in dead_keys):
+                    continue                 # 父子都空，报父就够
+                out.append({"kind": "reg", "path": keys[k]["name"], "shell": kind,
+                            "note": ("这个键连同下面的子键，一条值都没有" if kind == "empty"
+                                     else "值还在，但没有一条指向还存在的文件"),
+                            "before_values": sum(len(v["values"]) for o, v in keys.items()
+                                                 if o == k or o.startswith(k + "\\"))})
+        elif a.get("kind") == "file" and a.get("exists"):
+            if a.get("is_dir"):
+                if a.get("files"):
+                    continue                 # 还有文件 → 那是有用的东西，不动
+                out.append({"kind": "dir", "path": a["what"],
+                            "note": "目录还在，但里面一个文件都没有",
+                            "before_files": 0})
+            else:
+                out.append({"kind": "file", "path": a["what"],
+                            "note": "文件还在（本该没了）", "before_files": 1})
+    return out
+
+
 def is_user_scope(key: str) -> bool:
     """只允许动当前用户的 HKCU。HKLM 是全机器的，删错一个键能影响开机。"""
     return _norm_key(key).startswith("hkey_current_user")
@@ -373,7 +414,7 @@ def delete_reg(key: str, backup_dir: Path | None = None) -> tuple[bool, str]:
         return False, why
     code, txt = _run(f'reg delete "{key}" /f', timeout=30)
     if code == 0:
-        return True, f"删了 {key}（已备份到 {bak.name}，后悔就 reg import 回来）"
+        return True, f"删了 {key}（备份在 {bak}，后悔就 reg import 回来）"
     return False, f"删不掉 {key}：{txt.strip()[:160]}（备份仍在 {bak}）"
 
 
