@@ -1,4 +1,4 @@
-"""记忆工具：remember 记一条，recall 查一查。
+"""记忆工具：remember 记一条，recall 查一查，tidy_memory 清一清。
 
 开工时记忆已经自动注入 system prompt，不用模型主动查；
 recall 是给「想找更早某条细节」用的。
@@ -47,3 +47,24 @@ def remember(text: str, section: str = "其它") -> str:
 )
 def recall(query: str = "", section: str = "") -> str:
     return mem.recall(query, section)
+
+
+@tool(
+    "tidy_memory",
+    "整理跨会话记忆：把「换个说法又记一遍」的合并掉，超量时淘汰最旧的。"
+    "默认只出计划、不动文件，看清楚了再 apply=true。"
+    "过时的条目只列出来、永远不自动删——一条错的旧事实比没有更坏，得人来看。",
+    {
+        "type": "object",
+        "properties": {
+            "section": {"type": "string",
+                        "description": "只整某一节，如 agent-shell。空则整全部"},
+            "apply": {"type": "boolean",
+                      "description": "true 才真写盘（写前自动备份）。默认 false 出预览"},
+        },
+    },
+    group="memory",
+    mode="write",
+)
+def tidy_memory(section: str = "", apply: bool = False) -> str:
+    return mem.tidy(section, apply)

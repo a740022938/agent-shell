@@ -70,8 +70,14 @@ def main() -> int:
         chk("digest 提醒可能过时", "过时" in d, d[:200])
 
         print("— 预算 —")
-        for i in range(40):
-            mem.remember("老黄历", f"第 {i} 条很长的记忆，用来把预算撑爆，内容随便写点什么占地方")
+        # 直接写文件，不走 remember：这一节要测的是「预算满了先丢旧的」，
+        # 而 remember 会把只差一个数字的句子当成「同一件事的改写」——
+        # 那是它该做的事，不该在这里被当成 bug。
+        rows = "\n".join(
+            f"- 2026-01-01 · 第 {i} 条很长的记忆，用来把预算撑爆，内容随便写点什么占地方"
+            for i in range(40))
+        mem.PATH.write_text(mem.PATH.read_text(encoding="utf-8")
+                            + "\n## 老黄历\n\n" + rows + "\n", encoding="utf-8")
         d = mem.digest(budget=800)
         chk("超预算说明还有多少没带上", "没带上" in d, d[-200:])
         chk("最近的在", "第 39 条" in d, d[-400:])

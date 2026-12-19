@@ -66,6 +66,7 @@ ZH = {
     "recall": "翻记忆",
     # ---- 元信息（core/tools/builtin/catalog.py）----
     "list_tools": "看工具",
+    "tidy_memory": "整记忆",
     # ---- 浏览器（mcp/browser_server.py）----
     "browser:open": "打开网址",
     "browser:read": "读正文",
