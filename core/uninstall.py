@@ -262,7 +262,7 @@ def _shell_kind(kd: dict, k: str) -> str:
 
         empty     —— 一条值都没有（真机里 3.11 卸完就是这样）
         dangling  —— 有值，但没有一条「指向还存在的文件」：全是从前那个目录的
-                     旧路径（`…\\Lib\;…\\DLLs\`）和版本号。判据落在「指向的东西还在不在」，
+                     旧路径（`…\\Lib\\;…\\DLLs\\`）和版本号。判据落在「指向的东西还在不在」，
                      不看值的名字，所以换哪个软件都认。
 
     只要有一条值指向现存路径，就返回 ""（不是壳）——那是还有用的东西，一律不动。
@@ -437,7 +437,7 @@ def note_removed_dirs(paths: list[str], base: Path | None = None) -> str:
 
 
 def delete_reg(key: str, backup_dir: Path | None = None) -> tuple[bool, str]:
-    """删一个注册表键（含子树）。只删 HKCU，别的拒；**先备份，备份不成就删**。"""
+    """删一个注册表键（含子树）。只删 HKCU，别的拒。先 `reg export` 备份，**备份不成就不删**。"""
     if not is_user_scope(key):
         return False, f"拒绝：{key} 不在 HKEY_CURRENT_USER 下（动 HKLM 要管理员，而且风险太大）"
     bak, why = backup_reg(key, backup_dir)
