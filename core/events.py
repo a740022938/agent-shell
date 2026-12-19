@@ -17,6 +17,7 @@ QUESTION = "question"        # 模型要用户拍板：{"call_id","question","op
 PLAN = "plan"                # 任务计划：{"steps":[{text,state}], "progress":"1/3", "note"}
 NOTE = "note"                # 一条留在会话里的提示（如收尾自检的结论）：{"text": str, "ok": bool}
 PROGRESS = "progress"        # 工具执行中的进度（下载百分比等）：{"name", "text", "done", "total"}
+ARTIFACT = "artifact"        # 落盘产物，界面出一张能点的卡：{"path", "name", "size", "tool"}
 
 # 预留：未来加多步任务编排、人工审批、子 Agent 时的事件位
 STEP = "step"                # 第几轮：{"index": int, "of": int}

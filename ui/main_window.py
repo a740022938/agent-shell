@@ -1261,6 +1261,10 @@ class MainWindow(QMainWindow):
         elif t == events.TOOL_RESULT:
             self.flow.finish(ev["call_id"], ev.get("ok", False),
                              ev.get("output", ""), ev.get("elapsed", 0.0))
+        elif t == events.ARTIFACT:
+            # 文件真的落盘了：对话流里出一张能点的卡，别让人去文件夹里翻
+            self.chat.append_artifact(ev.get("path", ""), ev.get("name", ""),
+                                      int(ev.get("size") or 0))
         elif t == events.DONE:
             self.chat.close_message()
             self.chat.finish_questions()

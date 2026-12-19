@@ -139,6 +139,14 @@ QWidget#attBar {{ background:transparent; }}
 QWidget#attChip {{ background:{c['ghost_bg']}; border:1px solid {c['border']};
                    border-radius:8px; }}
 QLabel#attThumb {{ background:transparent; color:{c['ghost_fg']}; font-size:12px; }}
+/* 产物卡：对话流里「写完了，点开看看」的那一张 */
+QWidget#artifactCard {{ background:{c['card_bg']}; border:1px solid {c['border']};
+                        border-radius:8px; }}
+QWidget#artifactCard:hover {{ border-color:{c['accent']}; }}
+QLabel#artifactBadge {{ background:{c['accent']}; color:#ffffff; border-radius:6px;
+                        font-size:13px; font-weight:600; }}
+QLabel#artifactName {{ font-size:13px; font-weight:600; }}
+QLabel#artifactMeta {{ color:{c['muted']}; font-size:11px; }}
 QLabel#notice {{ color:{c['err']}; font-size:13px; padding:2px; }}
 QLabel#noticeOk {{ color:{c['fg']}; font-size:13px; padding:2px;
                    border-left:2px solid {c['accent']}; padding-left:8px; }}

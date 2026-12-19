@@ -610,6 +610,7 @@ class Agent:
             out = self._unwrap_plan(out)
             self._fails.pop(self._call_key(name, args), None)   # 通了，账清掉
             verify.note(self._artifacts, name, args)            # 记下产物，收尾时核
+            self._emit_artifact(name, args)                     # 界面上出一张能点的卡
         else:
             # 错误现场贴一句"该换哪只手"：小模型的注意力全在这一条结果上，
             # 比在 system 里写十条规则都管用（见 core/handoff.py）
@@ -641,6 +642,41 @@ class Agent:
         except Exception:
             payload = repr(args)
         return f"{name}|{payload}"
+
+    # 哪些工具会落一个实实在在的文件，以及目标路径写在哪个参数里。
+    # fs_batch 故意不收：它一次动几十上百个，一张卡列不下，看工具卡片正文更实际。
+    ARTIFACT_ARGS = {
+        "write_file": "path",
+        "restore_file": "path",
+        "download_file": "save_to",
+    }
+
+    def _emit_artifact(self, name: str, args: dict) -> None:
+        """记下这一轮落盘的产物，等收尾时统一下发。
+
+        为什么不当场发：工具一跑完事件就到了，可模型的话还没写出来，卡片会抢在
+        「写好了」前面，读起来像倒着放。攒到 _finish 一次发，顺序永远是
+        「回答 → 给你看东西」。中途想看进度，右侧工具卡片里有。
+
+        路径先过 tools.resolve：越界或文件不在就不记。卡片必须点得开，
+        点不开的卡只是噪音。落盘这件事另由 verify 核，这里只管「让人看见」。
+        """
+        key = self.ARTIFACT_ARGS.get(name)
+        if not key:
+            return
+        raw = str((args or {}).get(key) or "").strip()
+        if not raw:
+            return
+        try:
+            p = tools.resolve(raw)
+            size = p.stat().st_size
+        except Exception:                     # noqa: BLE001
+            return
+        if not p.is_file():
+            return
+        self.__dict__.setdefault("_out_cards", []).append(
+            {"type": events.ARTIFACT, "path": str(p), "name": p.name,
+             "size": size, "tool": name})
 
     def _image_turn(self, ids: list, step: int = 0) -> dict:
         """把工具回传的图拼成一条临时多模态消息。
@@ -761,4 +797,7 @@ class Agent:
             journal.clear(self.session.id)
         except Exception:
             pass
+        # 产物卡在 DONE 之前一次发完：模型已经把话说完了，读者正好接着看东西
+        for ev in self.__dict__.pop("_out_cards", []) or []:
+            self.emit(ev)
         self.emit({"type": events.DONE, "reason": reason})

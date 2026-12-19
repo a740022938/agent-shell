@@ -17,6 +17,7 @@ from core.markdown import render
 from ui import theme
 
 import time
+from pathlib import Path
 
 USER_FONT_PX = 15
 BUBBLE_PAD = 34          # QSS 里左右 padding 共 28，再留点余量
@@ -381,6 +382,16 @@ class BotRow(QWidget):
         """流式还在写的时候先别露操作行，写完再给。"""
         self._bar.setVisible(on)
 
+    def add_footer(self, widget) -> None:
+        """往「正文」和「操作行」之间塞东西——产物卡走这儿。
+
+        操作行是「对这条回答做点什么」，卡是「回答里说到的东西」。
+        东西得在按钮上面：反过来的话，那张卡看着像按钮的附属品。
+        """
+        v = self.layout()
+        i = v.indexOf(self._bar)
+        v.insertWidget(i if i >= 0 else v.count(), widget)
+
     def append_reasoning(self, piece: str) -> None:
         self.reason.append(piece)
 
@@ -412,6 +423,91 @@ class NoticeLine(QLabel):
         self.setFixedHeight(max(16, box.height() + 2))
 
 
+def _size_text(n: int) -> str:
+    """文件大小，人话：不足 1KB 给字节，其余给一位小数。"""
+    if n < 1024:
+        return f"{n} B"
+    if n < 1024 * 1024:
+        return f"{n / 1024:.1f} KB"
+    return f"{n / 1024 / 1024:.1f} MB"
+
+
+def _kind_badge(name: str) -> str:
+    """小方块上那个字：文 / 码 / 图 / 页 / 件。
+
+    用汉字不用 emoji——换台机器字体就可能塌成方框，汉字永远在。
+    """
+    ext = Path(name).suffix.lower()
+    if ext in (".md", ".txt", ".log", ".json", ".csv"):
+        return "文"
+    if ext in (".py", ".ps1", ".bat", ".sh", ".js", ".html", ".css"):
+        return "码"
+    if ext in (".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif"):
+        return "图"
+    if ext == ".pdf":
+        return "页"
+    return "件"
+
+
+class ArtifactCard(QWidget):
+    """落盘产物的一张小卡：点一下用系统默认程序打开。
+
+    为什么不塞进工具卡片：工具卡片在右侧「流程」面板里，那是过程账；
+    这一张在对话流里，是结果本身。人干完活最想做的就是「让我看看」，
+    不该让他去文件夹里翻一遍。
+    """
+
+    def __init__(self, path: str, name: str = "", size: int = 0, parent=None):
+        super().__init__(parent)
+        self.path = path
+        self.setObjectName("artifactCard")
+        # QWidget 的子类不吃样式表里的 background/border，除非打开这个属性。
+        # 不开的话卡片就是「一片透明的字」——白字直接压在聊天底上，看不出是个卡。
+        self.setAttribute(Qt.WA_StyledBackground, True)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setToolTip(path)
+
+        row = QHBoxLayout(self)
+        row.setContentsMargins(10, 8, 12, 8)
+        row.setSpacing(10)
+
+        badge = QLabel(_kind_badge(name or path), self)
+        badge.setObjectName("artifactBadge")
+        badge.setAlignment(Qt.AlignCenter)
+        badge.setFixedSize(32, 32)
+
+        col = QVBoxLayout()
+        col.setContentsMargins(0, 0, 0, 0)
+        col.setSpacing(2)
+
+        line = QHBoxLayout()
+        line.setSpacing(6)
+        title = QLabel(name or Path(path).name, self)
+        title.setObjectName("artifactName")
+        meta = QLabel(_size_text(size), self)
+        meta.setObjectName("artifactMeta")
+        line.addWidget(title)
+        line.addWidget(meta)
+        line.addStretch(1)
+
+        where = QLabel(path, self)
+        where.setObjectName("artifactMeta")
+
+        col.addLayout(line)
+        col.addWidget(where)
+        row.addWidget(badge)
+        row.addLayout(col, 1)
+
+    def open(self) -> None:
+        """用系统默认程序打开。单独成方法，为的是能测——测试不该真拉起记事本。"""
+        QDesktopServices.openUrl(QUrl.fromLocalFile(self.path))
+
+    def mousePressEvent(self, event) -> None:
+        if event.button() == Qt.LeftButton:
+            self.open()
+        super().mousePressEvent(event)
+
+
 class ChatView(QScrollArea):
     retry_requested = Signal(str)     # 用户想重发的那句
     edit_requested = Signal(str)
@@ -435,11 +531,13 @@ class ChatView(QScrollArea):
 
         self._md = ""                    # 全文 Markdown，调试和导出用
         self._bot = None                 # 正在流式写入的那条（BotRow）
+        self._round_bot = None           # 这一轮刚收口的回复，产物卡往它里面插
         self._last_user = ""             # 供重试/编辑定位
         self._last_ts = ""
         self._pending = ""
         self._pending_reason = ""
         self._cards = {}                 # call_id → QuestionCard
+        self._artifacts = set()          # 这一屏已经出过卡的文件，别重复
 
         self._timer = QTimer(self)
         self._timer.setSingleShot(True)
@@ -508,6 +606,7 @@ class ChatView(QScrollArea):
 
     def append_user(self, text: str, images: list = None) -> None:
         self._finish()
+        self._round_bot = None           # 新的一问，上一轮的卡就归上一轮
         if not self._md:                 # 还停在欢迎语上，说话前把它撤掉
             self._clear()
         tag = f"{len(images)} 张图 " if images else ""
@@ -587,14 +686,33 @@ class ChatView(QScrollArea):
     def close_message(self) -> None:
         self._finish()
 
+    def append_artifact(self, path: str, name: str = "", size: int = 0) -> None:
+        """落盘产物出一张卡。同一个文件在这一屏只出一张——写两遍不该出两张卡。
+
+        有正文就挂在那条回复的按钮上面（见 BotRow.add_footer）；
+        这一轮压根没写字（纯工具活），就单独落一张。
+        """
+        if not path or path in self._artifacts:
+            return
+        self._artifacts.add(path)
+        card = ArtifactCard(path, name, size)
+        self._finish()          # 收口，顺手把这条回复记进 _round_bot
+        if self._round_bot is not None:
+            self._round_bot.add_footer(card)
+        else:
+            self._add(card)
+        self.stick_bottom()
+
     def reset(self) -> None:
         self._clear()
         self._md = ""
         self._bot = None
+        self._round_bot = None
         self._last_user = ""
         self._pending = ""
         self._pending_reason = ""
         self._cards = {}
+        self._artifacts = set()
         self._add(BotRow(WELCOME, theme.colors()))
         self._scroll_bottom(force=True)
 
@@ -676,6 +794,9 @@ class ChatView(QScrollArea):
             self._bot.finish_reasoning()
             self._bot.body.set_md(self._bot.body._md, theme.colors())
             self._bot.show_actions(True)
+            # 记下这一轮的回复：产物卡可能有好几张，第一张收口之后还得插回同一个地方，
+            # 否则后面几张会掉到按钮下面，看着像按钮的附属品
+            self._round_bot = self._bot
             self._bot = None
 
     def _near_bottom(self) -> bool:
