@@ -367,6 +367,40 @@ def main() -> int:
     ok(un._decode(b"") == "", "空输出 → 空串（不是 None）")
     ok(isinstance(un._decode(bytes(range(256))), str), "一串随便的二进制不会崩，只返回字符串")
 
+    # ---------------------------------------------------- 8. 工具层：HKLM 要当面点破
+    # 真机验过（data\tmp\probe_hklm.py）：护栏本身没问题（delete_reg 对 HKLM 直接拒、
+    # 连备份都不做），但工具层原来闷着往下走，最后给一个「压根不存在」的 HKLM 键
+    # 贴 ✅「注册表清了」——等于替用户认领了一件没干的事。
+    print("\n[8] 工具层：HKLM 目标要当面说清，验收里要摘掉")
+    from core import config as cfgmod
+    from core import tools as tools_mod
+    from core.tools.loader import load_builtin
+    load_builtin()
+    tools_mod.configure({"work_dir": str(tmp), "provider": "local",
+                         "access": "full"})
+    f = tools_mod.REGISTRY["uninstall_app"].func
+
+    bak_dir = Path(cfgmod.data_dir("regbackups"))
+    n_bak = len(list(bak_dir.glob("*.reg")))
+
+    out = f(own="reg:HKLM\\SOFTWARE\\__probe_hklm__", clean=True,
+            verify="reg:HKLM\\SOFTWARE\\__probe_hklm__")
+    ok("一条都不动" in out, "HKLM 开头就点名「一条都不动」")
+    ok("__probe_hklm__" in out, "HKLM 的键在报告里列出来了")
+    ok("✅" not in out, "不给 HKLM 贴绿勾")
+    ok("当成「已清理」" in out, "明说验不了、不许当成已清理")
+    ok(len(list(bak_dir.glob("*.reg"))) == n_bak, "没为 HKLM 做备份")
+
+    out2 = f(own="reg:HKCU\\Software\\__none__;reg:HKLM\\SOFTWARE\\__probe_x__",
+             clean=True,
+             verify="reg:HKCU\\Software\\__none__;reg:HKLM\\SOFTWARE\\__probe_x__")
+    ok("✅" in out2, "混合时 HKCU 那份照样验收")
+    ok("未处理" in out2 and "__probe_x__" in out2, "混合时 HKLM 那份标成未处理")
+
+    out3 = f(own="reg:HKCU\\Software\\__none__", clean=True,
+             verify="reg:HKCU\\Software\\__none__")
+    ok("✅" in out3 and "一条都不动" not in out3, "纯 HKCU 的老路没被改坏")
+
     print(f"\n卸载器测试：{PASS} 通过 / {FAIL} 失败")
     return 0 if FAIL == 0 else 1
 

@@ -66,6 +66,25 @@ def uninstall_app(path: str = "", silent: str = "", verify: str = "",
     watch_items = uninstall.split_items(watch or verify)
     own_items = uninstall.split_items(own)
 
+    # HKLM 是整台机器的：这里一条都不动，**而且要在开头就说清**。
+    # 真机验过（data\tmp\probe_hklm.py）：`delete_reg` 对 HKLM 是直接拒、连备份都不做，
+    # 但工具层原来闷着往下走，最后反向验收还给那个键贴了个 ✅「注册表清了」——
+    # 那键压根不存在，等于替用户认领了一件没干的事。所以：先点名，再从验收里摘出去。
+    def _locked(items: list) -> list:
+        seen, out = set(), []
+        for it in items:
+            p = str(it).strip()
+            if not p.lower().startswith("reg:"):
+                continue
+            key = p.split(":", 1)[1].strip()
+            if key and not uninstall.is_user_scope(key) and key not in seen:
+                seen.add(key)
+                out.append(key)
+        return out
+
+    locked = _locked(own_items + watch_items)
+    locked_verify = _locked(uninstall.split_items(verify))
+
     dst = None
     cmd, note, code, out, seconds = "", "", None, "", 0.0
     if raw:
@@ -90,6 +109,10 @@ def uninstall_app(path: str = "", silent: str = "", verify: str = "",
                  "命令没执行——绿色软件、卸载器已经没了的时候走这条。"]
     if note:
         lines.append(f"说明：{note}")
+    if locked:
+        lines.append("先说清：这些在 HKLM 下（整台机器的，要管理员），我一条都不动、也不备份——")
+        lines += [f"  · {p}" for p in locked]
+        lines.append("  只有你自己以管理员身份手动处理，这里的报告不包括它们。")
     tail = "\n".join([ln for ln in out.strip().splitlines() if ln.strip()][-12:])
     if tail:
         lines += ["卸载器自己说的最后几行：", tail]
@@ -166,8 +189,26 @@ def uninstall_app(path: str = "", silent: str = "", verify: str = "",
     # 放在清理**之后**：清残留也算「卸」的一部分，要验的是最终状态。
     # （以前验在清理前面，报告里写着「❌ 还有东西在」而东西其实刚被清掉了——
     #   真机上模型自己都发现了这一点，还专门回头复查了一遍）
-    ok, msg = uninstall.check_gone(verify)
-    lines += ["", "—— 反向验收（清理之后看最终状态） ——", ("✅ " if ok else "❌ ") + msg]
+    # HKLM 那几条从验收里摘出去：不归我动，也就没资格替它说「没了」
+    kept = [it for it in uninstall.split_items(verify)
+            if not (str(it).lower().startswith("reg:")
+                    and not uninstall.is_user_scope(str(it).split(":", 1)[1].strip()))]
+    lines += ["", "—— 反向验收（清理之后看最终状态） ——"]
+    if kept:
+        ok, msg = uninstall.check_gone("\n".join(kept))
+        lines.append(("✅ " if ok else "❌ ") + msg)
+    else:
+        ok = False
+        msg = ""
+        lines.append("（跳过：给的 verify 全在 HKLM 下，我不动它，也就不替它说「没了」）")
+    lines += [f"  未处理：{p}（HKLM，得你自己以管理员身份看）" for p in locked_verify]
+    if locked_verify and not kept:
+        lines.append("")
+        head = ("结论：这次没跑卸载器" if code is None
+                else f"结论：卸载器跑完了（退出码 {code}）")
+        lines.append(head + "，但你要验的全在 HKLM 下——"
+                     "那几处我没碰、也验不了，别把这句当成「已清理」。")
+        return "\n".join(lines)
     if not verify:
         lines.append("提醒：没给 verify，我只能转述卸载器自己的退出码，没法证明真卸干净了。"
                      "下次带上 file: / reg: 里的一条（写「应该没了」的那个位置）。")
