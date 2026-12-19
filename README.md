@@ -1503,6 +1503,59 @@ csv 里 2026-12 的金额答对：是　页面认到上传的文件名：是
 嫌常驻有副作用（比如要绝对干净的环境），设环境变量 `AGENT_SHELL_EPHEMERAL=1` 就退回
 「每条命令一个新进程」的老行为。
 
+## 撞墙别停手：换一只手
+
+小模型撞墙的两种死法，都实测到了：
+
+- **原样重试**：同一组参数再敲一遍，再撞一次；
+- **直接收工**：报一句"路径越界，不在工作目录"，就停在那里。
+
+而工具箱里明明有 `run_shell`、`find_files`、`click_text`。8B 不是没有手，是**没想到换手**。
+`test_restore_live` 就是这么红的：让它救回一个被覆盖的文件，它 `read_file` 撞上白名单，
+然后满盘 `Get-ChildItem` 找备份、又 `read_file` 撞一次，步数用完，任务没做完。
+
+三处一起改，才把这事按住：
+
+**1. system 里那条规则从"重试"改成"换手"**
+
+```
+3. 工具报错先读错误信息，然后换一只手，不是原样再敲一遍：位置进不去就换 shell 读、
+   找不到文件就先 find_files 找、界面点不到就先截图看、命令不存在就换写法。
+   同一组参数最多试两次，第三次还一样就停下把"卡在哪一句"说清楚。
+```
+
+**2. 把换手指令贴在错误现场**（`core\handoff.py`）
+
+一张"这个错 → 换哪只手"的表，认出来就贴在工具返回的错误后面：
+错误那一条是模型注意力最集中的地方，比在 system 里写十条规则都管用。
+
+| 认出这类错 | 给它的下一手 |
+|---|---|
+| 路径越界 / 拒绝访问 / `PermissionError` | 换 `run_shell` 读（`Get-Content`）、`find_files` 找 |
+| 找不到文件 / `FileNotFoundError` | 先 `find_files` 确认真名，别换相近路径接着猜 |
+| 控件找不到 / 元素不存在 | 先 `screen_shot` 看现场，`click_text` 按字点，或 `uia` 拉控件树 |
+| 不是内部或外部命令 | 换写法（加引号、绝对路径），还不成就说缺什么 |
+| 超时 | 缩小范围再来一次，别原样再等一遍 |
+| 502 / 503 / 连接被拒 | 先确认服务在不在，连续两次一样就停 |
+
+认不出来的错**不贴**——不乱猜，也不给模型灌无关的话。
+
+**3. 计数是真的，不靠模型自觉**
+
+同一组参数（工具名 + 排序后的 JSON，键序不同算同一组）连续失败：
+第 1、2 次只给建议，**第 3 次把话说死**——"这次必须换一种做法；换不出来就停下，
+把卡在哪一句说清楚"。成功一次就把这组的账清掉，所以正常的重复调用不受影响。
+
+真机数据（8B，同一台机器）：
+
+| 场景 | 改之前 | 改之后 |
+|---|---|---|
+| 读工作区外的 `C:\Windows\win.ini` | 撞一次就编/收工 | 撞一次 → `run_shell` 读到真内容，**6.4 秒 / 2 次调用** |
+| `test_restore_live`（救回被覆盖的文件） | 满盘找备份，步数用完 | **8.9 秒通过**，真用上了 `restore_file` |
+
+加一条规则就是往 `core\handoff.py` 的 `RULES` 里加一行
+`((关键词...), "换哪只手")`，不用动 agent。
+
 ## 拦得住：危险操作要你点头
 
 `run_shell` 这类执行类工具真正执行**之前**会弹窗，把命令原文摆出来：
@@ -1714,6 +1767,7 @@ venv\Scripts\python.exe tests\test_providers.py    # 服务商预设 / 多模型
 venv\Scripts\python.exe tests\test_model_ctx.py    # 每模型一档窗口 / 切模型自动套 / 比例键，33 项
 venv\Scripts\python.exe tests\test_no_think.py     # 思考软开关：默认不挂 / 按服务商取 / 真值写法 / 追加位置，18 项
 venv\Scripts\python.exe tests\test_llamasrv.py     # 本地服务档位：拼命令 / 反查档位 / 就绪判定 / 配置四处对齐，46 项
+venv\Scripts\python.exe tests\test_handoff.py      # 撞墙换手：认错 / 不乱认 / 计数升级 / 成功清账，28 项
 venv\Scripts\python.exe tests\test_caps.py         # 能力标记 / 不支持工具时不发 tools / 探测，27 项
 venv\Scripts\python.exe tests\test_discover.py     # 一键接管：清单 / 窗口取证 / 工具实测，26 项
 venv\Scripts\python.exe tests\test_attach.py       # 看图通道：仓库 / 估算 / 存档 / 界面收发，43 项

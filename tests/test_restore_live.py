@@ -15,8 +15,9 @@ ORIGINAL = "第一条：会读文件\n第二条：会写文件\n第三条：边�
 
 def main():
     cfg = config.load()
-    cfg["provider"] = "deepseek"
-    cfg["max_steps"] = 5
+    # 不写死服务商：跟随当前配置（默认本地 8B，不烧云端 token）。
+    # 原来这里硬编码 "deepseek"，等于每跑一次都在花线上余额。
+    cfg["max_steps"] = 8
     tools.configure(cfg)
     tools.load_all()
 

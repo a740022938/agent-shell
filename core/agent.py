@@ -13,7 +13,7 @@ import re
 import threading
 import time
 
-from . import attach, config, context, events, ocr, tools
+from . import attach, config, context, events, handoff, ocr, tools
 from .client import LLMClient
 from .logging import log
 from .session import Session
@@ -29,7 +29,9 @@ SYSTEM_TMPL = """你是一个运行在用户本机的桌面 Agent，靠工具真
 规则：
 1. 需要真实数据（目录内容、文件内容、命令输出）时必须调工具，不要凭记忆编造。
 2. 一步一步来：调工具 → 看返回 → 再决定下一步。没看到结果前不要假设结果。
-3. 工具报错先读错误信息再改参数重试，同一件事最多重试两次；仍失败就停下说明原因，不要死循环。
+3. 工具报错先读错误信息，然后**换一只手**，不是原样再敲一遍：位置进不去就换 shell 读、
+   找不到文件就先 find_files 找、界面点不到就先截图看、命令不存在就换写法。
+   同一组参数最多试两次，第三次还一样就停下把"卡在哪一句"说清楚，不要死循环。
 4. 回答用中文，简洁，先说结论。提到文件时给完整路径。
 5. 没有对应工具就直说做不到，并给出可行替代，不要假装完成。
 6. 遇到真的取决于用户偏好的选择（用哪个方案、覆盖还是另存、要不要继续），用 ask_user 把选项摆出来让用户点，不要替用户拍板。能自己查证的不要问。
@@ -137,6 +139,9 @@ class Agent:
         self.answer_timeout = 600        # 十分钟没人理就当跳过
 
         self._est = 0                    # 本次请求的估算 token，用来校正比例
+        # 撞墙计数：同一组参数（工具名 + 排序后的参数）连续失败几次。
+        # 通了就清账；到 handoff.HARD_AT 次不再只给建议，把话说死。
+        self._fails = {}
         self._pname = self._ratio_key()          # "服务商/模型"，比例按它存
         self._pname_raw = config.active(cfg)["name"]
         self.caps = config.model_caps(cfg)
@@ -352,6 +357,16 @@ class Agent:
 
         if ok:
             out = self._unwrap_plan(out)
+            self._fails.pop(self._call_key(name, args), None)   # 通了，账清掉
+        else:
+            # 错误现场贴一句"该换哪只手"：小模型的注意力全在这一条结果上，
+            # 比在 system 里写十条规则都管用（见 core/handoff.py）
+            k = self._call_key(name, args)
+            self._fails[k] = self._fails.get(k, 0) + 1
+            tip = handoff.hint(out, self._fails[k])
+            if tip:
+                out = f"{out}\n\n{tip}"
+                log(f"撞墙换手：{name} 第 {self._fails[k]} 次失败，已给换手提示")
 
         imgs = ATTACH_RE.findall(out or "")
         if imgs:
@@ -365,6 +380,15 @@ class Agent:
         self.emit({"type": events.TOOL_RESULT, "name": name, "call_id": call["id"],
                    "ok": ok, "output": out, "elapsed": elapsed, "args": args})
         return out, imgs
+
+    @staticmethod
+    def _call_key(name: str, args: dict) -> str:
+        """同一组参数的身份证：工具名 + 排序后的 JSON（顺序不同算同一组）。"""
+        try:
+            payload = json.dumps(args, sort_keys=True, ensure_ascii=False)
+        except Exception:
+            payload = repr(args)
+        return f"{name}|{payload}"
 
     def _image_turn(self, ids: list, step: int = 0) -> dict:
         """把工具回传的图拼成一条临时多模态消息。
