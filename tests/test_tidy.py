@@ -163,6 +163,23 @@ def main() -> int:
         chk("正文换成新的", "59 个" in mem.PATH.read_text(encoding="utf-8"))
 
     with tempfile.TemporaryDirectory() as td:
+        print("— 补了个括号也算改写 —")
+        seed(td, "## agent-shell\n\n")
+        mem.remember("agent-shell", "回归是 tests\\regress.ps1：54 个脚本、约 2 分钟，跑前把界面最小化")
+        out = mem.remember("agent-shell",
+                           "回归是 tests\\regress.ps1：60 个脚本、约 2 分钟（134 秒），跑前把界面最小化")
+        chk("没堆成两条", mem.count() == 1, str(mem.count()))
+        chk("说了是改写", "本来就有" in out or "已经在" in out, out)
+
+    with tempfile.TemporaryDirectory() as td:
+        print("— 不相干的绝不合并 —")
+        seed(td, "## agent-shell\n\n")
+        mem.remember("agent-shell", "D:\\agent-shell：入口 app.py，venv 在 venv\\Scripts\\python.exe")
+        out = mem.remember("agent-shell", "本地引擎 llama-server 在端口 8686，启动器 launcher.ps1")
+        chk("两条各是各的", mem.count() == 2, str(mem.count()))
+        chk("说的是记入不是改写", "已记入" in out, out)
+
+    with tempfile.TemporaryDirectory() as td:
         print("— 备份只留最近几份 —")
         seed(td, f"## 杂项\n\n- {today} · 一条\n")
         for _ in range(mem.KEEP_BACKUPS + 3):

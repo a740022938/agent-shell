@@ -101,19 +101,53 @@ def _grams(s: str) -> set[str]:
 
 
 def similarity(a: str, b: str) -> float:
-    """两条记忆有多像，0~1。"""
+    """两条记忆有多像，0~1。二元组重叠系数，对整体面貌敏感。"""
     A, B = _grams(a), _grams(b)
     if not A or not B:
         return 0.0
     return len(A & B) / min(len(A), len(B))
 
 
-# 太短的条目容易「整条被长条包住」而误判：12 字以下不比。
-DUP_MIN_CHARS = 12
+def _lcs(a: str, b: str) -> int:
+    """最长公共子序列长度（字符级）。滚动数组，n·m ≤ 200×200 量级够用。"""
+    if not a or not b:
+        return 0
+    prev = [0] * (len(b) + 1)
+    for i in range(1, len(a) + 1):
+        cur = [0] * (len(b) + 1)
+        ai = a[i - 1]
+        for j in range(1, len(b) + 1):
+            cur[j] = prev[j - 1] + 1 if ai == b[j - 1] else max(prev[j], cur[j - 1])
+        prev = cur
+    return prev[len(b)]
+
+
+def containment(a: str, b: str) -> float:
+    """短的那条有多大比例按顺序出现在长的里。
+
+    跟 similarity 分工：二元组一遇到插入就断（「约 2 分钟」中间插个「（134 秒）」，
+    插入点附近的二元组全废，句子越短掉得越狠——实测 0.9149 掉到 0.8750，正好卡在
+    阈值两侧）。判断「是不是同一件事被补了细节」，得看骨架在不在，得用 LCS。
+    """
+    A, B = _norm(a), _norm(b)
+    if not A or not B:
+        return 0.0
+    short, long_ = (A, B) if len(A) <= len(B) else (B, A)
+    return _lcs(short, long_) / len(short)
+
+
+# remember 认「同一件事」的线，比 tidy 松：这里是我刚看到的最新一版，
+# 覆盖旧的比留下两条矛盾的强。用 containment 不用 similarity——补个细节
+# （「约 2 分钟」里塞进「（134 秒）」）不该算另一件事。
+# 实测：补括号 0.98、54→60 且补括号 0.93、真正不同的两条 0.20 左右。
+REWRITE_THRESHOLD = 0.90
 DUP_THRESHOLD = 0.80    # 到了这条线、且数字不打架 → 自动合并
 CLASH_THRESHOLD = 0.62  # 到了这条线、但数字打架 → 报出来让人看，不动
 # 实测：同一件事换了数字 0.71、端口 8686↔8188 0.89、
 # 同主题不同内容 0.27、不相干 0.0。0.62 卡在中间，两头都不会误伤。
+
+# 太短的条目容易「整条被长条包住」而误判：12 字以下一律不比。
+DUP_MIN_CHARS = 12
 
 # 「端口 8686」和「端口 8188」字面上九成一样，事实却相反——这种绝不能合并。
 # 所以相似只是门票，进门还要核对硬事实：数字对不上就不许并，单列成「疑似改了」。
@@ -154,7 +188,7 @@ def remember(section: str, text: str) -> str:
         # 历史条目，谁新谁旧不知道，才不敢碰。
         for i, (_, old) in enumerate(items):
             if (len(old) >= DUP_MIN_CHARS and len(body) >= DUP_MIN_CHARS
-                    and similarity(old, body) >= 0.92):
+                    and containment(old, body) >= REWRITE_THRESHOLD):
                 items[i] = (today, body)
                 _write(sections)
                 return f"「{title}」里本来就有这条，已按新说法改写并更新日期。"
