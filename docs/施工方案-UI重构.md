@@ -300,6 +300,7 @@
 | 2026-12-21 | 第二十三刀（第九十刀）：测试别写脏用户的流程库 | AST 全仓巡查找出的真问题：`test_heal` 在切临时目录之前就 `flows.save("x")`，每次回归都往 `data\flows` 落一个 `x.json`；改成开头先切目录再动笔。`regress.ps1` 收尾多记一份 flows 名单，只删这一趟新冒的 `.json`（同名旧文件不动） | 10 行确认没用的 import：`os`（download/fsbatch/install/verify）、`Path`（net/pyexec/shortcut）、`Qt`（new_provider）、`QStyle`+`QStyleOptionButton`（timeline）、`importlib.util`（media_server） | 全量 **87 脚本 / 173s 全绿**，清掉 29 项；跑完 `data\flows` 空、`git status` 里没有 `?? data/` | 用户「继续巡查吧，看看还有啥」（自主收口） |
 | 2026-12-21 | 第二十四刀（第九十一刀）：备份测试的沙盒别留在 data 里 | `test_backup` 收尾只删 `data\backup-test`、把 `data\backup-test-bak` 留着「供查看」，每跑一次回归多三个时间戳目录，又被 `.gitignore` 盖着看不见；改成两个都清，已堆的都删了 | 把已堆下的 `data\backup-test-bak`（3 组）收掉 | `-Only backup` 9/9 过且跑完不留目录；全量 **87 脚本 / 175s 全绿**；架构 209 扩成「测试不许在用户地盘动笔」 | 用户「继续巡查吧，看看还有啥」 |
 | 2026-12-21 | 第二十五刀（第九十二刀）：附件库加改道开关，堵住测试漏图 | `core\attach.py` 加模块级 `DIR`，`root()` 优先认（同 `flows.DIR` 套路），生产路径不变；9 个碰截图/存图的测试顶上改道到 `tempfile.mkdtemp`；`regress.ps1` 记附件库名单、跑完只删新冒的 | 无 | 全量 **87 脚本 / 134s 全绿**，清掉 39 项；`data\attachments` **1716 → 1716，净增 0**（改前跑一次净增 2）；顺带核对 strata@8080 实测 200 | 用户「继续吧」（自主巡查收口） |
+| 2026-12-21 | 第二十六刀（第九十三刀）：写盘失败要吭声，常驻提示不许被顶掉 | `MainWindow._save_cfg(quiet=False)` 收掉 9 处裸 `config.save`；`OSError` 时在控制条挂常驻提示「配置没写进去…这次改动只在本次运行有效」；`_note()` 加 `_note_sticky`，常驻那句不被随后的好消息覆盖，`_clear_note` / `_note("")` 复位；宽度那次走 `quiet=True` | 9 处各写各的 save 收成一个入口 | `test_composer` 14 → **22/22**；全量 **87 脚本 / 169s 全绿**，清掉 39 项 | 用户「继续吧」（自主巡查界面层静默失败） |
 
 ---
 

@@ -89,6 +89,32 @@ def main():
     w._fit_input()
     checks.append(("多行时输入框长高", w.input.height() >= 150))
 
+    # ⑧ 配置写不进去得吭声，而且不许被后面那句「已切好」顶掉
+    #    以前 9 处 config.save 全是裸调用：磁盘满 / 只读时抛 OSError，界面上一个字不说，
+    #    重启才发设置全回去了。现在统一走 _save_cfg()，失败挂常驻提示。
+    real_save = config.save
+
+    def _boom(_cfg):
+        raise OSError(28, "磁盘已满")
+
+    config.save = _boom
+    try:
+        ok_flag = w._save_cfg()
+        checks.append(("写盘失败返回 False", ok_flag is False))
+        checks.append(("界面上说了「没写进去」", "没写进去" in w.composer_hint.text()))
+        w._note("外观切到深色")                      # 随后一句好消息
+        checks.append(("常驻提示不被好消息顶掉", "没写进去" in w.composer_hint.text()))
+        checks.append(("常驻标记在", getattr(w, "_note_sticky", False) is True))
+        checks.append(("宽度那次是静默的", w._save_cfg(quiet=True) is False
+                       and "没写进去" in w.composer_hint.text()))
+    finally:
+        config.save = real_save
+
+    checks.append(("改回去以后能正常存", w._save_cfg() is True))
+    w._note("")
+    checks.append(("清掉提示后常驻标记也清", getattr(w, "_note_sticky", False) is False))
+    checks.append(("清掉后提示位真的空了", w.composer_hint.text() == ""))
+
     w.close()
     bad = [n for n, ok in checks if not ok]
     print(f"输入区测试 {len(checks) - len(bad)}/{len(checks)}: "

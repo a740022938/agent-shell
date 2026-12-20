@@ -570,7 +570,7 @@ class MainWindow(QMainWindow):
         name = name if name in ("auto", "dark", "light") else "auto"
         self.cfg.setdefault("ui", {})["theme"] = name
         theme.set_pref(name)
-        config.save(self.cfg)
+        self._save_cfg()
         self._repaint_theme()
         self._note({"auto": "外观跟随系统", "dark": "外观切到深色",
                     "light": "外观切到浅色"}[name])
@@ -911,7 +911,7 @@ class MainWindow(QMainWindow):
             return
         self.cfg["provider"] = name
         applied = self._after_switch()
-        config.save(self.cfg)
+        self._save_cfg()
         self._sync_bar()
         self._refresh_status()
         ctx_k = int((self.cfg.get("context") or {}).get("max_tokens", 0)) // 1000
@@ -922,13 +922,19 @@ class MainWindow(QMainWindow):
         """控制条右边那个提示位：说一句话，亮一个黄点，到点自己收。
 
         `hold=0` 表示常驻（要等到有结果的那种话，得一直挂着）。
+        常驻的那句不许被随后的一句「顺手报个好消息」顶掉——典型场景：配置写不进去
+        先喊了一声，紧接着那句「外观切到深色」就把它盖了，等于白喊。
         """
         if not text:
             self.composer_hint.clear()
             self.composer_hint.hide()
+            self._note_sticky = False
+            return
+        if getattr(self, "_note_sticky", False) and hold:
             return
         self.composer_hint.setText(f"● {text}")
         self.composer_hint.show()
+        self._note_sticky = (hold == 0)
         # 每次说话都换一个号：6 秒内又来了新的，旧定时器到点发现号变了，
         # 就什么都不做——不然它会把刚上来的新消息清掉。
         self._note_seq = getattr(self, "_note_seq", 0) + 1
@@ -936,17 +942,33 @@ class MainWindow(QMainWindow):
         if hold:
             QTimer.singleShot(hold, lambda: self._clear_note(seq))
 
+    def _save_cfg(self, quiet: bool = False) -> bool:
+        """落盘配置。写不进去要说话。
+
+        磁盘满、目录只读、config.json 被占用时 save 会抛 OSError。以前 9 处全是裸调用，
+        抛出去只在控制台留个堆栈，界面上什么都不说——用户改完一路用着都挺好，重启一看
+        设置全回去了，只会以为「这软件记不住事」。所以在这里统一兜住并吭一声。
+        """
+        try:
+            config.save(self.cfg)
+            return True
+        except OSError as e:
+            if not quiet:
+                self._note(f"配置没写进去（{e.strerror or e}），这次改动只在本次运行有效", hold=0)
+            return False
+
     def _clear_note(self, seq: int = 0) -> None:
         if seq and seq != getattr(self, "_note_seq", 0):
             return                      # 期间来了新消息，这条定时器作废
         self.composer_hint.clear()
         self.composer_hint.hide()
+        self._note_sticky = False
 
     def _on_think_changed(self, idx: int) -> None:
         key = self.think_box.itemData(idx) or "off"
         v = True if key == "on" else (False if key == "off" else "auto")
         self.cfg.setdefault("ui", {})["thinking"] = v
-        config.save(self.cfg)
+        self._save_cfg()
         self.agent.cfg = self.cfg
         act = self._active()
         # 本机引擎走模板变量（chat_template_kwargs），是认这个开关的；
@@ -970,7 +992,7 @@ class MainWindow(QMainWindow):
             return
         self.cfg.setdefault("providers", {}).setdefault(act["name"], {})["model"] = name
         applied = self._after_switch()
-        config.save(self.cfg)
+        self._save_cfg()
         ctx_k = int((self.cfg.get("context") or {}).get("max_tokens", 0)) // 1000
         shown = config.short_model(name)
         if not config.model_caps(self.cfg).get("tools"):
@@ -1002,7 +1024,7 @@ class MainWindow(QMainWindow):
     def _on_access_changed(self, idx: int) -> None:
         key = self.access_box.itemData(idx) or "standard"
         self.cfg["access"] = key
-        config.save(self.cfg)
+        self._save_cfg()
         tools.configure(self.cfg)       # 立刻生效，不用重启
         self.agent.cfg = self.cfg
         self._note(f"权限已切到「{self.access_box.currentText()}」")
@@ -1186,10 +1208,7 @@ class MainWindow(QMainWindow):
         if ui.get("right_width") == w:
             return
         ui["right_width"] = w
-        try:
-            config.save(self.cfg)
-        except OSError:
-            pass                           # 写不进去就别为这个弹框，界面照常用
+        self._save_cfg(quiet=True)      # 只记个宽度，写不进去不值得弹框
 
     def _reset_right_width(self) -> None:
         """双击把手：右栏回到默认 380，收着的时候顺手把它拉出来。
@@ -1391,7 +1410,7 @@ class MainWindow(QMainWindow):
             dlg.tabs.setCurrentIndex(tab)
         if dlg.exec() == QDialog.Accepted:
             self.cfg.update(dlg.values())
-            config.save(self.cfg)
+            self._save_cfg()
             self.apply_config(self.cfg)
             self.agent.cfg = self.cfg
             self.agent.client.cfg = self.cfg
@@ -1422,7 +1441,7 @@ class MainWindow(QMainWindow):
         else:
             disabled.add(name)
         config.set_tool_switch(self.cfg, disabled)
-        config.save(self.cfg)
+        self._save_cfg()
         tools.configure(self.cfg)
         self._refresh_status()
 
@@ -1433,7 +1452,7 @@ class MainWindow(QMainWindow):
         而且每写一次都要重新 configure 一遍。
         """
         config.set_tool_switch(self.cfg, set(disabled))
-        config.save(self.cfg)
+        self._save_cfg()
         tools.configure(self.cfg)
         self._refresh_status()
 
