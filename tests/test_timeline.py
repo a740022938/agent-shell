@@ -62,6 +62,20 @@ def main() -> int:
     m = _meta(time.monotonic() - 1.0, 0.0, 0, None, True)
     ok(m["tps"] == 0.0, "一个字没出，速度写 0 而不是除零")
 
+    # 真机撞过：DeepSeek flash 把 34 个 token 攒成一块发，首字和收尾几乎同时，
+    # 旧写法的分母 clamp 到 0.05，除出 680 tok/s——数字漂亮，纯属编的。
+    # 现在的规矩：生成阶段太短、或者流片数太少（说明是被攒成一块），都不给速度。
+    m = _meta(time.monotonic() - 0.29, 0.29, 2, {"completion_tokens": 34}, True)
+    ok(m["tps"] == 0.0, f"一次到齐不给速度（旧写法这里会编出 680）实得 {m['tps']}")
+    ok(m["completion"] == 34 and m["estimated"] is False,
+       "但 token 数照给——那是服务端报的真值")
+
+    m = _meta(time.monotonic() - 0.30, 0.28, 9, {"completion_tokens": 50}, True)
+    ok(m["tps"] == 0.0, "时间够、片数够才算得动；0.02s 出 50 个还是测不出")
+
+    m = _meta(time.monotonic() - 5.1, 0.48, 34, {"completion_tokens": 66}, True)
+    ok(m["tps"] > 0, "正常的流（3 秒多、34 片）必须给出速度，别一律封杀")
+
     ok(_meta(t0, 2.0, 20, None, False)["final"] is False, "中途那次不是定稿")
 
     print("— 时间线 —")

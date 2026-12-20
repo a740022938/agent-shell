@@ -29,9 +29,17 @@ def _meta(t0: float, ttft: float, pieces: int, usage, final: bool) -> dict:
     elapsed = time.monotonic() - t0
     real = int((usage or {}).get("completion_tokens") or 0)
     comp = real or pieces
-    span = max(0.05, elapsed - (ttft or 0.0))
+    span = elapsed - (ttft or 0.0)
+    # 生成阶段短到测不出来，就不能除。
+    # 两个信号同时成立才敢给速度：
+    #   ① 首字到收尾至少 0.15s（否则分母太小，34 tok 能算出 680 tok/s）
+    #   ② 流至少分了 5 片（片数太少说明服务端把整段攒一块才发，
+    #      这种"一次到齐"里根本不存在"每秒多少 token"这回事）
+    # 测不出就给 0，界面那边 falsy 会跳过这一项——宁可不显示，不报假账。
+    tps = (round(comp / span, 1)
+           if comp and span >= 0.15 and pieces >= 5 else 0.0)
     return {"ttft": round(ttft, 2), "elapsed": round(elapsed, 2),
-            "completion": comp, "tps": round(comp / span, 1) if comp else 0.0,
+            "completion": comp, "tps": tps,
             "final": bool(final), "estimated": not bool(real)}
 
 

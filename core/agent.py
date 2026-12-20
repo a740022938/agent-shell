@@ -218,6 +218,12 @@ class Agent:
     def __init__(self, cfg: dict, emit, session: Session = None):
         self.cfg = cfg
         self.emit = emit
+        # 工具得先装进 REGISTRY，schemas() 才有东西。界面启动时装过一次，
+        # 但脚本 / 测试 / 将来的 CLI 未必记得——漏了这一步的后果很难看：
+        # 模型手上 0 个工具，它会老老实实说"我做不到"，看着像模型坏了，
+        # 实际是没人给它装手。loader 自带去重，装过就只是空转，兜一次底不亏。
+        if not tools.REGISTRY:
+            tools.load_all()
         self.client = LLMClient(cfg)
         self.session = session or Session()
         self._stop = False
