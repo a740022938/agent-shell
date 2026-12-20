@@ -72,6 +72,10 @@ SYSTEM_TMPL = """你是一个运行在用户本机的桌面 Agent，靠工具真
 当前访问权限：{access}（{access_hint}）。权限不够时直接说明需要什么权限，不要假装做到。
 
 工作目录：{work_dir}
+这次会话的产物目录：{art_dir}
+   自己新建的文件默认写到这里（用户点名了别的路径就照他说的写）。这个目录跟着会话走：
+   删掉这个会话，里面的文件会被一起真删——要长期留，就提醒用户用右栏「另存为」存到别处。
+   已经存在的文件不用搬进来，只影响新建。
 单次任务最多 {max_steps} 步。{pending}
 
 {memory}"""
@@ -422,6 +426,7 @@ class Agent:
         def system_now() -> dict:
             text = (SYSTEM_TMPL if self.has_tools else SYSTEM_CHAT_TMPL).format(
                 work_dir=tools.WORK_DIR, max_steps=max_steps,
+                art_dir=artifacts.dir_of(self.session.id),
                 access=treg.ACCESS_LABELS.get(lvl, lvl),
                 access_hint=treg.ACCESS_HINTS.get(lvl, ""),
                 memory=mem_txt,

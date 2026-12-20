@@ -84,3 +84,87 @@ def pick(text: str) -> list:
         except OSError:
             continue
     return out
+
+
+# ---------- 会话私有产物目录（第八十刀） ----------
+#
+# 为什么要「一个会话一个文件夹」：删会话要能连带把这一场生成的东西真删掉
+# （用户口径：「删除那就真删除了，除非提前保存」）。要做到这件事，
+# 「哪些文件属于这场对话」必须天生确定——靠路径判是最省事也最不会错的，
+# 而把产物混在 D:\agent-work 里，就永远分不清哪个是用户自己的。
+#
+# 老文件一个都不搬家：只影响「以后新写的默认落到这儿」。
+
+ROOT_NAME = "artifacts"
+
+
+def dir_of(session_id: str, create: bool = False) -> Path:
+    """这个会话的产物目录。不建目录也能算出来（提示词里要提前告诉模型）。"""
+    from core import config
+
+    sid = str(session_id or "").strip() or "_"
+    d = Path(config.DATA_DIR) / ROOT_NAME / sid
+    if create:
+        d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def of_session(messages) -> list:
+    """会话里记过的产物路径（按出现顺序去重；不校验是否还在盘上）。"""
+    out = []
+    for m in messages or []:
+        ui = m.get("ui") or {}
+        for a in (ui.get("arts") or []):
+            p = str((a or {}).get("path") or "").strip()
+            if p and p not in out:
+                out.append(p)
+    return out
+
+
+def inside(folder, paths) -> list:
+    """只留下真在 folder 里、还存在的文件。
+
+    删会话**不**照路径表删，只认目录（见 drop_dir）；这条边界留给「要不要显示某个记过的产物」用。
+    """
+    try:
+        root = Path(folder).resolve()
+    except OSError:
+        return []
+    keep = []
+    for p in paths or []:
+        try:
+            f = Path(str(p)).resolve()
+            f.relative_to(root)            # 不在里面就抛 ValueError
+        except (ValueError, OSError):
+            continue
+        if f.is_file():
+            keep.append(str(f))
+    return keep
+
+
+def size_of(folder) -> tuple:
+    """(文件数, 总字节)，给删除确认弹窗报数用。目录不存在给 (0, 0)。"""
+    n = total = 0
+    d = Path(folder)
+    if not d.is_dir():
+        return 0, 0
+    for p in d.rglob("*"):
+        try:
+            if p.is_file():
+                n += 1
+                total += p.stat().st_size
+        except OSError:
+            continue
+    return n, total
+
+
+def drop_dir(folder) -> int:
+    """删掉这个产物目录，返回删了几个文件。删不动就算了（占用中的文件常见）。"""
+    import shutil
+
+    d = Path(folder)
+    if not d.is_dir():
+        return 0
+    n = sum(1 for p in d.rglob("*") if p.is_file())
+    shutil.rmtree(d, ignore_errors=True)
+    return n

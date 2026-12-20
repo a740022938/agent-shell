@@ -19,8 +19,8 @@ from PySide6.QtWidgets import (
     QStackedWidget, QVBoxLayout, QWidget,
 )
 
-from core import (attach, config, context, discover, engine, events, flows,
-                  jobs, journal, mcp, ocr, searxng, store, tools)
+from core import (artifacts, attach, config, context, discover, engine, events,
+                  flows, jobs, journal, mcp, ocr, searxng, store, tools)
 from core.agent import Agent
 from core.logging import log
 from core.session import Session
@@ -55,6 +55,16 @@ THINK_ITEMS = [
 # 顶栏那种「一眼认出是谁」的短名：量化档和 uncensored 这类尾巴都砍掉。
 # 完整名字在 tooltip 和菜单里，一个都不少。
 _TAIL = re.compile(r"[-_](?:I?Q\d[A-Z0-9_]*|UD|GGUF|gguf)$")
+
+
+def _human_size(n: int) -> str:
+    """给删除确认弹窗用：1.2 GB / 318 KB / 199 B。"""
+    v = float(n or 0)
+    for unit in ("B", "KB", "MB", "GB"):
+        if v < 1024 or unit == "GB":
+            return (f"{int(v)} {unit}" if unit == "B" else f"{v:.1f} {unit}")
+        v /= 1024
+    return f"{v:.1f} GB"
 
 
 def _tiny(name: str) -> str:
@@ -1496,15 +1506,27 @@ class MainWindow(QMainWindow):
             return
         meta = next((m for m in self._metas if m["id"] == sid), None)
         title = meta["title"] if meta else sid
+
+        # 这一场生成的东西：只认 data\artifacts\<会话id> 这个目录本身。
+        # 规则简单到不会误伤——目录是这场专用的，里面的一律跟着走；
+        # 目录外面（工作区、桌面\已处理、另存出去的那份）一个都不碰。
+        folder = artifacts.dir_of(sid)
+        n, total = artifacts.size_of(folder)
+
+        msg = f"删除「{title}」？\n记录文件会一起删掉，不能撤回。"
+        if n:
+            msg += (f"\n\n这会真删掉 {n} 个产物（共 {_human_size(total)}）。\n"
+                    "另存出去的那份是你的，不会动；你自己放在别处的文件也不动。")
         ok = QMessageBox.question(
-            self, "删除会话",
-            f"删除「{title}」？\n记录文件会一起删掉，不能撤回。",
+            self, "删除会话", msg,
             QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
         )
         if ok != QMessageBox.Yes:
             return
 
         store.delete(sid)
+        if n:
+            artifacts.drop_dir(folder)        # 整块清掉，没记进会话的零碎也不留
         self._metas = [m for m in self._metas if m["id"] != sid]
         if sid == self.agent.session.id:
             self.agent.use_session(Session())   # 先换内存，免得又被存回去

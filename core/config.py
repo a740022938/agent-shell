@@ -275,9 +275,10 @@ def load() -> dict:
                 cfg[k] = {**cfg[k], **v}        # ui / context / tools 同理
             else:
                 cfg[k] = v
-    # 浏览器的下载夹在 data 下，得进「文件工具能碰的目录」名单，
-    # 否则模型下完文件读不了自己刚下的东西。用户另配的照样并进来。
-    extra = [str((DATA_DIR / "downloads"))]
+    # 浏览器的下载夹和会话产物目录都在 data 下，得进「文件工具能碰的目录」名单，
+    # 否则模型下完文件读不了自己刚下的东西、也写不进自己的产物目录（第八十刀）。
+    # 用户另配的照样并进来。
+    extra = [str((DATA_DIR / "downloads")), str((DATA_DIR / "artifacts"))]
     for x in cfg.get("extra_roots") or []:
         s = str(x)
         if s not in extra:
