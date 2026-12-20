@@ -67,10 +67,10 @@ chk("会话变长了不接（那轮其实答完了）",
             {"role": "assistant", "content": "好了"}], base))
 chk("用户改了问题不接（别串线）",
     not mk([{"role": "user", "content": "换个事"}], base))
-chk("末尾挂着 note 照样接",
+chk("末尾挂着 note 照样接（note 不进条数）",
     mk([{"role": "user", "content": "干活"},
         {"role": "note", "content": "自检通过"}],
-       dict(base, answered=2)))
+       dict(base, answered=1)))
 
 print("— 摘要话术 —")
 chk("说清停在第几步、跑了几个工具",
@@ -169,8 +169,8 @@ chk("记着已经核过哪些产物（自检账也要跟着恢复）",
     len(saved.get("artifacts") or []) == 1
     and (saved["artifacts"][0].get("path") or "").endswith("resume.txt"),
     saved.get("artifacts"))
-chk("这一轮没写进会话（会话里还只有那句 user）",
-    [m.get("role") for m in session.messages] == ["user"],
+chk("模型挂了不落 assistant，但留一条 note 说明为什么断",
+    [m.get("role") for m in session.messages] == ["user", "note"],
     session.messages)
 chk("文件确实写过一次了", (work / "resume.txt").exists())
 chk("工具只执行过一次", ran.count("write_file") == 1, ran)

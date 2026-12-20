@@ -113,7 +113,7 @@ def main() -> int:
     ok("连不上" in (tip or ""), "红灯必须说清为什么")
 
     cloud = {"name": "ds", "label": "DeepSeek", "base_url": "https://api.deepseek.com",
-             "model": "deepseek-chat", "managed": False}
+             "model": "deepseek-chat", "managed": False, "api_key": "sk-test"}
     w._last_call = None
     st, tip = w._lamp_for(cloud)
     ok(st == "down", "云端没调用过 → 灰，不装作通")
@@ -121,6 +121,18 @@ def main() -> int:
     w._last_call = (True, "21:04", "")
     st, tip = w._lamp_for(cloud)
     ok(st == "ok" and "21:04" in (tip or ""), "云端亮了就写明是「上次」几点")
+
+    print("— 没填 Key 的云端 —")
+    # 没 Key 不是「不知道通不通」，是「根本发不出去」。以前这儿报的是
+    # 上一句含糊话，用户得发一条消息撞个 401 才知道少填了一格。
+    naked = dict(cloud, api_key="")
+    st, tip = w._lamp_for(naked)
+    ok(st == "error", "没 Key 直接红灯，不装灰")
+    ok("API Key" in (tip or ""), "并且点名缺的是什么")
+    w._last_call = (True, "21:04", "")
+    st, _tip = w._lamp_for(naked)
+    ok(st == "error", "上次调用成功也不顶事——现在这条照样发不出去")
+    w._last_call = None
 
     print("— 三态真的传到请求里 —")
     from core.agent import Agent

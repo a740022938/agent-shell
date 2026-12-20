@@ -11,6 +11,10 @@ from core import palette
 
 _ASSETS = Path(__file__).resolve().parent.parent / "assets"
 _scheme = "light"
+# 用户偏好：auto 才去问系统，dark / light 就是定死。
+# 存两件事而不是一件：只存"当前是哪套"的话，系统一换主题用户的选择就被冲掉了，
+# 而用户按住深色这件事恰恰是他不想被系统改的。
+_pref = "auto"
 
 
 def detect(app) -> str:
@@ -36,15 +40,37 @@ def detect(app) -> str:
         return "light"
 
 
-def apply(app) -> str:
+def apply(app, pref: str = None) -> str:
+    """定这次用哪套配色并全局刷一遍 QSS。
+
+    `pref` 给了就一并改偏好（设置里存的 ui.theme 启动时传进来）；
+    不给就沿用上次的偏好。auto 才去问系统。
+    """
     global _scheme
-    _scheme = detect(app)
+    if pref is not None:
+        set_pref(pref)
+    _scheme = detect(app) if _pref == "auto" else _pref
     app.setStyleSheet(qss())
     return _scheme
 
 
+def set_pref(name: str) -> None:
+    global _pref
+    _pref = name if name in ("auto", "dark", "light") else "auto"
+
+
+def pref() -> str:
+    return _pref
+
+
+def follow_system() -> bool:
+    return _pref == "auto"
+
+
 def force(name: str) -> None:
-    """测试用：强制指定配色，绕过系统检测。"""
+    """测试用：强制指定配色，绕过系统检测。只在 auto 档有用。"""
+    global _pref
+    _pref = "auto"
     global _scheme
     _scheme = name if name in ("light", "dark") else "light"
 

@@ -451,6 +451,12 @@ class MainWindow(QMainWindow):
         if getattr(self, "_srv_busy", False):
             return "loading", "正在换档：停旧引擎、起新引擎。8B 十几秒，35B 一两分钟"
         if not self._is_local(act):
+            # 没填 Key 的云端不是「不知道通不通」，是「根本发不出去」。
+            # 以前这里只报上一次调用的结果，从没调过就说"不知道通不通"——
+            # 灯是灰的、话是含糊的，用户点发送才撞 401。
+            if not str(act.get("api_key") or "").strip():
+                return "error", (f"{act['label']}：还没填 API Key\n"
+                                 "发消息会直接 401，先去设置里填上")
             last = getattr(self, "_last_call", None)
             if not last:
                 return "down", (f"{act['label']}：还没调用过，不知道通不通\n"
@@ -504,6 +510,17 @@ class MainWindow(QMainWindow):
         self._sync_topbar()
 
     def _on_scheme_changed(self, *args) -> None:
+        # 用户按住深色/浅色时，系统怎么换都别动界面——那正是他锁它的原因。
+        if not theme.follow_system():
+            return
+        self._repaint_theme()
+
+    def _repaint_theme(self) -> None:
+        """把整套配色重刷一遍。系统换主题和用户手动切都走这里，只此一处。
+
+        只改 QSS 不够：回复正文是富文本、颜色硬编码在 HTML 里，工具时间线
+        自己挑调色板画扫光，标题栏是 DWM 画的——这三处 QSS 都够不着。
+        """
         app = QApplication.instance()
         if not app:
             return
@@ -511,7 +528,35 @@ class MainWindow(QMainWindow):
         theme.dark_titlebar(self, theme.scheme() == "dark")
         self.chat.restyle()
         self.flow.restyle()
+        for w in (getattr(self, "topbar", None),
+                  getattr(self, "tool_panel", None),
+                  getattr(self, "tools_list", None)):
+            if w is not None and hasattr(w, "restyle"):
+                w.restyle()
         self._update_info()
+
+    def _pick_theme(self, name: str) -> None:
+        """手动切外观。存进 ui.theme，下次启动照这个来。"""
+        name = name if name in ("auto", "dark", "light") else "auto"
+        self.cfg.setdefault("ui", {})["theme"] = name
+        theme.set_pref(name)
+        config.save(self.cfg)
+        self._repaint_theme()
+        self._note({"auto": "外观跟随系统", "dark": "外观切到深色",
+                    "light": "外观切到浅色"}[name])
+
+    def _theme_menu(self, parent: QMenu) -> None:
+        """外观子菜单，挂在换模型那个菜单底下。
+
+        没往设置页塞：那一页本来是四个格子改参数的地方，主题是「随时想切」的，
+        不该埋在三级里。菜单上写着当前是哪个，不用点开才知道。
+        """
+        cur = theme.pref()
+        sub = parent.addMenu("外观 · " + {"auto": "跟随系统", "dark": "深色",
+                                          "light": "浅色"}[cur])
+        for key, label in (("auto", "跟随系统"), ("dark", "深色"), ("light", "浅色")):
+            a = sub.addAction(("✓ " if key == cur else "　　") + label)
+            a.triggered.connect(lambda _=False, n=key: self._pick_theme(n))
 
     def showEvent(self, event) -> None:
         super().showEvent(event)
@@ -731,6 +776,11 @@ class MainWindow(QMainWindow):
         m = QMenu(self)
         m.addAction(f"现在：{act['label']} · {config.short_model(act['model'])}"
                     ).setEnabled(False)
+        # 没 Key 的云端：在换模型这个位置就说清楚，别让人切过去、发一句、
+        # 等一个 401 才知道少填了一格。
+        if not self._is_local(act) and not str(act.get("api_key") or "").strip():
+            fill = m.addAction("还没填 API Key · 发消息会 401（点这里去填）")
+            fill.triggered.connect(self._settings)
         m.addSeparator()
 
         if pf:
@@ -754,6 +804,7 @@ class MainWindow(QMainWindow):
             m.addAction("（这一家还没配模型）").setEnabled(False)
 
         m.addSeparator()
+        self._theme_menu(m)
         m.addAction("去设置里改…").triggered.connect(self._settings)
         m.exec(w.mapToGlobal(w.rect().bottomLeft()))
 
@@ -1273,6 +1324,14 @@ class MainWindow(QMainWindow):
         if not text and not self._atts:      # 光贴一张图不发字也算数
             return
 
+        # 云端没 Key：干脆不发。发出去就是 401，白烧一轮上下文，屏幕上还留
+        # 一条"我说了它没答"的残局。输入框原样留着，填完 Key 回来直接按发送。
+        act = self._active()
+        if not self._is_local(act) and not str(act.get("api_key") or "").strip():
+            self._note(f"{act['label']} 还没填 API Key · 文字先给你留着，填完直接发")
+            self._settings()
+            return
+
         self._probe_served()                 # 开工前对一次账：8686 上现在是谁
 
         self.input.clear()
@@ -1618,6 +1677,11 @@ def main():
     from ui import i18n
 
     i18n.install(app)
+
+    # 外观偏好要在建窗之前装进去：窗口构造里那次 theme.apply() 会读它决定配色，
+    # 装晚了就先闪一下系统的颜色再跳过去。
+    from ui import theme as _theme
+    _theme.set_pref((config.load().get("ui") or {}).get("theme") or "auto")
 
     ico = config.ROOT / "assets" / "app.ico"
     if ico.exists():

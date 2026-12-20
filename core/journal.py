@@ -77,7 +77,11 @@ def usable(rec: dict, session) -> bool:
     if not turn:
         return False
     try:
-        if int(rec.get("answered", -1)) != len(session.messages):
+        # 和 agent._save 同一个口径：只数真正发言的，note 不算。
+        # 数全部的话，中途落一条 note（比如模型调用出错那句）就让这份账作废，
+        # 明明还能接着走的一轮被白白扔掉。
+        n = len([m for m in session.messages if m.get("role") != "note"])
+        if int(rec.get("answered", -1)) != n:
             return False
     except Exception:
         return False

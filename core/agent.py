@@ -351,7 +351,9 @@ class Agent:
                 "artifacts": self._artifacts,
                 "fails": self._fails,
                 "verifies": self._verifies,
-                "answered": len(msgs),
+                # 只数真正发言的（user / assistant）：note 是系统留的证据，
+                # 什么时候落的都有可能，算进条数会让续跑对不上账。
+                "answered": len([m for m in msgs if m.get("role") != "note"]),
                 "user_text": last_user,
                 "resumes": int(getattr(self, "_resumes", 0)),
                 "started": getattr(self, "_started", time.time()),
@@ -364,6 +366,9 @@ class Agent:
     def run(self) -> None:
         self._stop = False
         self._fails = {}                    # 撞墙计数按"这一次任务"重算
+        self._wall = None                   # 撞到第三面墙的那一组，等这批工具跑完就停
+        self._said = ""                     # 这一轮最后那段正文
+        self._turn_saved = False            # 这一轮落过 assistant 没有，收尾别重复记
         self._artifacts = []                # 收尾自检要核的产物
         self._verifies = 0
         # 这一轮「界面上长什么样」的底账：收工后跟正文一起落进会话，
@@ -532,9 +537,16 @@ class Agent:
                 except Exception as e:
                     log(f"模型错误：{e}")
                     self.emit({"type": events.ERROR, "message": str(e)})
+                    # 这里刻意不 _finish：断点留着，下回开机还能接着跑。
+                    # 但会话里得留一句"为什么断的"，不然翻记录只看到一串工具。
+                    try:
+                        self.session.add_note(f"这一轮模型调用出错，停在半路：{e}")
+                    except Exception:         # noqa: BLE001
+                        pass
                     return
 
                 said = text or ""
+                self._said = said        # 收尾补记要用：中途停下时它就是最后那段正文
 
                 if not calls:
                     # 它准备收尾。先核一遍这轮落盘的东西——不核上就不让它收工，
@@ -553,6 +565,7 @@ class Agent:
                     # 先落回答、再落证据：会话里的顺序要和界面上看到的一样
                     #（界面上回答是流式先出现的，提示跟在它后面）
                     self.session.add_assistant(text, ui=self._ui_brief_data())
+                    self._turn_saved = True          # 已经落了，收尾别再补一条
                     # 结论留在会话里：过一周翻记录，也能看见当时核没核、核出了什么
                     note = verify.note_text(v, exhausted=not v["ok"])
                     if note:
@@ -584,6 +597,12 @@ class Agent:
                     # 每跑完一个工具就记一笔：正好在这儿被拔电，回来还能接着走
                     self._save(step, max_steps, turn)
 
+                # 这一批工具跑完才停：tool_calls 必须配齐 tool 消息，
+                # 半路跳出会在会话里留一个"问了没答"的洞，续跑就接不上。
+                if self._wall:
+                    self._wall_stop()
+                    return
+
             # 跑到上限还没收尾。以前只写状态栏一句话，对话里是一片空白——
             # 上面一串工具流水、下面一行计费，中间什么都没有，看着像两行叠在一起。
             # 这里补一句说清楚：为什么停、停在哪、下一步能怎么办。
@@ -601,6 +620,7 @@ class Agent:
                     tail = (f"\n\n> 跑满 {max_steps} 步还没收尾，停在这里了。"
                             f"说一句「继续」我就接着跑；这件事太大，也可以拆成两件。")
                 self.emit({"type": events.DELTA, "text": tail})
+                self._said = tail            # 历史里要跟着这条说明一起落
             self._finish(f"已达步数上限 {max_steps}，停在这里")
         finally:
             treg.ASK_HANDLER = None         # 线程收工，别留悬挂的回调
@@ -683,10 +703,18 @@ class Agent:
             # 比在 system 里写十条规则都管用（见 core/handoff.py）
             k = self._call_key(name, args)
             self._fails[k] = self._fails.get(k, 0) + 1
-            tip = handoff.hint(out, self._fails[k])
+            n = self._fails[k]
+            tip = handoff.hint(out, n)
             if tip:
                 out = f"{out}\n\n{tip}"
-                log(f"撞墙换手：{name} 第 {self._fails[k]} 次失败，已给换手提示")
+                log(f"撞墙换手：{name} 第 {n} 次失败，已给换手提示")
+            # 第三面墙：前两次只给建议，第三次不再把结果丢回去让它接着撞。
+            # 到这一步它已经不是"没看见建议"，是这条道它自己转不出来——
+            # 再喂十步也是原地烧钱。先把墙记下，等这一批工具配齐了再停。
+            if n >= handoff.HARD_AT and not self._wall:
+                self._wall = {"name": name, "args": _ui_args(args),
+                              "out": (out or "")[:400], "n": n}
+                log(f"撞墙硬停：{name} 连续 {n} 次同一错")
 
         imgs = ATTACH_RE.findall(out or "")
         if imgs:
@@ -903,9 +931,61 @@ class Agent:
             return "用户没有选择任何选项，只说「跳过」。"
         return "用户选择了：" + "；".join(picks)
 
+    def _wall_stop(self) -> None:
+        """同一组参数连着撞三次同一堵墙：停下来，把路摆给用户。
+
+        为什么是硬停，不是再补一句建议：三次同样的错，说明它已经不是在
+        "没看见提示"，是这条道它自己转不出来。再喂十步也是原地烧钱——
+        真机上就是这么把 20 步跑满的，中间一句正经话都没说。
+
+        为什么不弹问题卡挂着等：用户可能已经睡了，挂到超时之后模型只会
+        "按自己的判断接着干"，等于绕一圈回到原地。停在这里、把卡在哪说清楚，
+        他醒了回一句话就能接着走。
+
+        这段要落进会话：撞墙停下来的这一轮，历史上必须看得见——
+        否则过一周翻记录，只看到一串失败的工具，不知道为什么断的。
+        """
+        w = self._wall or {}
+        self._wall = None
+        name = w.get("name") or "工具"
+        n = w.get("n", handoff.HARD_AT)
+        brief = json.dumps(w.get("args") or {}, ensure_ascii=False)
+        if len(brief) > 160:
+            brief = brief[:160] + "…"
+        lines = (w.get("out") or "").splitlines()
+        err = lines[0][:160] if lines else "（工具没给出错因）"
+        text = (f"> 停在这里：`{name}` 连续 {n} 次栽在同一个错上，"
+                f"再往下跑只是原地打转。\n>\n"
+                f"> 卡在哪：`{name}({brief})`\n>\n"
+                f"> {err}\n>\n"
+                f"> 接着说一句就行：换个办法绕过去 / 这活先不做了。")
+        self.emit({"type": events.DELTA, "text": "\n\n" + text})
+        self.session.add_assistant(text, ui=self._ui_brief_data())
+        self._turn_saved = True                  # 这条已经是那一轮的收尾了
+        self._finish(f"撞墙硬停 · {name} 连续 {n} 次失败")
+
+    def _close_turn(self, reason: str) -> None:
+        """这一轮不管怎么收场，历史里都得留一条。
+
+        以前只有"正常答完"会落 assistant，其余几路（跑满步数、被中止、撞墙）
+        屏幕上有字、历史里是空的——过一天翻记录只剩一张产物卡，
+        压根看不出当时为什么断在这儿。
+        """
+        if getattr(self, "_turn_saved", False):
+            return
+        self._turn_saved = True
+        said = (getattr(self, "_said", "") or "").strip()
+        if not said:
+            said = f"> 这一轮没走到结论：{reason}。"
+        try:
+            self.session.add_assistant(said, ui=self._ui_brief_data())
+        except Exception as e:            # noqa: BLE001 落盘失败不该盖住真正的原因
+            log(f"收尾落盘失败：{e}")
+
     def _finish(self, reason: str) -> None:
         """收工。走到这儿说明这一轮有了结论（答完、停了、到上限），断点账要销掉——
         留着它，下次开机会拿旧账去套新问题。"""
+        self._close_turn(reason)
         try:
             journal.clear(self.session.id)
         except Exception:
