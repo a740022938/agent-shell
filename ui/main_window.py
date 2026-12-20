@@ -656,6 +656,12 @@ class MainWindow(QMainWindow):
         self._width_timer.timeout.connect(self._remember_width)
         split.splitterMoved.connect(lambda *_: self._width_timer.start())
 
+        # 双击中间那根把手 = 右栏回默认宽（收着的时候顺手把它拉出来）。
+        # 拖偏了的人不用去猜「原来是多少」，一下回到 380。
+        self._right_handle = split.handle(1)        # 0 号是导航/对话之间那根
+        self._right_handle.setToolTip("双击：右栏回到默认宽")
+        self._right_handle.installEventFilter(self)
+
         # 底下一行小字：工作目录 · 权限 · 工具数，进度事件也写这儿。
         # 以前挂在 QStatusBar 上——那条东西不吃外面的 12px 边距，字从窗口最左边
         # 起笔，和上面的三栏错开一截，看着像忘了对齐。挪进同一个布局就齐了。
@@ -1247,6 +1253,32 @@ class MainWindow(QMainWindow):
             config.save(self.cfg)
         except OSError:
             pass                           # 写不进去就别为这个弹框，界面照常用
+
+    def _reset_right_width(self) -> None:
+        """双击把手：右栏回到默认 380，收着的时候顺手把它拉出来。
+
+        这算他的动作（双击是有意的），所以**要**记进配置——
+        下次开窗就该是他刚摆好的这个样子。
+        """
+        try:
+            sizes = self.split.sizes()
+        except RuntimeError:
+            return
+        if len(sizes) < 3:
+            return
+        delta = RIGHT_W - sizes[2]
+        sizes[2] = RIGHT_W
+        sizes[1] = max(MIN_CENTER_W, sizes[1] - delta)
+        self.split.setSizes(sizes)
+        self._remember_width()
+
+    def eventFilter(self, obj, event) -> bool:
+        """只管一件事：双击右栏那根把手，宽度回默认。"""
+        if obj is getattr(self, "_right_handle", None) and \
+                event.type() == QEvent.MouseButtonDblClick:
+            self._reset_right_width()
+            return True
+        return super().eventFilter(obj, event)
 
     def _fit_plan_view(self) -> None:
         """计划这块收到刚好放得下：短计划不留一屏空白，长计划封顶 150 自己滚。

@@ -49,7 +49,7 @@ config.DATA_DIR = TMP / "data"
 
 from PySide6.QtCore import Qt                                        # noqa: E402
 from PySide6.QtWidgets import QApplication                           # noqa: E402
-from ui.main_window import MAX_W, RIGHT_W, MainWindow                # noqa: E402
+from ui.main_window import (MIN_CENTER_W, MAX_W, RIGHT_W, MainWindow)  # noqa: E402
 
 app = QApplication.instance() or QApplication([])
 
@@ -130,6 +130,28 @@ w4.split.splitterMoved.emit(1, 1)
 ok(w4._width_timer.isActive(), "拖完 → 计时器起来准备落盘")
 w4.close()                                  # 关窗应当把它落下去，别等计时器
 ok(saved_width() == 300, f"关窗时补落了一次，实际 {saved_width()}")
+app.processEvents()
+
+print("\n[8] 双击把手：回默认 380（收着时也拉出来），并记进配置")
+from PySide6.QtCore import Qt                          # noqa: E402
+from PySide6.QtTest import QTest                       # noqa: E402
+
+w5 = open_win(write={})
+ok(w5._right_handle.toolTip().startswith("双击"), "把手上写了怎么办")
+w5.split.setSizes([190, 320, 720])
+app.processEvents()
+QTest.mouseDClick(w5._right_handle, Qt.LeftButton)
+app.processEvents()
+ok(abs(w5.split.sizes()[2] - RIGHT_W) <= 2, f"拖到 720 后双击回 380，实际 {w5.split.sizes()}")
+ok(saved_width() == RIGHT_W, f"这是他的动作，要记下来，实际 {saved_width()}")
+
+w5.split.setSizes([190, 1054, 0])
+app.processEvents()
+QTest.mouseDClick(w5._right_handle, Qt.LeftButton)
+app.processEvents()
+ok(abs(w5.split.sizes()[2] - RIGHT_W) <= 2, f"收着的时候双击能拉出来，实际 {w5.split.sizes()}")
+ok(w5.split.sizes()[1] >= MIN_CENTER_W, "对话区底线照样守住")
+w5.close()
 app.processEvents()
 
 config.CONFIG_DIR, config.CONFIG_FILE, config.DATA_DIR = REAL
