@@ -3,11 +3,13 @@
 #   .\tests\regress.ps1            只跑本地组（不花一分钱、不联网）
 #   .\tests\regress.ps1 -Cloud     连云端脚本一起跑（会消耗线上余额，想清楚再敲）
 #   .\tests\regress.ps1 -Only resume,verify    只跑某几个（按文件名匹配）
+#   .\tests\regress.ps1 -Smoke     跑完再补一刀「真机冒烟」：真窗口 + 真模型 + 看退出码
 #
 # 为什么要有这个：跳过名单写在人脑子里，迟早漏。漏一个云端脚本，
 # 一晚上就把线上余额烧掉一截（真发生过）。名单写进脚本，机器替你记。
 param(
     [switch]$Cloud,
+    [switch]$Smoke,
     [string[]]$Only = @()
 )
 
@@ -116,6 +118,26 @@ foreach ($f in $files) {
     }
 }
 
+# 可选：真机冒烟。88 个脚本都是无头跑，验不出「测试全绿、进程退出却崩了」
+# 这类 Qt/COM 生命周期的问题（以前真踩过 0xC0000005）。要真窗口 + 真模型，
+# 所以默认不跑，-Smoke 才跑；引擎没起它自己会打印「跳过」并退 0。
+$smokeName = $null
+if ($Smoke) {
+    Write-Host ""
+    Write-Host "— 真机冒烟（真窗口 + 真模型 + 看退出码）—" -ForegroundColor Cyan
+    $smokePy = Join-Path $root "scripts\try_smoke_live.py"
+    $smokeOut = & $py -X utf8 $smokePy 2>&1
+    $smokeCode = $LASTEXITCODE
+    $smokeTail = (@($smokeOut) | Where-Object { "$_".Trim() } | Select-Object -Last 1)
+    $smokeName = "scripts\try_smoke_live.py"
+    if ($smokeCode -ne 0) {
+        $bad += $smokeName
+        Write-Host ("  FAIL  {0}  {1}" -f $smokeName, $smokeTail) -ForegroundColor Red
+    } else {
+        Write-Host ("  ok    {0}  {1}" -f $smokeName, $smokeTail) -ForegroundColor DarkGray
+    }
+}
+
 # 收尾：把这一趟测试自己建的临时目录清掉（锁住的跳过，不报错）
 $cleaned = 0
 if ($tmpRoot -and (Test-Path -LiteralPath $tmpRoot)) {
@@ -145,9 +167,11 @@ if (Test-Path -LiteralPath $attDir) {
 }
 
 $sec = [int]((Get-Date) - $t0).TotalSeconds
+$total = $files.Count + $(if ($smokeName) { 1 } else { 0 })
+$smokeNote = $(if ($smokeName) { "（含真机冒烟）" } else { "" })
 Write-Host ""
 if ($bad.Count -eq 0) {
-    Write-Host "全绿：$($files.Count) 个脚本，用时 ${sec}s，清掉 $cleaned 项测试残留" -ForegroundColor Green
+    Write-Host "全绿：$total 个脚本$smokeNote，用时 ${sec}s，清掉 $cleaned 项测试残留" -ForegroundColor Green
     exit 0
 }
 Write-Host "有失败（$($bad.Count) 个，用时 ${sec}s，清掉 $cleaned 项测试残留）：" -ForegroundColor Red

@@ -2438,11 +2438,14 @@ csv 里 2026-12 的金额答对：是　页面认到上传的文件名：是
 pwsh -File tests\regress.ps1            # 88 个脚本，约 140 秒，末行给"全绿"
 pwsh -File tests\regress.ps1 -Only resume,verify   # 只跑指定的几个
 pwsh -File tests\regress.ps1 -Cloud    # 连 *_deepseek* / *_restore_live 一起跑（会烧线上余额，想清楚再敲）
+pwsh -File tests\regress.ps1 -Smoke    # 跑完再补一刀「真机冒烟」：真窗口 + 真模型，只看退出码
 ```
 
 **跑完自己收拾**：88 个脚本里还有不少会在 TEMP 里建临时目录，跑前脚本先记一份名单，跑完只删
 「这一趟新冒出来的」（锁住的跳过、不报错），末行会带一句「清掉 N 项测试残留」。所以要有人
 问「Temp 里怎么几百个空目录」，答案不该是「测试建的、没人管」。
+
+**真机冒烟**（`-Smoke`）：`scripts\try_smoke_live.py` 会起一个子进程开**真窗口**、连**真模型**建一个 txt，再正常关窗；父进程只看子进程的**退出码**。为什么要多这一层：`offscreen` 的无头脚本验不出「测试全绿、进程退出却 0xC0000005」——以前 Qt 主线程里初始化 WinRT COM 就这么炸过，之后全绿但退出崩。配置/会话/日志/附件它全放临时目录，跑完删掉，不碰你的数据；引擎没起会打印「冒烟跳过」并退 0。
 
 **日志和任务账也改道了**：测试会故意造错误（模型返 500、命令失败、收尾落盘失败），
 这些句子以前原样写进 `data\logs\agent-YYYYMMDD.log`。现在回归脚本把 `AGENT_LOG_DIR` 指到
