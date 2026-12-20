@@ -294,6 +294,7 @@
 | 2026-12-21 | 第十七刀（第八十四刀，方案外）：请走引擎启停 | 删 `core/llamasrv.py` / `ui/srv_worker.py` / `scripts/switch_profile.py` / `tests/test_llamasrv.py`；`core/engine.py` 只剩探活+分组；模型菜单拿掉「llama.cpp 档位」整组与 `_pick_profile`/`_srv_switch`/`_on_srv_done`；`PRESETS.local` 去 `server_exe`/`profiles`；8 条示例流程挪去 `tests/fixtures/flows` 并加 `SEED` 回落 | `test_engine` 27、`test_external` 17、`test_menu_external` 7、`test_flows` 41；全量 **84 脚本 / 165s 全绿**（首次无常红） | 用户：「这个功能先从 agnet 代码里去除，以后全都走插头那里入口，好管理」；老账一句「老账修吧」 |
 | 2026-12-21 | 第十八刀（第八十五刀）：启动器挂在插头页 | 新增 `core/launchers.py`（清单 + `fire` 撒手 + `probe`）与 `ui/widgets/launch_bar.py`（插头页最上面那块，每行一棵探活灯）；config 顶层新键 `launchers`；`.lnk` 交资源管理器、`.bat/.cmd` 走 `cmd /c`、`.exe` 直接起、其余按关联，一律 `DEVNULL` + `DETACHED_PROCESS`、不留句柄；探活线程加 `shutdown()`（线程被析构会硬崩 `0xC0000409`） | 新增 `test_launchers` 53/53；全量 **85 脚本 / 173s 全绿**；真机图 `shot-plug-dark/light.png` | 用户：「继续吧」承接第八十四刀那句「以后全都走插头那里入口」；顺带接入 `Strata 启动器`（`launcher\启动.vbs`，探 8080） |
 | 2026-12-21 | 第十九刀（第八十六刀）：点完启动自己等就绪 | `core.launchers.wait_ready`（每 2 秒问端点，最多 90 秒，`stop()` 立刻收摊）；条目加 `provider`、每行加「探活」按钮（填/改/清地址）；就绪后露「切过去」，它只换设置页那个下拉、点保存才生效；`_Wait` 线程 + `shutdown()` | `test_launchers` 53 → **84/84**；全量 **85 脚本 / 132s 全绿**；`shot-plug-*` 重拍（就绪前「切过去」是藏着的） | 用户问「还有多少刀闭环」→ 答「再 1 刀」→「做掉」 |
+| 2026-12-21 | 第二十刀（第八十七刀）：测试自己收尾 | `tests\regress.ps1` 跑前记 `$env:TEMP` 名单、跑完只删「这一趟新冒出来的」（锁住的跳过），两条出口末行都报「清掉 N 项测试残留」；顺手清掉 broken profile 备份 235.6 MB、`browser-profile` 纯缓存 98.8 MB、`D:\Temp` 536 项 402.2 MB | 全量 **85 脚本 / 173s 全绿，清掉 28 项**；跑前跑后 Temp 都是 39 项（净增长 0），现 3.25 MB 全是活文件 | 用户：「中间产物要不要删一些」→「你都帮我清理了吧」→「收了吧，都没用」 |
 
 ---
 

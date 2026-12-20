@@ -20,6 +20,17 @@ try {
     $OutputEncoding = [System.Text.Encoding]::UTF8
 } catch { }
 
+# 跑前先记一份临时目录的名单：跑完只删「这一趟新冒出来的」。
+# 不记的话，85 个脚本每跑一次就在 TEMP 里留几十个目录，跑几十次就是几百个，
+# 谁也不会没事去清它——所以让脚本自己收。
+$tmpRoot = $env:TEMP
+if (-not $tmpRoot -or -not (Test-Path -LiteralPath $tmpRoot)) { $tmpRoot = $env:TMP }
+$tempBefore = @()
+if ($tmpRoot -and (Test-Path -LiteralPath $tmpRoot)) {
+    $tempBefore = @(Get-ChildItem -LiteralPath $tmpRoot -ErrorAction SilentlyContinue |
+        Select-Object -ExpandProperty Name)
+}
+
 $py = Join-Path $root "venv\Scripts\python.exe"
 if (-not (Test-Path $py)) {
     Write-Host "找不到 venv，先把环境装好：$py" -ForegroundColor Red
@@ -79,12 +90,22 @@ foreach ($f in $files) {
     }
 }
 
+# 收尾：把这一趟测试自己建的临时目录清掉（锁住的跳过，不报错）
+$cleaned = 0
+if ($tmpRoot -and (Test-Path -LiteralPath $tmpRoot)) {
+    foreach ($it in @(Get-ChildItem -LiteralPath $tmpRoot -ErrorAction SilentlyContinue)) {
+        if ($tempBefore -contains $it.Name) { continue }
+        Remove-Item -LiteralPath $it.FullName -Recurse -Force -ErrorAction SilentlyContinue
+        if (-not (Test-Path -LiteralPath $it.FullName)) { $cleaned++ }
+    }
+}
+
 $sec = [int]((Get-Date) - $t0).TotalSeconds
 Write-Host ""
 if ($bad.Count -eq 0) {
-    Write-Host "全绿：$($files.Count) 个脚本，用时 ${sec}s" -ForegroundColor Green
+    Write-Host "全绿：$($files.Count) 个脚本，用时 ${sec}s，清掉 $cleaned 项测试残留" -ForegroundColor Green
     exit 0
 }
-Write-Host "有失败（$($bad.Count) 个，用时 ${sec}s）：" -ForegroundColor Red
+Write-Host "有失败（$($bad.Count) 个，用时 ${sec}s，清掉 $cleaned 项测试残留）：" -ForegroundColor Red
 $bad | ForEach-Object { Write-Host "  - $_" -ForegroundColor Red }
 exit 1
