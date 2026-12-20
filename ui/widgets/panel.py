@@ -20,6 +20,7 @@ class Panel(QFrame):
         self.setObjectName("panel")
         self._expanded = expanded
         self._max_h = max_h          # 展开时的最高高度，0 表示不限
+        self._fit_h = 0              # 按内容定高：身体给多少像素；0 = 抢剩余空间
 
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
@@ -72,17 +73,31 @@ class Panel(QFrame):
     def set_badge(self, text: str) -> None:
         self.badge.setText(text)
 
+    def set_fit(self, body_h: int = 0) -> None:
+        """按内容定高：整块压到「标题 + body_h」，0 = 恢复抢剩余空间。
+
+        为什么要有这个：右栏两个面板原来各拿一半高度，一个是空的（一行
+        「还没有调用工具」摆在大黑框正中），另一个内容多到从底部硬切半行。
+        空的不该占地方——它没东西可看，占着就是逼另一个人挤着看。
+        """
+        self._fit_h = max(0, int(body_h or 0))
+        self._apply()
+
     def _apply(self) -> None:
         self.arrow.setText("▾" if self._expanded else "▸")
         self.body.setVisible(self._expanded)
-        if self._expanded:
-            low = HEADER_H + 110
-            if self._max_h:
-                low = min(low, self._max_h)
-            self.setMinimumHeight(low)
-            self.setMaximumHeight(self._max_h or 16777215)
-            self.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Expanding)
-        else:
+        if not self._expanded:
             self.setMinimumHeight(HEADER_H)
             self.setMaximumHeight(HEADER_H)
             self.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Fixed)
+            return
+        if self._fit_h:
+            self.setFixedHeight(HEADER_H + self._fit_h)
+            self.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Fixed)
+            return
+        low = HEADER_H + 110
+        if self._max_h:
+            low = min(low, self._max_h)
+        self.setMinimumHeight(low)
+        self.setMaximumHeight(self._max_h or 16777215)
+        self.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Expanding)

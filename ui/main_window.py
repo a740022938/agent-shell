@@ -85,6 +85,21 @@ class _ColBox(QWidget):
         self.resized.emit()
 
 
+class _FitScroll(QScrollArea):
+    """会报告「我变尺寸了」的滚动区。
+
+    高度要按内容收，而内容的身高取决于可用宽度（同一句话窄了就换行、变高）。
+    宽度是**布局**给的，不是窗口给的：右栏拖一下、确认框关掉、面板折叠，
+    窗口尺寸一点没变，计划却已经换过行了——只挂在窗口 resizeEvent 上会漏。
+    """
+
+    resized = Signal()
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self.resized.emit()
+
+
 class _Composer(QPlainTextEdit):
     """输入框：Enter 发送，Shift+Enter 换行。
 
@@ -605,9 +620,12 @@ class MainWindow(QMainWindow):
         split.setStretchFactor(1, 1)
         split.setStretchFactor(2, 0)
 
+        # 底下一行小字：工作目录 · 权限 · 工具数，进度事件也写这儿。
+        # 以前挂在 QStatusBar 上——那条东西不吃外面的 12px 边距，字从窗口最左边
+        # 起笔，和上面的三栏错开一截，看着像忘了对齐。挪进同一个布局就齐了。
         self.status = QLabel("")
         self.status.setObjectName("statusText")
-        self.statusBar().addWidget(self.status)
+        outer.addWidget(self.status)
 
         self.chat.render_history(self.agent.session.messages)
         self._refresh_sidebar()
@@ -697,6 +715,7 @@ class MainWindow(QMainWindow):
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
         self._sync_bottom_col()
+        self._fit_plan_view()       # 栏变窄 → 计划换行变多，身高得重量
 
     def _build_bar(self) -> QWidget:
         """输入框下面那一行。整条只有两个文字下拉和一个提示位，没有彩色开关。
@@ -1010,7 +1029,9 @@ class MainWindow(QMainWindow):
         #    计划是模型自己排的步骤，任务是后台在跑的活。分成两个面板，
         #    等于让用户在两个都关着的盒子里找同一件事。
         self.plan = PlanPanel()
-        self.plan_view = QScrollArea()
+        self.plan.changed.connect(self._fit_plan_view)
+        self.plan_view = _FitScroll()
+        self.plan_view.resized.connect(self._fit_plan_view)
         self.plan_view.setWidgetResizable(True)
         self.plan_view.setFrameShape(QScrollArea.NoFrame)
         self.plan_view.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
@@ -1030,14 +1051,17 @@ class MainWindow(QMainWindow):
         pv = QVBoxLayout(self.progress_box)
         pv.setContentsMargins(0, 0, 0, 0)
         pv.setSpacing(6)
-        pv.addWidget(self.plan_view, 2)
-        pv.addWidget(self.task_view, 3)
+        pv.addWidget(self.plan_view, 0)
+        pv.addWidget(self.task_view, 1)
         self.progress_panel = Panel("进度", self.progress_box, expanded=True)
 
         # ② 工具流水。对话里已经有一份内联的，这里留着当"全局账本"，
         #    跨轮对账时还有用；观察一段时间再决定要不要撤。
+        #    它不跟「进度」平分高度：没调用过工具就只占一行，有卡才长（封顶 260）。
         self.flow = ToolPanel()
+        self.flow.content_changed.connect(lambda _has: self._fit_flow_panel())
         self.flow_panel = Panel("工具流水", self.flow, expanded=True)
+        self.flow_panel.set_fit(self.flow.body_height())
 
         # ③ 运行信息：退休。Token / 上下文 / 工具数属于「要查才查」的东西，
         #    不值得常驻一列——真正随时要看的（模型、能不能用）已经在顶栏了。
@@ -1046,9 +1070,57 @@ class MainWindow(QMainWindow):
         self.info_panel = Panel("运行信息", self.info, expanded=False)
         self.info_panel.hide()
 
-        rv.addWidget(self.progress_panel, 5)
-        rv.addWidget(self.flow_panel, 5)
+        rv.addWidget(self.progress_panel, 1)
+        rv.addWidget(self.flow_panel, 0)
+        self._fit_plan_view()
         return right
+
+    def _fit_flow_panel(self) -> None:
+        """流水面板按内容定高：空一行，有卡按张数长。剩下的高度全给「进度」。
+
+        量两次：加卡的那一刻卡片还没排版，只能拿到估价；等这一轮事件循环走完
+        （卡片真正长出高度）再量一次，否则最后一张会卡在面板底下切一半。
+        """
+        self.flow_panel.set_fit(self.flow.body_height())
+        QTimer.singleShot(0, self._refit_flow_panel)
+
+    def _refit_flow_panel(self) -> None:
+        try:
+            h = self.flow.body_height()
+        except RuntimeError:          # 窗口已经关了
+            return
+        if self.flow_panel.height() != self.flow_panel.header.height() + h:
+            self.flow_panel.set_fit(h)
+
+    def _fit_plan_view(self) -> None:
+        """计划这块收到刚好放得下：短计划不留一屏空白，长计划封顶 150 自己滚。
+
+        原来固定给 2/5 高度，三步的计划底下空着一大块——空的地方没人看，
+        有内容的地方（任务/流程）反倒被挤到看不见。
+
+        量身高必须等下一轮事件循环：set_steps 常发生在窗口还没显示的时候，
+        那时 viewport 宽度是 0，带换行的 QLabel 会按「极窄」算出一个很高的
+        身高，量出来比真实需要高一倍（真机截图里就是一大块空白）。
+        """
+        QTimer.singleShot(0, self._apply_plan_fit)
+
+    def _apply_plan_fit(self) -> None:
+        try:
+            avail = self.plan_view.viewport().width()
+        except RuntimeError:          # 窗口已经关了，排到队的这一枪不用打
+            return
+        if avail <= 0:
+            return
+        # 量身高得按「当前实际宽度」算：QLabel 一换行就多一行，sizeHint 给的
+        # 是它在最窄宽度下的身高，比真实需要高一大截（之前那一大块空白就是它）。
+        lay = self.plan.layout()
+        w = self.plan.width() or avail
+        hint = lay.heightForWidth(w) if lay is not None else 0
+        if hint <= 0:
+            hint = self.plan.sizeHint().height()
+        h = max(30, min(hint + 6, 150))
+        if self.plan_view.height() != h:
+            self.plan_view.setFixedHeight(h)
 
     # ---------- 状态 / 信息 ----------
 

@@ -3,12 +3,16 @@
 数据来自模型调 update_plan —— 内核把它的返回值拆成 events.PLAN 发过来，
 这里只负责显示：顶部一行进度，下面一步一行，正在做的那步高亮。
 """
+from PySide6.QtCore import Signal
 from PySide6.QtWidgets import QLabel, QVBoxLayout, QWidget
 
 MARK = {"todo": "○", "doing": "◐", "done": "●", "skip": "–"}
 
 
 class PlanPanel(QWidget):
+    # 步骤变了：外面拿这个把这块的高度收到刚好放下，别留一屏空白
+    changed = Signal()
+
     def __init__(self, parent=None):
         super().__init__(parent)
         self._v = QVBoxLayout(self)
@@ -45,6 +49,7 @@ class PlanPanel(QWidget):
 
         if not steps:
             self._progress = ""
+            self.changed.emit()
             return
 
         total = len(steps)
@@ -80,6 +85,8 @@ class PlanPanel(QWidget):
             n.setWordWrap(True)
             self._v.insertWidget(self._v.count() - 1, n)
             self._rows.append(n)
+
+        self.changed.emit()
 
     def progress_text(self) -> str:
         return self._progress
