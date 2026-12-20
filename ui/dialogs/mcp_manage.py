@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (
 )
 
 from core import config, mcpcfg
+from ui.widgets.launch_bar import LauncherBar
 
 ROLE = Qt.UserRole
 
@@ -138,6 +139,13 @@ class McpDialog(QDialog):
         root = QVBoxLayout(self)
         pad = 0 if embed else 9
         root.setContentsMargins(pad, pad, pad, pad)
+        root.setSpacing(6)              # 启动器那块和下面的插头清单得隔开一点，否则像连在一起
+        # --- 最上面那块：本机启动器 ---
+        # 和「插头」同页是有意的：插头是给 Agent 加手，启动器是把外面那个服务叫起来，
+        # 两者都归「这个程序之外的进程」——用户要管只记一个入口，别散在设置各处。
+        # 点「启动」只负责交出去，起没起来看探活的点或顶栏那盏灯（第八十四刀定的边界）。
+        self.launch = LauncherBar(self.cfg, self)
+        root.addWidget(self.launch)
         tip = QLabel("插头 = 一个外挂进程 = 一组工具。插上一个，Agent 就多一双手。\n"
                      "改完点保存会写回 config.json；真改动了会自动重连，没改就不重连。")
         tip.setObjectName("muted")
@@ -514,6 +522,8 @@ class McpDialog(QDialog):
         通不过就不许关窗，免得用户以为存上了其实写的是半截配置。
         """
         self._stash()
+        # 启动器那边的探活线程还在跑就被析构的话，Qt 会直接把进程带走
+        self.launch.shutdown()
         # 改名要单独处理：键变了，还得防重名
         new = self.name.text().strip()
         if self._cur and new and new != self._cur:
@@ -544,6 +554,11 @@ class McpDialog(QDialog):
         """独立对话框的「保存」：过了就关窗。"""
         if self.flush():
             self.accept()
+
+    def closeEvent(self, e) -> None:          # noqa: N802
+        """关窗（不管存没存）都先让探活线程收工。"""
+        self.launch.shutdown()
+        super().closeEvent(e)
 
     # ---------- 小工具 ----------
 
