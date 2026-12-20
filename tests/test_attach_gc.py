@@ -74,6 +74,10 @@ chk("只把 DEAD 判成孤儿（FRESH 太新不算）", info["orphans"] == 1,
     [p.name for p in info["files"]])
 chk("孤儿字节数对得上", info["orphan_bytes"] == (atts / f"{DEAD}.png").stat().st_size)
 chk("总数按全部算", info["total_bytes"] > info["orphan_bytes"])
+chk("宽限期里的单独记一笔（FRESH）", info["young"] == 1, info.get("young"))
+chk("宽限期字节数对得上", info["young_bytes"] == (atts / f"{FRESH}.png").stat().st_size)
+chk("「在用」和「太新」分开算", info["orphans"] + info["young"] == 2,
+    (info["orphans"], info["young"]))
 
 print("— 只算不删是默认 —")
 got = attach.sweep(root_dir=atts, scan_root=data)
@@ -157,6 +161,22 @@ with mock.patch.object(st.config, "data_dir", return_value=tmp), \
     chk("没东西可清时按钮灰掉", not panel0.clean.isEnabled())
     chk("没东西可清时说清楚", "没有可以清的" in panel0.dead.text(), panel0.dead.text())
     chk("缓存空时那颗按钮也灰掉", not panel0.pclean.isEnabled())
+
+# 宽限期里那批：没孤儿，但也不许说成「都在用」
+fake_y = {"total": 5, "total_bytes": 10240, "orphans": 0, "orphan_bytes": 0,
+          "young": 3, "young_bytes": 6144, "files": []}
+with mock.patch.object(st.config, "data_dir", return_value=tmp), \
+        mock.patch.object(st.store, "list_meta", return_value=[]), \
+        mock.patch.object(st.attach, "inventory", side_effect=lambda *a, **k: dict(fake_y)), \
+        mock.patch.object(st.profile, "stats",
+                          side_effect=lambda *a, **k: dict(prof0)):
+    panel_y = st.StoragePanel()
+    panel_y.refresh_now()
+    txt = panel_y.dead.text()
+    chk("宽限期里不说「都在用」", "都在用" not in txt, txt)
+    chk("宽限期里点明「最近 24 小时」", "24 小时" in txt, txt)
+    chk("宽限期里报了张数", "3 张" in txt, txt)
+    chk("宽限期里按钮也是灰的", not panel_y.clean.isEnabled())
 
 print("— 设置页第四页 —")
 from core import config as cfg_mod  # noqa: E402

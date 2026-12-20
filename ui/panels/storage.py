@@ -199,9 +199,17 @@ class StoragePanel(QWidget):
         )
         self.big.setText(self._attach_line)
         if info["orphans"]:
+            extra = (f"；另有 {info['young']} 张是最近一天的，先留着"
+                     if info.get("young") else "")
             self.dead.setText(
                 f"其中 {info['orphans']} 张没有任何会话在用了，"
-                f"白占 {_size(info['orphan_bytes'])}"
+                f"白占 {_size(info['orphan_bytes'])}{extra}"
+            )
+        elif info.get("young"):
+            # 「没人引用」和「在用」不是一回事：宽限期里的图不敢删，但也别假装它在用
+            self.dead.setText(
+                f"眼下没有能清的：{info['young']} 张（{_size(info['young_bytes'])}）"
+                "是最近 24 小时内生成的，先留着——怕误删正在对话里的图，过一天再来看"
             )
         else:
             self.dead.setText("附件都在用，没有可以清的")

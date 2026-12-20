@@ -180,13 +180,16 @@ def inventory(root_dir=None, scan_root=None, min_age_hours: float = 24) -> dict:
     """只读盘点：总共几张多大、其中几张没人认领。
 
     `files` 是准备删的那批（给 sweep 用，别拿去乱删）。
+    `young` 是「没人认领、但还没到宽限期」的那批——它们不算孤儿不敢删，
+    可也**不是「在用」**。界面得把这两件事分开说，不然就是拿宽限期当挡箭牌。
     """
     import time
     files = _att_files(root_dir)
     ids = referenced(scan_root)
     now = time.time()
     dead = []
-    total_bytes = orphan_bytes = 0
+    young = 0
+    total_bytes = orphan_bytes = young_bytes = 0
     for p in files:
         try:
             st = p.stat()
@@ -196,6 +199,8 @@ def inventory(root_dir=None, scan_root=None, min_age_hours: float = 24) -> dict:
         if p.stem in ids:
             continue
         if now - st.st_mtime < min_age_hours * 3600:
+            young += 1
+            young_bytes += st.st_size
             continue
         dead.append(p)
         orphan_bytes += st.st_size
@@ -204,6 +209,8 @@ def inventory(root_dir=None, scan_root=None, min_age_hours: float = 24) -> dict:
         "total_bytes": total_bytes,
         "orphans": len(dead),
         "orphan_bytes": orphan_bytes,
+        "young": young,
+        "young_bytes": young_bytes,
         "files": dead,
     }
 
