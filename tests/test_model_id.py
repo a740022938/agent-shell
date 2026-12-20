@@ -85,10 +85,12 @@ w.cfg["provider"] = "local"
 w.cfg["providers"]["local"]["model"] = FULL
 w.cfg["providers"]["local"]["models"] = [FULL, "qwen4"]
 w._sync_bar()
-chk("控制条显示短名", w.model_box.currentText() == "Qwen4-35B-A3B-UD-Q4_K_M",
-    w.model_box.currentText())
-chk("控制条选中项 data 是真名", w.model_box.currentData() == FULL,
-    w.model_box.currentData())
+chk("顶栏显示短名（长文件名在按钮上会被挤成一截）",
+    w.topbar.model.text().startswith("Qwen4-35B-A3B"), w.topbar.model.text())
+chk("并且标清是本地还是云端", w.topbar.model.text().endswith("本地"),
+    w.topbar.model.text())
+chk("全名留在 tooltip 里，想看随时看",
+    FULL in w.topbar.model.toolTip(), w.topbar.model.toolTip())
 chk("状态栏不显示整条路径",
     FULL not in w.status.text(), w.status.text())
 
@@ -96,11 +98,11 @@ saved = []
 real_save = config.save
 config.save = lambda c: saved.append(copy.deepcopy(c))
 try:
-    # 切到另一个候选（信号自己会走 _on_model_changed），落盘应该是真名
-    w.model_box.setCurrentIndex(1)
+    # 换模型只换名字、不动进程：落盘要存真名，不许存短名
+    w._pick_model("qwen4")
 finally:
     config.save = real_save
-chk("控制条切换存的是真名",
+chk("换模型存的是真名",
     (saved and saved[-1]["providers"]["local"]["model"] == "qwen4"),
     saved[-1]["providers"]["local"]["model"] if saved else "没存盘")
 

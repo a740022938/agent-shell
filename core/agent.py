@@ -554,10 +554,19 @@ class Agent:
 
     # ---------- 内部 ----------
 
-    def thinking_on(self) -> bool:
-        """UI 上的思考模式开关。关的时候显式发 disabled，
-        免得服务端按默认值（DeepSeek 默认开）偷偷思考。"""
-        return bool((self.cfg.get("ui") or {}).get("thinking"))
+    def thinking_on(self):
+        """UI 上那个三态：开 / 关 / 自动。返回 True / False / None。
+
+        - 开 → True，显式发 enabled
+        - 关 → False，显式发 disabled（DeepSeek 默认是开，不说它就会偷偷想）
+        - 自动 → None，这个字段整个不提，交给服务端自己的默认。
+          「自动」不等于「开」：认这个问题的服务（Qwen 官方）自有判断，
+          我们硬塞一个 enabled 反而是替它做主。
+        """
+        v = (self.cfg.get("ui") or {}).get("thinking")
+        if v == "auto":
+            return None
+        return bool(v)
 
     def _on_progress(self, name: str, done: int = 0, total: int = 0, text: str = "") -> None:
         """工具执行中途报进度（下载百分比之类）。

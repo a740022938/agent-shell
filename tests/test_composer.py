@@ -61,11 +61,15 @@ def main():
     real_send()
     checks.append(("空白不发", w.worker is None))
 
-    # ⑤ 思考模式开关落盘
-    w.think_chip.setChecked(True)
-    checks.append(("思考开关写进配置", config.load().get("ui", {}).get("thinking") is True))
-    w.think_chip.setChecked(False)
-    checks.append(("关掉也落盘", config.load().get("ui", {}).get("thinking") is False))
+    # ⑤ 思考三态落盘（开 / 关 / 自动）
+    box = w.think_box
+    box.setCurrentIndex(box.findData("on"))
+    checks.append(("思考·开写进配置", config.load().get("ui", {}).get("thinking") is True))
+    box.setCurrentIndex(box.findData("auto"))
+    checks.append(("思考·自动落成字符串，不是 True",
+                   config.load().get("ui", {}).get("thinking") == "auto"))
+    box.setCurrentIndex(box.findData("off"))
+    checks.append(("思考·关也落盘", config.load().get("ui", {}).get("thinking") is False))
 
     # ⑥ 权限切换即时生效
     idx = w.access_box.findData("read")

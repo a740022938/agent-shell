@@ -222,7 +222,21 @@ QComboBox#accessBox::drop-down {{ width:18px; }}
 QComboBox#modelBox {{ font-size:12px; padding:3px 8px; border-radius:13px; }}
 QComboBox#modelBox::drop-down {{ width:18px; }}
 QComboBox#modelBox:disabled {{ color:{c['muted']}; }}
-QLabel#composerHint {{ color:{c['muted']}; font-size:11px; }}
+QComboBox#modeBox {{ font-size:12px; padding:3px 8px; border-radius:13px; }}
+QComboBox#modeBox::drop-down {{ width:16px; }}
+QComboBox#modeBox:disabled {{ color:{c['muted']}; }}
+QLabel#composerHint {{ color:{c['warn']}; font-size:11px; }}
+
+/* 发送/停止：一颗按钮两种意思。空闲是主色，跑起来是红的（红=要你注意） */
+QPushButton#runBtn {{ background:{c['accent']}; color:#ffffff; border:none;
+                      border-radius:10px; font-size:14px; min-width:76px; }}
+QPushButton#runBtn:hover {{ background:{c['accent_hover']}; }}
+/* 停止：实心红底白字，深浅两套都不许虚。
+   hover 不换底色（深色那版 err 是亮粉，白字压上去看不清），
+   改成描一圈白边——鼠标在不在上面，一眼就知道。 */
+QPushButton#runBtn[mode="stop"] {{ background:{c['err_btn']}; color:#ffffff; border:none; }}
+QPushButton#runBtn[mode="stop"]:hover {{ background:{c['err_btn']}; color:#ffffff;
+                                        border:2px solid rgba(255,255,255,0.70); }}
 
 /* 思考过程：左边一根竖线，灰字，和正文区分开 */
 QPushButton#reasonHead {{ background:transparent; border:none; color:{c['muted']};
@@ -241,6 +255,25 @@ QPushButton#stepHead[state="run"] {{ color:{c['warn']}; }}
 QPushButton#stepHead[state="done"] {{ color:{c['ok']}; }}
 QPushButton#stepHead[state="fail"] {{ color:{c['err']}; }}
 QLabel#stepLine {{ background:transparent; padding:1px 0; }}
+
+/* 顶上那一条：灯 + 模型 + 本轮进度 + 停止 */
+QWidget#topBar {{ background:{c['panel']}; border:1px solid {c['border']};
+                  border-radius:8px; }}
+QLabel#lamp {{ font-size:15px; background:transparent; }}
+QLabel#lamp[state="ok"] {{ color:{c['ok']}; }}
+QLabel#lamp[state="loading"] {{ color:{c['warn']}; }}
+QLabel#lamp[state="error"] {{ color:{c['err']}; }}
+QLabel#lamp[state="down"] {{ color:{c['dot_idle']}; }}
+QPushButton#topModel {{ font-size:13px; background:transparent; border:none;
+                        color:{c['fg']}; padding:2px 5px; border-radius:5px;
+                        text-align:left; }}
+QPushButton#topModel:hover {{ background:{c['ghost_bg']}; color:{c['accent']}; }}
+QLabel#topStep {{ color:{c['muted']}; font-size:12px; background:transparent; }}
+/* 顶栏的停止是备用入口（主按钮在输入框右侧），所以不做成大红块——
+   但也不能淡到看不见：字用红，底留幽灵，扫一眼就知道那儿能点。 */
+QPushButton#topStop {{ background:{c['ghost_bg']}; color:{c['err_btn']}; border:none;
+                       border-radius:6px; font-size:12px; padding:4px 12px; }}
+QPushButton#topStop:hover {{ background:{c['err_btn']}; color:#ffffff; }}
 
 /* 这一轮的账：模型 · 在哪跑 · 首字 · 速度 · 出多少 · 用时。脚注，小一号 */
 QLabel#metricsLine {{ background:transparent; color:{c['muted']}; font-size:11px;

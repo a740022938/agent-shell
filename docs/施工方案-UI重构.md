@@ -191,14 +191,19 @@
 
 ### 第四刀 · 骨架（顶栏 + 底栏重排）
 
-- [ ] `TopBar`(38px) 插在 `outer` 里 split 之前
-- [ ] 灯的数据源：本地 `QTimer` 5s 探 `engine.health`；云端用上次调用结果
-- [ ] 中段接 `STEP` + `STATUS`
-- [ ] 底栏删 `model_box`，`srv_chip` → `model_chip`（带灯）
-- [ ] 发送/停止合成一个会变的按钮
-- [ ] `composer_hint` 收成小黄点
-- [ ] `info_panel` 退休；`plan` + `task` 合并成「进度」
-- [ ] 右栏 `setChildrenCollapsible(True)`，默认 260px
+- [x] `TopBar`(38px) 插在 `outer` 里 split 之前
+- [x] 灯的数据源：本地 `QTimer` 5s 探 `engine.health`；云端用上次调用结果
+- [x] 中段接 `STEP` + `STATUS`
+- [x] 底栏删 `model_box`；**`srv_chip` / `think_chip` 一起删**（方案原写"→ model_chip 带灯"，
+      实际做的时候灯上顶栏、模型入口也上顶栏，底部再留一个带灯的 chip 就是两处各说各话）
+- [x] 发送/停止合成一个会变的按钮（`runBtn` + `mode` 属性）
+- [x] `composer_hint` 收成小黄点（`_note` / `_clear_note`）
+- [x] `info_panel` 退休；`plan` + `task` 合并成「进度」
+- [x] 右栏 `setChildrenCollapsible(True)`，默认 **280px**（260 下任务行把「看/删」挤出面板，实测撞过）
+- [x] `think_box` 三态（开/关/自动），`Agent.thinking_on()` 返回 `True/False/None`
+- [x] `_srv_menu` → `_model_menu`：分「本机档位（要重启引擎）」/「这一家配过的模型（立刻生效）」
+- [ ] 云端服务商没配 `api_key` 时怎么处理（置灰 / 写"没配 key" / 不列）——**没做，当前照列**
+- [ ] 深浅主题运行时切换（单独一刀）
 
 **不做**：不做深浅主题切换（单独一刀，因为它要遍历所有自绘控件重绘，风险独立）。
 
@@ -272,6 +277,7 @@
 |---|---|---|---|---|
 | 2026-12-20 | 第一刀 | `core/engine.py` 端点抽象；`ui/` 里 llamasrv 清零；选本机档位先问一句再动手；回车改用组字状态判断 | 66 脚本 / 103s 全绿 | 待验（界面零变化） |
 | 2026-12-20 | 第二+三刀 | 工具流水与思考搬进对话（`timeline.py` 新增）；新增 `events.METRICS` 与计量行；`_on_event` 双写 chat/flow；思考块去掉 💭 改纯色点 | 67 脚本 / 103s 全绿 | 待验 |
+| 2026-12-20 | 第四刀 | `TopBar` 顶栏（灯 + 模型 + 步骤 + 停止）；底栏只剩三态思考 + 权限 + 提示位；发送/停止合一；`plan`+`task` 合并成「进度」、`info` 退休；右栏 280 可拖到 0 | 68 脚本 / 104s 全绿 | 待验 |
 
 ---
 

@@ -181,22 +181,23 @@ try:
     p0 = w.cfg["providers"][w.cfg["provider"]]
     p0["models"] = list(dict.fromkeys([p0["model"], "备选-1"]))   # 造第二个候选
     w._sync_bar()
-    chk("控制条上有模型下拉", w.model_box.count() >= 1, w.model_box.count())
-    chk("下拉当前项就是当前模型（看 data，显示的是短名）",
-        (w.model_box.currentData() or w.model_box.currentText()) == w._active()["model"],
-        w.model_box.currentData())
-    if w.model_box.count() > 1:
-        target = w.model_box.itemData(1) or w.model_box.itemText(1)
-        w.model_box.setCurrentIndex(1)
-        p = w.cfg["providers"][w.cfg["provider"]]
-        chk("切换后 cfg 里的 model 跟着变", p["model"] == target, p["model"])
-        chk("切换会存盘", len(saved) == 1, len(saved))
-        chk("切换后状态栏更新", config.short_model(target) in w.status.text(),
-            w.status.text())
-        chk("切换后 agent 拿到新 cfg",
-            w.agent.client.cfg["providers"][w.cfg["provider"]]["model"] == target)
-    else:
-        chk("只有一个模型时下拉禁用", not w.model_box.isEnabled())
+    chk("顶栏有换模型入口", bool(w.topbar.model.text()), w.topbar.model.text())
+    chk("顶栏显示的就是当前模型（短名）",
+        config.short_model(w._active()["model"]).startswith(
+            w.topbar.model.text().split(" · ")[0]),
+        w.topbar.model.text())
+    target = "备选-1"
+    w._pick_model(target)
+    p = w.cfg["providers"][w.cfg["provider"]]
+    chk("切换后 cfg 里的 model 跟着变", p["model"] == target, p["model"])
+    chk("切换会存盘", len(saved) == 1, len(saved))
+    chk("换完顶栏跟着变（状态栏不再重复写模型名）",
+        config.short_model(target).startswith(
+            w.topbar.model.text().split(" · ")[0]), w.topbar.model.text())
+    chk("切换后 agent 拿到新 cfg",
+        w.agent.client.cfg["providers"][w.cfg["provider"]]["model"] == target)
+    chk("换模型之后底栏那句提示会亮", not w.composer_hint.isHidden(),
+        w.composer_hint.text())
     w.close()
 finally:
     config.save = real_save

@@ -4,6 +4,7 @@
 其余逻辑不用动。
 """
 import json
+import re
 import sys
 import threading
 import time
@@ -33,6 +34,7 @@ from ui.srv_worker import SrvWorker
 from ui.widgets.chat_view import ChatView
 from ui.widgets.panel import Panel
 from ui.widgets.tool_panel import ToolPanel
+from ui.widgets.top_bar import TopBar
 from ui.worker import AgentWorker
 
 ACCESS_ITEMS = [
@@ -40,6 +42,33 @@ ACCESS_ITEMS = [
     ("standard", "标准"),
     ("full", "完全"),
 ]
+
+# 思考三态。「自动」不发 thinking 参数，交给服务端自己判断——
+# Qwen 官方就是让模型自己决定要不要想，比关键词规则可靠。
+THINK_ITEMS = [
+    ("on", "思考 · 开"),
+    ("off", "思考 · 关"),
+    ("auto", "思考 · 自动"),
+]
+
+# 顶栏那种「一眼认出是谁」的短名：量化档和 uncensored 这类尾巴都砍掉。
+# 完整名字在 tooltip 和菜单里，一个都不少。
+_TAIL = re.compile(r"[-_](?:I?Q\d[A-Z0-9_]*|UD|GGUF|gguf)$")
+
+
+def _tiny(name: str) -> str:
+    s = config.short_model(name or "")
+    s = s.replace(".gguf", "")
+    for junk in ("-Uncensored", "-uncensored", "-GGUF", "-gguf"):
+        i = s.find(junk)
+        if i > 0:
+            s = s[:i]
+    # 尾巴可能不止一层（`-UD-Q4_K_M` 要剥两次才干净），所以剝到剥不动为止
+    prev = None
+    while prev != s:
+        prev = s
+        s = _TAIL.sub("", s)
+    return s or prev or name
 
 
 class _Composer(QPlainTextEdit):
@@ -107,6 +136,7 @@ class MainWindow(QMainWindow):
     mcp_ready = Signal(int, list)       # MCP 工具数 + 错误列表
     served_ready = Signal(str, str)     # base_url + 服务端实跑模型的短说明
     job_done = Signal(str, str, str)    # 后台任务有结果：kind / 标题 / 正文
+    health_ready = Signal(dict)         # 本地端口的探活结果（见 engine.health）
 
     def __init__(self):
         super().__init__()
@@ -120,6 +150,10 @@ class MainWindow(QMainWindow):
         # 服务端实跑模型：_build_ui 里就会渲染模型名，所以这两样必须先生好
         self._served = {}               # base_url → "IQ2_XS · 32K · 纯文本"
         self._served_probing = False
+        self._health = {}               # 最近一次本地探活结果
+        self._health_probing = False
+        self._last_call = None          # 云端灯只能说这个：(成没成, 几点, 为什么)
+        self._last_error = ""
 
         # 上次用的是哪个服务商/模型，一开机就把那档窗口套上（不然会退回全局值）
         _p = config.active(self.cfg)
@@ -160,6 +194,13 @@ class MainWindow(QMainWindow):
         # 服务端实跑模型：配置里那个名字是"想跑的"，8686 上真跑什么要问它自己
         self.served_ready.connect(self._on_served)
         QTimer.singleShot(1500, self._probe_served)
+
+        # 顶栏那个灯：本地隔 5 秒真探一次端口。云端不探（要花钱），只报上次调用结果
+        self.health_ready.connect(self._on_health)
+        self.health_timer = QTimer(self)
+        self.health_timer.timeout.connect(self._probe_health)
+        self.health_timer.start(5000)
+        QTimer.singleShot(900, self._probe_health)
 
         # MCP：拉 server 进程也要时间，同样丢后台，拉完再刷工具面板
         self.mcp_ready.connect(self._on_mcp_ready)
@@ -209,9 +250,9 @@ class MainWindow(QMainWindow):
     def _on_mcp_ready(self, n: int, errs: list) -> None:
         self._refresh_status()
         if errs:
-            self.composer_hint.setText(f"MCP：{len(errs)} 个 server 没连上（{errs[0]}）")
+            self._note(f"MCP：{len(errs)} 个 server 没连上（{errs[0]}）")
         elif n:
-            self.composer_hint.setText(f"MCP：{n} 个外部工具已就位")
+            self._note(f"MCP：{n} 个外部工具已就位")
 
     # ---------- 本地搜索预热 ----------
 
@@ -229,10 +270,10 @@ class MainWindow(QMainWindow):
 
     def _on_web_ready(self, ok: bool, why: str) -> None:
         if ok:
-            self.composer_hint.setText("本地搜索已就绪")
+            self._note("本地搜索已就绪")
         else:
             # 别弹窗打断，只在输入框下面说一句，用户要用搜索时自然看得见
-            self.composer_hint.setText(f"本地搜索没起来：{why}")
+            self._note(f"本地搜索没起来：{why}")
 
     # ---------- 服务端实跑模型 ----------
 
@@ -277,7 +318,7 @@ class MainWindow(QMainWindow):
         name = f"{p['label']} / {config.short_model(p['model'])}"
         if text and str(p.get("base_url") or "") == base \
                 and not discover.same_quant(name, text.split(" · ")[0]):
-            self.composer_hint.setText(f"服务端实跑 {text}（和设置里的档不一致）")
+            self._note(f"服务端实跑 {text.split(' · ')[0]}（与设置不符）")
 
     def _served_text(self) -> str:
         """服务端自述：量化档 / 窗口 / 有没有视觉。云端没有这一套，不探。"""
@@ -320,58 +361,38 @@ class MainWindow(QMainWindow):
         self._sync_bar()
 
     def _sync_bar(self) -> None:
-        """配置变了（比如换了服务商）就把控制条状态对齐，别让界面骗人。"""
-        if not hasattr(self, "think_chip"):
+        """配置变了（比如换了服务商）就把控制条和顶栏对齐，别让界面骗人。"""
+        if not hasattr(self, "think_box"):
             return
-        # 软关思考（no_think）：这家每一步都在 system 里挂 /no_think，思考按钮说了不算。
-        # 不置灰的话，用户点开、按钮亮着、模型照样不推理——界面就成了假账。
+        # 软关思考（no_think）：这家每一步都在 system 里挂 /no_think，思考下拉说了不算。
+        # 不置灰的话，用户选「开」、控件亮着、模型照样不推理——界面就成了假账。
         hard_off = config.no_think(self.cfg)
         supported = bool(self._active().get("thinking")) and not hard_off
-        on = bool((self.cfg.get("ui") or {}).get("thinking")) and not hard_off
+        v = (self.cfg.get("ui") or {}).get("thinking")
+        key = "auto" if v == "auto" else ("on" if v else "off")
 
-        self.think_chip.blockSignals(True)
-        self.think_chip.setChecked(on)
-        self.think_chip.blockSignals(False)
-        self.think_chip.setEnabled(supported)
+        self.think_box.blockSignals(True)
+        self.think_box.setCurrentIndex(max(0, self.think_box.findData(key)))
+        self.think_box.blockSignals(False)
+        self.think_box.setEnabled(supported)
         if hard_off:
-            self.think_chip.setToolTip(
+            self.think_box.setToolTip(
                 "这家服务商配了 no_think：system 末尾挂 /no_think，思考已被关掉。\n"
                 "Qwen3 默认先写一大段推理再动手，Agent 每步都在等；实测关掉快四倍、"
                 "工具调用还更干净。\n想恢复：设置里去掉这家的 no_think")
         elif supported:
-            self.think_chip.setToolTip(
-                "打开后模型先推理再回答，慢一些但更稳；推理过程显示在回复上方")
+            self.think_box.setToolTip(
+                "开：先推理再回答，过程显示在回复上方\n"
+                "关：直接答，最快\n"
+                "自动：不发参数，交给模型自己判断")
         else:
-            self.think_chip.setToolTip(
+            self.think_box.setToolTip(
                 f"{self._active()['label']} 不支持 thinking 参数，换到支持的服务商才有用")
-
-        # 「本地服务」只对本地服务商有意义——云端没有"档位"这回事
-        if hasattr(self, "srv_chip"):
-            is_local = (self.cfg.get("provider") == "local")
-            self.srv_chip.setVisible(is_local)
-            if is_local and not getattr(self, "_srv_busy", False):
-                pf = engine.flat_profiles(self.cfg)
-                self.srv_chip.setToolTip(
-                    "换本地模型的档位：先停掉现在的服务，再起新的，等它真加载完才算成功\n"
-                    f"现有档位：{'、'.join(pf) or '（没配，去设置里加）'}")
 
         self.access_box.blockSignals(True)
         self.access_box.setCurrentIndex(
             max(0, self.access_box.findData(self.cfg.get("access") or "standard")))
         self.access_box.blockSignals(False)
-
-        act = self._active()
-        self.model_box.blockSignals(True)
-        self.model_box.clear()
-        for m in act["models"]:
-            self.model_box.addItem(config.short_model(m), m)
-        self.model_box.blockSignals(False)
-        many = self.model_box.count() > 1
-        self.model_box.setEnabled(many)
-        self.model_box.setToolTip(
-            f"{act['label']} 下的模型，切换立刻生效\n{act['model']}" if many
-            else f"{act['label']} 只配了 {act['model'] or '（空）'}；"
-                 "去设置里「模型名」可以直接敲新的")
 
         # 不支持工具的模型，输入框就先说实话，别让用户白等
         caps = config.model_caps(self.cfg)
@@ -379,6 +400,90 @@ class MainWindow(QMainWindow):
             self.input.setPlaceholderText(
                 "这个模型不支持工具调用，只能纯对话 · Enter 发送" if not caps.get("tools")
                 else "描述任务，Enter 发送 · Shift+Enter 换行 · 拖文件进来也行")
+
+        self._sync_topbar()
+
+    # ---------- 顶栏：谁在跑、能不能用 ----------
+
+    def _sync_topbar(self) -> None:
+        """顶栏那个灯和模型名，全窗口只有这一处改。
+
+        灯答「现在能不能发消息」，中间那行答「这一轮跑到哪」。两件事分开写，
+        因为合成一句之后，「它在思考」和「它坏了」在屏幕上长得一模一样。
+        """
+        if not hasattr(self, "topbar"):
+            return
+        act = self._active()
+        local = self._is_local(act)
+        name = _tiny(act["model"]) or "（没配模型）"
+        self.topbar.set_model(
+            f"{name} · {'本地' if local else '云端'}",
+            f"{act['label']}\n{act['model'] or '（没配模型）'}\n{act['base_url']}\n"
+            "点一下换模型 / 换本机档位")
+        state, tip = self._lamp_for(act)
+        self.topbar.set_lamp(state, tip)
+
+    def _lamp_for(self, act: dict):
+        """这个灯到底能说什么——说不了的就别说。
+
+        本地：真探端口（`engine.health`），绿/黄/灰/红都是实测。
+        云端：探活要花钱，而且云端没有「启动中」这个过程，所以只报**上一次调用**的
+              结果，并在 tooltip 里写明是上次的——不装作实时。
+        """
+        if getattr(self, "_srv_busy", False):
+            return "loading", "正在换档：停旧引擎、起新引擎。8B 十几秒，35B 一两分钟"
+        if not self._is_local(act):
+            last = getattr(self, "_last_call", None)
+            if not last:
+                return "down", (f"{act['label']}：还没调用过，不知道通不通\n"
+                                "（云端不主动探活，每探一次都要钱）")
+            ok, when, why = last
+            return ("ok" if ok else "error",
+                    f"{act['label']}：上次调用{'成功' if ok else '失败'}于 {when}"
+                    + (f"\n{why}" if why else ""))
+        h = getattr(self, "_health", None)
+        if not h:
+            return "down", "本地端口还没探过（每 5 秒探一次）"
+        st = h.get("state")
+        return ({"ok": "ok", "loading": "loading", "error": "error"}.get(st, "down"),
+                h.get("detail") or "")
+
+    def _show_step(self, text: str) -> None:
+        """顶栏中间那行：这一轮跑到哪。和底部状态栏同一句话，只是放进视线里。"""
+        if hasattr(self, "topbar"):
+            self.topbar.set_step(text or "")
+
+    # ---------- 灯的数据源 ----------
+
+    def _probe_health(self) -> None:
+        """隔几秒问一次本地端口还在不在。
+
+        必须丢后台线程：`engine.health` 有 1~2 秒超时，放主线程里每 5 秒卡一次，
+        鼠标一顿一顿的，比没有灯还糟。
+        """
+        if getattr(self, "_health_probing", False):
+            return
+        act = self._active()
+        if not self._is_local(act):
+            self._health = {}                 # 云端不探：每探一次都要钱
+            self._sync_topbar()
+            return
+        url = act.get("base_url") or ""
+        self._health_probing = True
+
+        def work():
+            try:
+                h = engine.health(url, timeout=1.5)
+            except Exception as e:            # noqa: BLE001  探活不该把界面带崩
+                h = {"state": "error", "detail": str(e)}
+            self.health_ready.emit(h)
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _on_health(self, h: dict) -> None:
+        self._health = h
+        self._health_probing = False
+        self._sync_topbar()
 
     def _on_scheme_changed(self, *args) -> None:
         app = QApplication.instance()
@@ -394,19 +499,28 @@ class MainWindow(QMainWindow):
     def _build_ui(self):
         central = QWidget()
         self.setCentralWidget(central)
-        outer = QHBoxLayout(central)
-        outer.setContentsMargins(12, 12, 12, 12)
+        outer = QVBoxLayout(central)
+        outer.setContentsMargins(12, 10, 12, 12)
+        outer.setSpacing(8)
+
+        # 顶上那一条：灯答「能不能干活」，中间那行答「在干什么」。
+        # 状态是定语、内容是主语，所以模型在左、进度在中。
+        self.topbar = TopBar()
+        self.topbar.stopped.connect(self._stop)
+        outer.addWidget(self.topbar)
 
         split = QSplitter(Qt.Horizontal)
         split.setHandleWidth(6)
-        split.setChildrenCollapsible(False)
-        outer.addWidget(split)
+        # 右栏能一路拖到 0：它是「制品区」，平时可以完全让出屏幕，
+        # 将来代码/图片/视频要预览了再拖出来，不画"待放内容"的空框。
+        split.setChildrenCollapsible(True)
+        outer.addWidget(split, 1)
 
         split.addWidget(self._build_sidebar())
         split.addWidget(self._build_center())
         split.addWidget(self._build_panels())
 
-        split.setSizes([190, 660, 360])
+        split.setSizes([190, 700, 280])
         split.setStretchFactor(0, 0)
         split.setStretchFactor(1, 1)
         split.setStretchFactor(2, 0)
@@ -418,6 +532,7 @@ class MainWindow(QMainWindow):
         self.chat.render_history(self.agent.session.messages)
         self._refresh_sidebar()
         self._refresh_status()
+        self._sync_topbar()
 
     def _build_sidebar(self) -> QWidget:
         self.sidebar = Sidebar()
@@ -461,44 +576,50 @@ class MainWindow(QMainWindow):
         self._att_row.setSpacing(6)
         self.att_bar.hide()
 
-        col = QVBoxLayout()
-        col.setContentsMargins(0, 0, 0, 0)
-        self.send_btn = QPushButton("发送")
-        self.send_btn.clicked.connect(self._send)
-        self.stop_btn = QPushButton("停止")
-        self.stop_btn.setObjectName("ghost")
-        self.stop_btn.setEnabled(False)
-        self.stop_btn.clicked.connect(self._stop)
-        col.addWidget(self.send_btn)
-        col.addWidget(self.stop_btn)
-        row.addLayout(col)
+        # 发送和停止是同一个动作的两种状态：空闲写「发送」，跑起来变「停止」。
+        # 拆成两个常驻按钮，等于一半时间摆着个灰的，还白占输入框右边的地方。
+        self.run_btn = QPushButton("发送")
+        self.run_btn.setObjectName("runBtn")
+        self.run_btn.setFixedHeight(76)
+        self.run_btn.setCursor(Qt.PointingHandCursor)
+        self.run_btn.clicked.connect(self._on_run_btn)
+        row.addWidget(self.run_btn)
         cv.addWidget(self.att_bar)
         cv.addLayout(row)
         cv.addWidget(self._build_bar())
         return center
 
     def _build_bar(self) -> QWidget:
-        """输入框下面那一行：思考模式开关 + 访问权限。都是即时生效、会存盘。"""
+        """输入框下面那一行。整条只有两个文字下拉和一个提示位，没有彩色开关。
+
+        思考做成三态（开 / 关 / 自动）用**文字**，不用三种颜色：
+        颜色在这套界面里只表示「状态」，拿颜色表示「模式」会和引擎灯撞车，
+        最后谁都不知道那个黄点是"在准备"还是"选了自动"。
+
+        模型不在这儿——它在顶栏，和灯挨着。原来这里既有一个模型下拉、
+        又有一个「⚡ 本地服务」，看着像两件事，实际上是一件事的两层
+        （先要有服务在跑，再要在这家名下选个名字），
+        结果就长出了「我只是换个模型，怎么把引擎启动了」这种误会。
+        """
         bar = QWidget()
         bar.setObjectName("composerBar")
         h = QHBoxLayout(bar)
         h.setContentsMargins(2, 0, 2, 0)
         h.setSpacing(8)
 
-        self.think_chip = QPushButton("💭 思考模式")
-        self.think_chip.setObjectName("chip")
-        self.think_chip.setCheckable(True)
-        self.think_chip.setCursor(Qt.PointingHandCursor)
-        self.think_chip.setToolTip("打开后模型先推理再回答，慢一些但更稳；"
-                                   "推理过程会显示在回复上方，可折叠")
-        self.think_chip.blockSignals(True)
-        self.think_chip.setChecked(bool((self.cfg.get("ui") or {}).get("thinking")))
-        self.think_chip.blockSignals(False)
-        self.think_chip.toggled.connect(self._on_think_toggle)
-        h.addWidget(self.think_chip)
+        self.think_box = QComboBox()
+        self.think_box.setObjectName("modeBox")
+        for key, label in THINK_ITEMS:
+            self.think_box.addItem(label, key)
+        self.think_box.setToolTip(
+            "开：先推理再回答，慢一些但更稳，过程显示在回复上方\n"
+            "关：直接答，最快\n"
+            "自动：不发这个参数，交给模型自己判断")
+        self.think_box.currentIndexChanged.connect(self._on_think_changed)
+        h.addWidget(self.think_box)
 
         self.access_box = QComboBox()
-        self.access_box.setObjectName("accessBox")
+        self.access_box.setObjectName("modeBox")
         for key, label in ACCESS_ITEMS:
             self.access_box.addItem(label, key)
         cur = self.cfg.get("access") or "standard"
@@ -511,27 +632,15 @@ class MainWindow(QMainWindow):
         self.access_box.currentIndexChanged.connect(self._on_access_changed)
         h.addWidget(self.access_box)
 
-        # 模型下拉：不用开设置就能换，接多个模型后这里才最常用
-        self.model_box = QComboBox()
-        self.model_box.setObjectName("modelBox")
-        self.model_box.setMinimumWidth(130)
-        self.model_box.setToolTip("当前服务商下配过的模型，切换立刻生效")
-        self.model_box.currentIndexChanged.connect(self._on_model_changed)
-        h.addWidget(self.model_box)
-
-        # 本地服务：换档 = 停旧起新，几秒到一两分钟，所以做成按钮 + 菜单，
-        # 切换时按钮变「加载中」，进度写到右边提示条上（后台线程跑，界面不冻）
-        self.srv_chip = QPushButton("⚡ 本地服务")
-        self.srv_chip.setObjectName("chip")
-        self.srv_chip.setCursor(Qt.PointingHandCursor)
-        self.srv_chip.clicked.connect(self._srv_menu)
-        self._srv_busy = False
-        h.addWidget(self.srv_chip)
-
         h.addStretch(1)
-        self.composer_hint = QLabel("Enter 发送 · Shift+Enter 换行")
+
+        # 唯一的常驻提示位。平时空着，有事才亮一个黄点加一句话。
+        # 常驻一行教程（「Enter 发送」）最后一定会被无视，还白白占着最右边。
+        self.composer_hint = QLabel("")
         self.composer_hint.setObjectName("composerHint")
+        self.composer_hint.hide()
         h.addWidget(self.composer_hint)
+
         self._sync_bar()        # 启动时 apply_config 跑在 bar 建出来之前，这里补一次
         return bar
 
@@ -541,36 +650,48 @@ class MainWindow(QMainWindow):
     # 换档是「停旧的 → 起新的 → 等真就绪」，8B 十几秒、35B 一两分钟。
     # 所以走后台线程（ui/srv_worker.py），进度写到右边提示条，界面不冻。
 
-    def _srv_menu(self) -> None:
-        """点「⚡ 本地服务」：看现在哪一档、换档、重启、停。
+    # ---------- 换模型：全窗口只有一个入口 ----------
+    # 换档位 = 停旧引擎起新引擎，几秒到一两分钟；换模型名 = 立刻生效。
+    # 这两件事以前分在「模型下拉」和「⚡ 本地服务」两个控件里，看着像两件事，
+    # 结果长出了「我只是换个模型，怎么电脑开始跑东西了」这种误会。
+    # 现在合成一个菜单，各自把代价写在脸上。
 
-        这里只谈"往哪个端点发请求"和"要不要动本机进程"——
-        列的是 providers 里归本机管的档位，不是"llama 的档位"。
-        """
-        pf = engine.flat_profiles(self.cfg)
-        st = engine.status(self.cfg, deep=False)
-        cur = st.get("profile") or ""
+    def _model_menu(self) -> None:
+        """点顶栏那个模型名：本机档位 / 这一家配过的模型，都在这一个菜单里。"""
+        act = self._active()
+        w = self.topbar.model
+        local = engine.managed(self.cfg, act["name"])
+        pf = engine.flat_profiles(self.cfg) if local else {}
+        cur = (engine.status(self.cfg, deep=False).get("profile") or "") if pf else ""
 
         m = QMenu(self)
-        head = m.addAction(f"现在：{cur or '没匹配到档位'}"
-                           + (f" · 端口 {st['port']}" if st.get("procs") else ""))
-        head.setEnabled(False)
+        m.addAction(f"现在：{act['label']} · {config.short_model(act['model'])}"
+                    ).setEnabled(False)
         m.addSeparator()
-        for name, p in pf.items():
-            act = m.addAction(("✓ " if name == cur else "     ") + name
-                              + (f"  ·  {p.get('note')}" if p.get("note") else ""))
-            act.triggered.connect(lambda _=False, n=name: self._pick_profile(n))
-        if not pf:
-            a = m.addAction("（还没配档位）")
-            a.setEnabled(False)
+
+        if pf:
+            m.addAction("本机档位 · 换档要重启引擎").setEnabled(False)
+            for name, p in pf.items():
+                label = ("✓ " if name == (cur or act["model"]) else "　　") \
+                    + config.short_model(name)
+                if p.get("note"):
+                    label += f"  ·  {p['note']}"
+                a = m.addAction(label)
+                a.triggered.connect(lambda _=False, n=name: self._pick_profile(n))
+            m.addSeparator()
+
+        m.addAction("这一家配过的模型 · 立刻生效").setEnabled(False)
+        models = act.get("models") or []
+        for name in models:
+            a = m.addAction(("✓ " if name == act["model"] else "　　")
+                            + config.short_model(name))
+            a.triggered.connect(lambda _=False, n=name: self._pick_model(n))
+        if not models:
+            m.addAction("（这一家还没配模型）").setEnabled(False)
+
         m.addSeparator()
-        again = m.addAction("重启当前档位")
-        again.setEnabled(bool(cur))
-        again.triggered.connect(lambda: self._srv_switch(cur))
-        stp = m.addAction("停止服务")
-        stp.setEnabled(bool(st.get("procs")))
-        stp.triggered.connect(lambda: self._srv_switch("", "stop"))
-        m.exec(self.srv_chip.mapToGlobal(self.srv_chip.rect().bottomLeft()))
+        m.addAction("去设置里改…").triggered.connect(self._settings)
+        m.exec(w.mapToGlobal(w.rect().bottomLeft()))
 
     def _pick_profile(self, name: str) -> None:
         """选了一个本机档位：先把代价说清，再动手。
@@ -582,7 +703,7 @@ class MainWindow(QMainWindow):
         """
         cur = engine.status(self.cfg, deep=False).get("profile") or ""
         if name == cur:
-            self.composer_hint.setText(f"{name} 已经在跑了")
+            self._note(f"{name} 已经在跑了")
             return
         ok = QMessageBox.question(
             self, "换档位",
@@ -592,23 +713,20 @@ class MainWindow(QMainWindow):
         if ok == QMessageBox.Yes:
             self._srv_switch(name)
         else:
-            self.composer_hint.setText("没切，还是原来那一档")
+            self._note("没切，还是原来那一档")
 
     def _srv_switch(self, name: str, action: str = "switch") -> None:
         if getattr(self, "_srv_busy", False):
-            self.composer_hint.setText("服务正在切换，等这一轮完")
+            self._note("服务正在切换，等这一轮完")
             return
         self._srv_busy = True
-        self._srv_old_text = self.srv_chip.text()
-        self.srv_chip.setEnabled(False)
-        self.srv_chip.setText("⚡ 加载中…")
-        if action == "stop":
-            self.composer_hint.setText("正在停本地服务…")
-        else:
-            self.composer_hint.setText(f"正在切到 {name}…（35B 要一两分钟，别急着发消息）")
+        self._sync_topbar()                 # 灯立刻转黄，不等线程回报
+        self.topbar.model.setEnabled(False)
+        self._note("正在停本地服务…" if action == "stop"
+                   else f"正在切到 {name}…（35B 要一两分钟，别急着发消息）", hold=0)
 
         w = SrvWorker(self.cfg, name, action, self)
-        w.note.connect(self.composer_hint.setText)
+        w.note.connect(lambda t: self._note(t, hold=0))
         w.done.connect(self._on_srv_done)
         w.finished.connect(w.deleteLater)
         self._srv_worker = w            # 留住引用，别让线程被回收
@@ -616,52 +734,75 @@ class MainWindow(QMainWindow):
 
     def _on_srv_done(self, r: dict) -> None:
         self._srv_busy = False
-        self.srv_chip.setEnabled(True)
-        self.srv_chip.setText(getattr(self, "_srv_old_text", "⚡ 本地服务"))
+        self.topbar.model.setEnabled(True)
         if r.get("ok"):
             self.agent.cfg = self.cfg       # 换档改的是同一个 dict，这里只是明说
-            self._sync_bar()                # 模型名、窗口、思考开关一起对齐
+            self._sync_bar()                # 模型名、窗口、思考下拉一起对齐
             self._served.clear()            # 换档了，上一份"实跑"作废，重新问一次
             QTimer.singleShot(300, self._probe_served)
-            self.composer_hint.setText(r.get("detail") or "好了")
+            QTimer.singleShot(300, self._probe_health)
+            self._note(r.get("detail") or "好了")
         else:
-            self.composer_hint.setText("本地服务：失败")
+            self._note("本地服务：失败", hold=0)
             QMessageBox.warning(self, "本地服务",
                                 (r.get("detail") or "原因不明")[:1500])
+        self._sync_topbar()
 
-    def _on_think_toggle(self, on: bool) -> None:
-        self.cfg.setdefault("ui", {})["thinking"] = bool(on)
+    def _note(self, text: str, hold: int = 6000) -> None:
+        """控制条右边那个提示位：说一句话，亮一个黄点，到点自己收。
+
+        `hold=0` 表示常驻（正在换档这种，得一直挂到有结果）。
+        """
+        if not text:
+            self.composer_hint.clear()
+            self.composer_hint.hide()
+            return
+        self.composer_hint.setText(f"● {text}")
+        self.composer_hint.show()
+        # 每次说话都换一个号：6 秒内又来了新的，旧定时器到点发现号变了，
+        # 就什么都不做——不然它会把刚上来的新消息清掉。
+        self._note_seq = getattr(self, "_note_seq", 0) + 1
+        seq = self._note_seq
+        if hold:
+            QTimer.singleShot(hold, lambda: self._clear_note(seq))
+
+    def _clear_note(self, seq: int = 0) -> None:
+        if seq and seq != getattr(self, "_note_seq", 0):
+            return                      # 期间来了新消息，这条定时器作废
+        self.composer_hint.clear()
+        self.composer_hint.hide()
+
+    def _on_think_changed(self, idx: int) -> None:
+        key = self.think_box.itemData(idx) or "off"
+        v = True if key == "on" else (False if key == "off" else "auto")
+        self.cfg.setdefault("ui", {})["thinking"] = v
         config.save(self.cfg)
         self.agent.cfg = self.cfg
-        if on and not self._active().get("thinking"):
-            self.composer_hint.setText(
-                f"{self._active()['label']} 不认思考参数，这个开关对它无效")
+        if key != "off" and not self._active().get("thinking"):
+            self._note(f"{self._active()['label']} 不认思考参数，这一档对它无效")
+        elif key == "auto":
+            self._note("思考交给模型自己决定")
+        elif key == "on":
+            self._note("思考开 · 推理过程显示在回复上方")
         else:
-            self.composer_hint.setText(
-                "思考模式已开 · 回复上方会显示推理过程" if on
-                else "Enter 发送 · Shift+Enter 换行")
+            self._clear_note()
 
-    def _on_model_changed(self, idx: int) -> None:
-        if idx < 0:
-            return
-        # 下拉里显示的是短名，真名在 itemData 里（llama.cpp 的 id 是整条 gguf 路径）
-        model = self.model_box.itemData(idx) or self.model_box.itemText(idx)
+    def _pick_model(self, name: str) -> None:
+        """只换模型名，不动进程——换完立刻生效。"""
         act = self._active()
-        if not model or model == act["model"]:
+        if not name or name == act["model"]:
             return
-        self.cfg.setdefault("providers", {}).setdefault(act["name"], {})["model"] = model
+        self.cfg.setdefault("providers", {}).setdefault(act["name"], {})["model"] = name
         applied = self._after_switch()
         config.save(self.cfg)
         ctx_k = int((self.cfg.get("context") or {}).get("max_tokens", 0)) // 1000
-        shown = config.short_model(model)
+        shown = config.short_model(name)
         if not config.model_caps(self.cfg).get("tools"):
-            self.composer_hint.setText(
-                f"模型已切到 {shown} · 它不能调工具，只能纯对话")
+            self._note(f"已切到 {shown} · 它不能调工具，只能纯对话")
         elif applied:
-            self.composer_hint.setText(f"模型已切到 {shown} · 窗口 {ctx_k}K")
+            self._note(f"已切到 {shown} · 窗口 {ctx_k}K")
         else:
-            self.composer_hint.setText(
-                f"模型已切到 {shown}（这档没记过窗口，仍按 {ctx_k}K 算）")
+            self._note(f"已切到 {shown}（这档没记过窗口，仍按 {ctx_k}K 算）")
         self._sync_bar()
         self._refresh_status()
 
@@ -688,7 +829,7 @@ class MainWindow(QMainWindow):
         config.save(self.cfg)
         tools.configure(self.cfg)       # 立刻生效，不用重启
         self.agent.cfg = self.cfg
-        self.composer_hint.setText(f"权限已切到「{self.access_box.currentText()}」")
+        self._note(f"权限已切到「{self.access_box.currentText()}」")
         self._refresh_status()
 
     def _build_panels(self) -> QWidget:
@@ -697,17 +838,17 @@ class MainWindow(QMainWindow):
         rv.setContentsMargins(0, 0, 0, 0)
         rv.setSpacing(8)
 
-        # ① 计划：模型调 update_plan 就更新这儿；步骤多了能滚，且不抢别家的地方
+        # ① 进度 = 计划 + 任务。它们答的是同一个问题「这活儿走到哪了」：
+        #    计划是模型自己排的步骤，任务是后台在跑的活。分成两个面板，
+        #    等于让用户在两个都关着的盒子里找同一件事。
         self.plan = PlanPanel()
         self.plan_view = QScrollArea()
         self.plan_view.setWidgetResizable(True)
         self.plan_view.setFrameShape(QScrollArea.NoFrame)
         self.plan_view.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.plan_view.setWidget(self.plan)
-        self.plan_panel = Panel("计划", self.plan_view, expanded=False, max_h=190)
+        self.plan_view.setMaximumHeight(150)
 
-        # ② 任务：后台定时 / 盯屏 / 流程。和模型看到的是同一份文件，
-        #    它建的任务这儿会自己冒出来，这儿删的它也看得见
         self.task_list = JobsPanel()
         self.task_list.changed.connect(self._on_tasks_changed)
         self.task_list.ask_model.connect(self.ask_about_job)
@@ -716,23 +857,29 @@ class MainWindow(QMainWindow):
         self.task_view.setFrameShape(QScrollArea.NoFrame)
         self.task_view.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.task_view.setWidget(self.task_list)
-        self.task_panel = Panel("任务", self.task_view, expanded=False, max_h=320)
 
-        # ③ 工具流水
+        self.progress_box = QWidget()
+        pv = QVBoxLayout(self.progress_box)
+        pv.setContentsMargins(0, 0, 0, 0)
+        pv.setSpacing(6)
+        pv.addWidget(self.plan_view, 2)
+        pv.addWidget(self.task_view, 3)
+        self.progress_panel = Panel("进度", self.progress_box, expanded=True)
+
+        # ② 工具流水。对话里已经有一份内联的，这里留着当"全局账本"，
+        #    跨轮对账时还有用；观察一段时间再决定要不要撤。
         self.flow = ToolPanel()
         self.flow_panel = Panel("工具流水", self.flow, expanded=True)
 
-        # ④ 运行信息
+        # ③ 运行信息：退休。Token / 上下文 / 工具数属于「要查才查」的东西，
+        #    不值得常驻一列——真正随时要看的（模型、能不能用）已经在顶栏了。
+        #    对象留着不删：`_update_info` 照常写，将来想恢复一行 show() 就行。
         self.info = InfoPanel()
-        self.info_panel = Panel("运行信息", self.info, expanded=True)
+        self.info_panel = Panel("运行信息", self.info, expanded=False)
+        self.info_panel.hide()
 
-        # 面板顺序即视觉顺序；stretch 决定高度分配（折叠时自动让位）
-        # 工具清单已挪进「设置 → 工具」：它是低频操作，不值得常驻这一个竖列，
-        # 撤掉之后这块高度全还给计划/任务/流水/运行信息
-        rv.addWidget(self.plan_panel, 3)
-        rv.addWidget(self.task_panel, 5)
-        rv.addWidget(self.flow_panel, 3)
-        rv.addWidget(self.info_panel, 3)
+        rv.addWidget(self.progress_panel, 5)
+        rv.addWidget(self.flow_panel, 5)
         return right
 
     # ---------- 状态 / 信息 ----------
@@ -748,11 +895,11 @@ class MainWindow(QMainWindow):
         acc = self.access_box.currentText() if hasattr(self, "access_box") else ""
         acc = f" · {acc}权限" if acc else ""
         no_tools = "" if caps.get("tools") else " · 该模型不能调工具"
+        # 模型名、本地还是云端已经在顶栏了，这一行不再重复第二遍
         self.status.setText(
-            f"{self._model_text()} · {tools.WORK_DIR}{acc} · "
-            f"可用工具 {usable}{no_tools}{extra}"
-        )
+            f"{tools.WORK_DIR}{acc} · 可用工具 {usable}{no_tools}{extra}")
         self._update_info()
+        self._sync_topbar()
 
     def _update_info(self) -> None:
         if not hasattr(self, "info"):
@@ -848,7 +995,7 @@ class MainWindow(QMainWindow):
         except Exception:                          # noqa: BLE001
             items = []
         on = len([j for j in items if j.get("enabled")])
-        self.task_panel.set_badge(f"{on} 开" if items else "")
+        self.progress_panel.set_badge(f"{on} 开" if items else "")
 
     def _ctx_text(self) -> str:
         """上次请求实际带了多大的上下文，以及裁了几条。"""
@@ -937,7 +1084,7 @@ class MainWindow(QMainWindow):
         self.chat.reset()
         self.flow.reset()
         self.plan.clear()
-        self.plan_panel.set_badge("")
+        self.progress_panel.set_badge("")
         self.flow_panel.set_badge("")
         self._ctx = {}
         self._call_count = 0
@@ -993,7 +1140,7 @@ class MainWindow(QMainWindow):
         self.chat.render_history(s.messages)
         self.flow.reset()
         self.plan.clear()
-        self.plan_panel.set_badge("")
+        self.progress_panel.set_badge("")
         self.flow_panel.set_badge("")
         self._ctx = {}
         self._call_count = 0
@@ -1082,8 +1229,28 @@ class MainWindow(QMainWindow):
         self.worker.finished.connect(self._on_finished)
         self.worker.start()
 
-        self.send_btn.setEnabled(False)
-        self.stop_btn.setEnabled(True)
+        self._set_busy_ui(True)
+
+    def _on_run_btn(self) -> None:
+        """一颗按钮两种意思：空闲是「发送」，跑起来是「停止」。
+
+        拆成两个常驻按钮，等于一半时间摆着个灰的，还白占输入框右边。
+        """
+        if self._busy():
+            self._stop()
+        else:
+            self._send()
+
+    def _set_busy_ui(self, on: bool) -> None:
+        """「在跑」这件事只在这一处改：按钮文字/颜色、顶栏的停止按钮。"""
+        if not hasattr(self, "run_btn"):
+            return
+        self.run_btn.setText("停止" if on else "发送")
+        self.run_btn.setProperty("mode", "stop" if on else "send")
+        self.run_btn.style().unpolish(self.run_btn)
+        self.run_btn.style().polish(self.run_btn)
+        if hasattr(self, "topbar"):
+            self.topbar.set_busy(on)
 
     def _pickup_run(self) -> None:
         """开机时看看有没有没跑完的一轮，有就接着跑。
@@ -1250,8 +1417,13 @@ class MainWindow(QMainWindow):
         self.status.setText("正在停止…")
 
     def _on_finished(self):
-        self.send_btn.setEnabled(True)
-        self.stop_btn.setEnabled(False)
+        self._set_busy_ui(False)
+        # 云端那个灯只能报「上次调用的结果」，所以收工这一刻要记下来
+        why = getattr(self, "_last_error", "")
+        self._last_call = (not why, time.strftime("%H:%M"), why)
+        if hasattr(self, "topbar"):
+            self.topbar.set_step("")
+            self._sync_topbar()
 
     # ---------- 事件分发 ----------
 
@@ -1278,14 +1450,15 @@ class MainWindow(QMainWindow):
         if t == events.PLAN:
             self.plan.set_steps(ev.get("steps") or [], ev.get("progress", ""),
                                 ev.get("note", ""))
-            self.plan_panel.set_badge(self.plan.progress_text())
-            if not self.plan_panel.is_expanded():
-                self.plan_panel.set_expanded(True)     # 有计划就摊开，别让用户去点
+            self.progress_panel.set_badge(self.plan.progress_text())
+            if not self.progress_panel.is_expanded():
+                self.progress_panel.set_expanded(True)     # 有计划就摊开，别让用户去点
             self.status.setText("计划已更新")
             return
 
         if t == events.STATUS:
             self.status.setText(ev["text"])
+            self._show_step(ev["text"])
         elif t == events.NOTE:
             # 自检结论：留在对话里的一条事实，也跟着会话存盘
             self.chat.append_notice(ev.get("text", ""), ok=bool(ev.get("ok", True)))
@@ -1320,7 +1493,9 @@ class MainWindow(QMainWindow):
         elif t == events.PROGRESS:
             # 工具中途的进度（下载百分比、传了多少）。只占状态栏，不进对话：
             # 模型看不到这一路，人看得见——这就是它的全部用途。
-            self.status.setText(ev.get("text") or "进行中…")
+            txt = ev.get("text") or "进行中…"
+            self.status.setText(txt)
+            self._show_step(txt)
         elif t == events.TOOL_RESULT:
             self.flow.finish(ev["call_id"], ev.get("ok", False),
                              ev.get("output", ""), ev.get("elapsed", 0.0))
@@ -1337,12 +1512,17 @@ class MainWindow(QMainWindow):
             self._refresh_sidebar()
             self._refresh_status()
             self.status.setText(f"结束 · {ev.get('reason', '')}")
+            self._last_error = ""
+            self._show_step("")
         elif t == events.ERROR:
-            self.chat.append_error(ev.get("message", ""))
+            msg = ev.get("message", "")
+            self._last_error = msg
+            self.chat.append_error(msg)
             self.chat.finish_questions()
             self._save_session()
             self._refresh_sidebar()
             self.status.setText("出错了")
+            self._show_step("出错了 · 详情在对话里")
 
     def _ask_approval(self, ev: dict) -> None:
         """危险操作的人工闸门：模态弹窗，工作线程在那边等结果。"""
@@ -1376,3 +1556,4 @@ def main():
     w = MainWindow()
     w.show()
     sys.exit(app.exec())
+

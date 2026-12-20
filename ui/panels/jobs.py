@@ -12,8 +12,8 @@ import time
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
-    QCheckBox, QHBoxLayout, QInputDialog, QLabel, QPushButton, QVBoxLayout,
-    QWidget,
+    QCheckBox, QHBoxLayout, QInputDialog, QLabel, QPushButton, QSizePolicy,
+    QVBoxLayout, QWidget,
 )
 
 from core import flows, jobs
@@ -114,11 +114,18 @@ class JobsPanel(QWidget):
         cb.setToolTip(jobs.describe(j))
         cb.setChecked(bool(j.get("enabled")))
         cb.toggled.connect(lambda on, jid=j.get("id"): self._toggle(jid, on))
+        # 右栏能被拖到很窄。QCheckBox 的"最小宽度"就是它那行字的宽度，
+        # 不给它 Ignored 的话，一路挤下去会把「看」「删」压出面板外面
+        # （真机上撞过：按钮整片跑到边框外，点不着）。这里主动放弃宽度诉求，
+        # 长标题由 Qt 自己截，完整文字留给 tooltip。
+        cb.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
         h.addWidget(cb, 1)
 
         when = QLabel(self._when_text(j))
         when.setObjectName("muted")
         when.setToolTip(self._last_text(j))
+        # 让路的是标题，不是状态字：「成 / 败 / 12-19」这一小截才是扫一眼要看的，
+        # 给它 Ignored 会被压成 0 宽、整行看不出成败。
         h.addWidget(when)
 
         # 「看」：日志尾巴（run 类）或上次结论（flow/watch 类）。

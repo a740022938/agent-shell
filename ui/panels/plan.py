@@ -15,11 +15,8 @@ class PlanPanel(QWidget):
         self._v.setContentsMargins(2, 2, 2, 2)
         self._v.setSpacing(4)
 
-        self._empty = QLabel(
-            "还没有任务计划。\n"
-            "要三步以上才能做完的任务，Agent 会先把步骤列在这儿，"
-            "之后每完成一步就更新一次。"
-        )
+        # 空状态只说一句：窄栏里五行废话会把真正要看的任务列表挤下去
+        self._empty = QLabel("三步以上的任务，步骤会列在这儿。")
         self._empty.setObjectName("muted")
         self._empty.setWordWrap(True)
         self._v.addWidget(self._empty)
