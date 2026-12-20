@@ -146,7 +146,7 @@ DEFAULTS = {
 # 工具懒加载的默认基础组：一轮里最常动的几组。
 # 挂起那几组（desktop / ui / flow / job / mcp:browser / mcp:demo）合计 8.1K token，
 # 占全部工具说明书的 52%，却是一轮里最少用到的——真要用了 enable_group 一句话揽回来。
-LAZY_BASE = ("fs", "ask", "plan", "code", "meta", "text", "memory", "web", "shell")
+LAZY_BASE = ("fs", "ask", "plan", "code", "meta", "text", "memory", "web", "shell", "system")
 
 
 def lazy_groups(cfg: dict, name: str = None):

@@ -72,6 +72,8 @@ ZH = {
     "list_tools": "看工具",
     "enable_group": "挂工具组",
     "tidy_memory": "整记忆",
+    # ---- 系统状态（core/tools/builtin/system.py）----
+    "system_report": "系统报告",
     # ---- 浏览器（mcp/browser_server.py）----
     "browser:open": "打开网址",
     "browser:read": "读正文",
@@ -135,6 +137,7 @@ GROUPS = {
     "web": "联网",
     "browser": "浏览器",
     "demo": "样例",
+    "system": "系统",
 }
 
 

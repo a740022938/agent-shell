@@ -15,6 +15,7 @@
 """
 from __future__ import annotations
 
+import copy
 import os
 import shutil
 import sys
@@ -117,6 +118,12 @@ print("\n[6] 主窗口：删除弹窗报件数，点否不动，点是真删")
 from PySide6.QtWidgets import QApplication, QMessageBox         # noqa: E402
 from ui.main_window import MainWindow                            # noqa: E402
 
+# 窗口 resize / 关窗会落配置（右栏宽度）；此刻 DATA_DIR 还是临时目录，
+# 不打桩就会把 TMP 产物目录写进用户真 config.json，攒成一堆残留名单。
+saved_cfg = []
+real_save = config.save
+config.save = lambda c: saved_cfg.append(copy.deepcopy(c))
+
 app = QApplication.instance() or QApplication([])
 w = MainWindow()
 w.resize(1200, 800)
@@ -174,6 +181,7 @@ ok(w.agent.session.id != sid2, "内存里换成了新会话（不会一保存又
 ok(not artifacts.dir_of(sid2).exists(), "产物目录也没了")
 
 w.close()
+config.save = real_save
 config.DATA_DIR = REAL_DATA
 print(f"\n{PASS}/{PASS + FAIL} 通过，{FAIL} 失败")
 shutil.rmtree(TMP, ignore_errors=True)
