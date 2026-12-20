@@ -279,6 +279,10 @@ def run_spec(key, spec, args):
     if made:
         out.append("产物（可以直接用绝对路径引用）：")
         out += [f"  {m}" for m in made]
+        # 机器标记：agent 那侧靠它把这几个文件变成对话里的卡（图出缩略、音出播放条）。
+        # 与 core/artifacts.py 的 MARK 必须一致——这里跑在工具箱的 venv 里，
+        # import 不了 agent-shell 的 core，只能靠约定对齐。
+        out += [f"__ART__ {m}" for m in made]
     # 没出东西或者出了岔子，才把尾巴贴出来——正常出片时贴日志只是噪声
     if code not in (0, 1) or not made:
         out.append("—— 末尾输出 ——")

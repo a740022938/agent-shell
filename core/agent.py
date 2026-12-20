@@ -13,8 +13,8 @@ import re
 import threading
 import time
 
-from . import (attach, config, context, events, handoff, journal, memory, ocr,
-               store, toolnames, tools, verify)
+from . import (artifacts, attach, config, context, events, handoff, journal, memory,
+               ocr, store, toolnames, tools, verify)
 from .client import LLMClient
 from .logging import log
 from .session import Session
@@ -698,6 +698,10 @@ class Agent:
             self._fails.pop(self._call_key(name, args), None)   # 通了，账清掉
             verify.note(self._artifacts, name, args)            # 记下产物，收尾时核
             self._emit_artifact(name, args)                     # 界面上出一张能点的卡
+            # 工具自己在回执里报的产物（配音/音乐/视频超分这些，文件名它自己定）。
+            # 标记行不能回灌给模型——那是给界面的，留在正文里只是噪音。
+            self._emit_marked(out)
+            out = artifacts.strip(out)
         else:
             # 错误现场贴一句"该换哪只手"：小模型的注意力全在这一条结果上，
             # 比在 system 里写十条规则都管用（见 core/handoff.py）
@@ -751,13 +755,19 @@ class Agent:
         self._ui_t1 = max(self._ui_t1, now)
 
     def _ui_brief_data(self):
-        """打包给 session.add_assistant。没调过工具也没计过账就返回 None。"""
+        """打包给 session.add_assistant。没调过工具也没计过账也没出产物就返回 None。"""
         steps = getattr(self, "_ui_steps", None) or []
         m = getattr(self, "_last_metrics", None) or {}
-        if not steps and not m:
+        # 产物也存一份：不然重开旧会话，昨天做的配音和视频一张卡都不剩，
+        # 只剩正文里一句「产物：D:\...」，得自己去文件夹里翻。
+        arts = [{"path": a.get("path"), "name": a.get("name"),
+                 "size": int(a.get("size") or 0), "kind": a.get("kind") or ""}
+                for a in (self.__dict__.get("_out_cards") or []) if a.get("path")]
+        if not steps and not m and not arts:
             return None
-        span = (self._ui_t1 - self._ui_t0) if self._ui_t0 else 0.0
-        return {
+        span = ((self._ui_t1 - self._ui_t0)
+                if getattr(self, "_ui_t0", 0) else 0.0)
+        d = {
             "steps": steps,
             "span": round(span, 1),
             "metrics": {k: m[k] for k in
@@ -765,6 +775,9 @@ class Agent:
                          "elapsed", "estimated") if k in m},
             "reason": int(getattr(self, "_ui_reason", 0)),
         }
+        if arts:
+            d["arts"] = arts
+        return d
 
     @staticmethod
     def _call_key(name: str, args: dict) -> str:
@@ -808,7 +821,16 @@ class Agent:
             return
         self.__dict__.setdefault("_out_cards", []).append(
             {"type": events.ARTIFACT, "path": str(p), "name": p.name,
-             "size": size, "tool": name})
+             "size": size, "tool": name, "kind": artifacts.kind_of(p)})
+
+    def _emit_marked(self, out: str) -> None:
+        """工具在回执里用 __ART__ 报的产物，也记成卡。
+
+        和 _emit_artifact 一样攒到 _finish 再发，顺序仍然是「回答 → 给你看东西」。
+        """
+        for a in artifacts.pick(out):
+            a["type"] = events.ARTIFACT
+            self.__dict__.setdefault("_out_cards", []).append(a)
 
     def _image_turn(self, ids: list, step: int = 0) -> dict:
         """把工具回传的图拼成一条临时多模态消息。

@@ -106,6 +106,17 @@ try:
         chk("白边真被裁了（800×600 → 约 560×420）", 540 <= w <= 580 and 400 <= h <= 440,
             (w, h))
         chk("回执里写的就是这个路径", str(pngs[0]) in text, text[:200])
+
+    # 跨进程、跨 venv，标记还能对上——这一条断了，多媒体产物就一张卡都出不来
+    from core import artifacts as art                # noqa: PLC0415
+
+    chk("回执里带了 __ART__ 标记", "__ART__" in text, text[-200:])
+    picked = art.pick(text)
+    chk("标记能被挑成卡", len(picked) == 1, picked)
+    if picked:
+        chk("认得是图", picked[0]["kind"] == "image", picked[0])
+        chk("大小是真实字节", picked[0]["size"] > 0, picked[0]["size"])
+    chk("回灌给模型的文本里没有标记", "__ART__" not in art.strip(text), "剥不干净")
 finally:
     shutil.rmtree(tmp, ignore_errors=True)
 

@@ -10,12 +10,20 @@ from PySide6.QtCore import QRect, Qt, QEvent, QTimer, QUrl, Signal
 from PySide6.QtGui import QDesktopServices, QFont, QFontMetrics, QPixmap
 from PySide6.QtWidgets import (
     QApplication, QFrame, QHBoxLayout, QLabel, QPushButton, QScrollArea,
-    QSizePolicy, QTextBrowser, QVBoxLayout, QWidget,
+    QSizePolicy, QSlider, QTextBrowser, QVBoxLayout, QWidget,
 )
 
+from core import artifacts
 from core.markdown import render
 from ui import theme
 from ui.widgets.timeline import Timeline
+
+# 音频要能内联播。QtMultimedia 在少数环境缺后端（import 就炸），
+# 那种时候退回「点一下用系统播放器开」——不能因为它就整个界面起不来。
+try:
+    from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
+except Exception:                              # noqa: BLE001
+    QAudioOutput = QMediaPlayer = None
 
 import html
 import time
@@ -424,6 +432,8 @@ class BotRow(QWidget):
         if i < 0:
             i = v.indexOf(self._bar)
         v.insertWidget(i if i >= 0 else v.count(), widget)
+        # 卡片本身有边框，3px 会挤成一条线；拉开一点，三张卡才像三样东西
+        v.setSpacing(6)
 
     def add_metrics(self, data: dict) -> None:
         self._metrics = dict(data or {})
@@ -500,33 +510,60 @@ def _size_text(n: int) -> str:
 
 
 def _kind_badge(name: str) -> str:
-    """小方块上那个字：文 / 码 / 图 / 页 / 件。
+    """小方块上那个字：文 / 码 / 图 / 音 / 影 / 页 / 件。
 
     用汉字不用 emoji——换台机器字体就可能塌成方框，汉字永远在。
     """
+    k = artifacts.kind_of(name)
+    if k == "image":
+        return "图"
+    if k == "audio":
+        return "音"
+    if k == "video":
+        return "影"
     ext = Path(name).suffix.lower()
     if ext in (".md", ".txt", ".log", ".json", ".csv"):
         return "文"
     if ext in (".py", ".ps1", ".bat", ".sh", ".js", ".html", ".css"):
         return "码"
-    if ext in (".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif"):
-        return "图"
     if ext == ".pdf":
         return "页"
     return "件"
 
 
-class ArtifactCard(QWidget):
-    """落盘产物的一张小卡：点一下用系统默认程序打开。
+def _mmss(ms: int) -> str:
+    """毫秒 → 3:07。音频卡上只放这个精度，秒以下没人看。"""
+    s = max(0, int(ms or 0)) // 1000
+    return f"{s // 60}:{s % 60:02d}"
 
-    为什么不塞进工具卡片：工具卡片在右侧「流程」面板里，那是过程账；
-    这一张在对话流里，是结果本身。人干完活最想做的就是「让我看看」，
-    不该让他去文件夹里翻一遍。
+
+# 全场只许一张卡在响。两个播放器同时出声，人第一反应是"界面坏了"。
+_PLAYING = {"card": None}
+
+
+def _hush(me) -> None:
+    cur = _PLAYING.get("card")
+    if cur is not None and cur is not me and cur._player is not None:
+        cur._player.pause()
+    _PLAYING["card"] = me
+
+
+class ArtifactCard(QWidget):
+    """落盘产物的卡：能看的直接看，能听的直接听，其余点开用系统程序。
+
+    为什么按类型分档：一张写着「配音-1217-1830.wav · 320 KB」的卡，对音频来说
+    等于什么都没说——人想知道的是「念成什么样」。缩略图和播放条不是装饰，
+    是「让你当场判断这东西要不要留」。
     """
 
-    def __init__(self, path: str, name: str = "", size: int = 0, parent=None):
+    def __init__(self, path: str, name: str = "", size: int = 0,
+                 kind: str = "", parent=None):
         super().__init__(parent)
         self.path = path
+        self.kind = kind or artifacts.kind_of(path)
+        self._player = None
+        self._out = None
+        self._sliding = False
         self.setObjectName("artifactCard")
         # QWidget 的子类不吃样式表里的 background/border，除非打开这个属性。
         # 不开的话卡片就是「一片透明的字」——白字直接压在聊天底上，看不出是个卡。
@@ -534,11 +571,41 @@ class ArtifactCard(QWidget):
         self.setCursor(Qt.PointingHandCursor)
         self.setToolTip(path)
 
+        if self.kind == "image":
+            self._build_image(name, size)
+        elif self.kind == "audio":
+            self._build_audio(name, size)
+        elif self.kind == "video":
+            self._build_video(name, size)
+        else:
+            self._build_plain(name, size)
+
+    # ---------- 四种长相 ----------
+
+    def _title_row(self, name: str, size: int) -> QHBoxLayout:
+        line = QHBoxLayout()
+        line.setContentsMargins(0, 0, 0, 0)
+        line.setSpacing(6)
+        title = QLabel(name or Path(self.path).name, self)
+        title.setObjectName("artifactName")
+        meta = QLabel(_size_text(size), self)
+        meta.setObjectName("artifactMeta")
+        line.addWidget(title)
+        line.addWidget(meta)
+        line.addStretch(1)
+        return line
+
+    def _where(self) -> QLabel:
+        w = QLabel(self.path, self)
+        w.setObjectName("artifactMeta")
+        return w
+
+    def _build_plain(self, name: str, size: int) -> None:
         row = QHBoxLayout(self)
         row.setContentsMargins(10, 8, 12, 8)
         row.setSpacing(10)
 
-        badge = QLabel(_kind_badge(name or path), self)
+        badge = QLabel(_kind_badge(name or self.path), self)
         badge.setObjectName("artifactBadge")
         badge.setAlignment(Qt.AlignCenter)
         badge.setFixedSize(32, 32)
@@ -546,33 +613,170 @@ class ArtifactCard(QWidget):
         col = QVBoxLayout()
         col.setContentsMargins(0, 0, 0, 0)
         col.setSpacing(2)
-
-        line = QHBoxLayout()
-        line.setSpacing(6)
-        title = QLabel(name or Path(path).name, self)
-        title.setObjectName("artifactName")
-        meta = QLabel(_size_text(size), self)
-        meta.setObjectName("artifactMeta")
-        line.addWidget(title)
-        line.addWidget(meta)
-        line.addStretch(1)
-
-        where = QLabel(path, self)
-        where.setObjectName("artifactMeta")
-
-        col.addLayout(line)
-        col.addWidget(where)
+        col.addLayout(self._title_row(name, size))
+        col.addWidget(self._where())
         row.addWidget(badge)
         row.addLayout(col, 1)
+
+    def _build_image(self, name: str, size: int) -> None:
+        v = QVBoxLayout(self)
+        v.setContentsMargins(10, 10, 12, 10)
+        v.setSpacing(6)
+
+        thumb = QLabel(self)
+        thumb.setObjectName("artThumb")
+        thumb.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
+        pm = QPixmap(self.path)
+        if pm.isNull():
+            thumb.setText("（这张图画不出来）")
+            thumb.setObjectName("artifactMeta")
+        else:
+            # 先按宽度收，再按高度收：竖图横图都不至于把对话流撑成一张海报
+            s = pm.scaledToWidth(min(pm.width(), 420), Qt.SmoothTransformation)
+            if s.height() > 260:
+                s = pm.scaledToHeight(260, Qt.SmoothTransformation)
+            thumb.setPixmap(s)
+            # 卡跟着图收窄。撑满整列的话，右边会空出一大片死白——
+            # 看着不像「给你看这张图」，像「一张没摆好的表格」。
+            self.setMaximumWidth(s.width() + 22)      # 左右内边距 10 + 12
+            self.setSizePolicy(QSizePolicy.Maximum, QSizePolicy.Preferred)
+        v.addWidget(thumb)
+        v.addLayout(self._title_row(name, size))
+        v.addWidget(self._where())
+
+    def _build_audio(self, name: str, size: int) -> None:
+        # 音频卡整体不"点击打开"：里面有播放条和进度，误点在进度上很正常
+        self.setCursor(Qt.ArrowCursor)
+        row = QHBoxLayout(self)
+        row.setContentsMargins(10, 8, 12, 8)
+        row.setSpacing(10)
+
+        self.play_btn = QPushButton("▶", self)
+        self.play_btn.setObjectName("artPlay")
+        self.play_btn.setFixedSize(34, 34)
+        self.play_btn.setCursor(Qt.PointingHandCursor)
+        self.play_btn.setToolTip("播放 / 暂停（双击卡片用系统播放器打开）")
+        self.play_btn.clicked.connect(self._toggle)
+        if QMediaPlayer is None:
+            self.play_btn.setToolTip("这个环境缺音频后端，点了用系统播放器开")
+
+        col = QVBoxLayout()
+        col.setContentsMargins(0, 0, 0, 0)
+        col.setSpacing(4)
+        col.addLayout(self._title_row(name, size))
+
+        self.bar = QSlider(Qt.Horizontal, self)
+        self.bar.setObjectName("artBar")
+        self.bar.setRange(0, 0)
+        self.bar.sliderPressed.connect(self._grab_slider)
+        self.bar.sliderReleased.connect(self._release_slider)
+        self.bar.sliderMoved.connect(self._seek)
+        self.clock = QLabel("0:00 / 0:00", self)
+        self.clock.setObjectName("artifactMeta")
+
+        line = QHBoxLayout()
+        line.setContentsMargins(0, 0, 0, 0)
+        line.setSpacing(8)
+        line.addWidget(self.bar, 1)
+        line.addWidget(self.clock)
+        col.addLayout(line)
+
+        row.addWidget(self.play_btn)
+        row.addLayout(col, 1)
+
+    def _build_video(self, name: str, size: int) -> None:
+        row = QHBoxLayout(self)
+        row.setContentsMargins(10, 8, 12, 8)
+        row.setSpacing(10)
+
+        cover = QLabel("▶", self)
+        cover.setObjectName("artCover")
+        cover.setAlignment(Qt.AlignCenter)
+        cover.setFixedSize(96, 54)
+
+        col = QVBoxLayout()
+        col.setContentsMargins(0, 0, 0, 0)
+        col.setSpacing(2)
+        col.addLayout(self._title_row(name, size))
+        hint = QLabel("点一下用系统播放器打开", self)
+        hint.setObjectName("artifactMeta")
+        col.addWidget(hint)
+        col.addWidget(self._where())
+
+        row.addWidget(cover)
+        row.addLayout(col, 1)
+
+    # ---------- 音频 ----------
+
+    def _ensure_player(self) -> bool:
+        if QMediaPlayer is None:
+            return False
+        if self._player is not None:
+            return True
+        self._player = QMediaPlayer(self)
+        self._out = QAudioOutput(self)
+        self._out.setVolume(0.9)
+        self._player.setAudioOutput(self._out)
+        self._player.setSource(QUrl.fromLocalFile(self.path))
+        self._player.durationChanged.connect(self._on_duration)
+        self._player.positionChanged.connect(self._on_position)
+        self._player.playbackStateChanged.connect(self._on_state)
+        return True
+
+    def _toggle(self) -> None:
+        if not self._ensure_player():
+            self.open()                          # 没后端：退回系统播放器
+            return
+        if self._player.playbackState() == QMediaPlayer.PlayingState:
+            self._player.pause()
+            return
+        _hush(self)                              # 出声之前先把上一张停了
+        self._player.play()
+
+    def _on_state(self, _state) -> None:
+        playing = self._player.playbackState() == QMediaPlayer.PlayingState
+        self.play_btn.setText("❚❚" if playing else "▶")
+
+    def _on_duration(self, ms: int) -> None:
+        self.bar.setRange(0, max(0, int(ms)))
+        self._paint_clock(self._player.position() if self._player else 0,
+                          ms)
+
+    def _on_position(self, ms: int) -> None:
+        if not self._sliding:
+            self.bar.setValue(int(ms))
+        d = self._player.duration() if self._player else 0
+        self._paint_clock(ms, d)
+
+    def _paint_clock(self, pos: int, total: int) -> None:
+        self.clock.setText(f"{_mmss(pos)} / {_mmss(total)}")
+
+    def _grab_slider(self) -> None:
+        self._sliding = True                 # 拖着的时候别让 positionChanged 抢滑块
+
+    def _release_slider(self) -> None:
+        self._sliding = False
+
+    def _seek(self, v: int) -> None:
+        if self._player is not None:
+            self._player.setPosition(int(v))
+
+    # ---------- 打开 ----------
 
     def open(self) -> None:
         """用系统默认程序打开。单独成方法，为的是能测——测试不该真拉起记事本。"""
         QDesktopServices.openUrl(QUrl.fromLocalFile(self.path))
 
     def mousePressEvent(self, event) -> None:
-        if event.button() == Qt.LeftButton:
+        # 音频卡不整卡点开：里面的进度条要能正常拖
+        if event.button() == Qt.LeftButton and self.kind != "audio":
             self.open()
         super().mousePressEvent(event)
+
+    def mouseDoubleClickEvent(self, event) -> None:
+        if event.button() == Qt.LeftButton and self.kind == "audio":
+            self.open()
+        super().mouseDoubleClickEvent(event)
 
 
 class ChatView(QScrollArea):
@@ -770,7 +974,8 @@ class ChatView(QScrollArea):
     def close_message(self) -> None:
         self._finish()
 
-    def append_artifact(self, path: str, name: str = "", size: int = 0) -> None:
+    def append_artifact(self, path: str, name: str = "", size: int = 0,
+                        kind: str = "") -> None:
         """落盘产物出一张卡。同一个文件在这一屏只出一张——写两遍不该出两张卡。
 
         有正文就挂在那条回复的按钮上面（见 BotRow.add_footer）；
@@ -779,7 +984,7 @@ class ChatView(QScrollArea):
         if not path or path in self._artifacts:
             return
         self._artifacts.add(path)
-        card = ArtifactCard(path, name, size)
+        card = ArtifactCard(path, name, size, kind)
         self._finish()          # 收口，顺手把这条回复记进 _round_bot
         if self._round_bot is not None:
             self._round_bot.add_footer(card)
@@ -865,6 +1070,15 @@ class ChatView(QScrollArea):
                     row.timeline.restore(ui["steps"], ui.get("span") or 0.0)
                 if ui.get("metrics"):
                     row.add_metrics(ui["metrics"])
+                # 当时给出的产物。文件可能早被删了——那就只剩名字，别画个点开是空的壳。
+                # 检查存在只要一次 stat，几毫秒的事，比"翻旧会话看见一堆死卡"划算。
+                for a in ui.get("arts") or []:
+                    p = str(a.get("path") or "")
+                    if not p or not Path(p).exists():
+                        continue
+                    row.add_footer(ArtifactCard(
+                        p, a.get("name") or Path(p).name,
+                        int(a.get("size") or 0), a.get("kind") or ""))
                 # 推理原文没存（几千字，留在会话里纯占地方），只记了字数。
                 # 与其画一个点开是空的盒子，不如这里什么都不显示。
                 self._add(row)

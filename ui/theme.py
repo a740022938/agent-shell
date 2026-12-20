@@ -205,6 +205,21 @@ QLabel#artifactBadge {{ background:{c['accent']}; color:#ffffff; border-radius:6
                         font-size:13px; font-weight:600; }}
 QLabel#artifactName {{ font-size:13px; font-weight:600; }}
 QLabel#artifactMeta {{ color:{c['muted']}; font-size:11px; }}
+QLabel#artThumb {{ background:transparent; border-radius:6px; }}
+QPushButton#artPlay {{ background:{c['accent']}; color:#ffffff; border:none;
+                      border-radius:17px; font-size:14px; padding:0; }}
+QPushButton#artPlay:hover {{ background:{c['accent']}; border:1px solid {c['fg']}; }}
+/* 细轨细柄：0 位置时那个柄只是个点，别做粗了像颗痣。
+   柄平时用灰的——蓝柄停在 0 位置会像「第二个按钮」，看图的人会先去点它。 */
+QSlider#artBar {{ min-height:14px; }}
+QSlider#artBar::groove:horizontal {{ height:4px; background:{c['border']};
+                                    border-radius:2px; }}
+QSlider#artBar::sub-page:horizontal {{ background:{c['accent']}; border-radius:2px; }}
+QSlider#artBar::handle:horizontal {{ width:9px; margin:-3px 0; border-radius:5px;
+                                    background:{c['muted']}; }}
+QSlider#artBar::handle:horizontal:hover {{ background:{c['accent']}; }}
+QLabel#artCover {{ background:#0d0d0f; color:#ffffff; border:1px solid {c['border']};
+                  border-radius:6px; font-size:18px; }}
 QLabel#notice {{ color:{c['err']}; font-size:13px; padding:2px; }}
 QLabel#noticeOk {{ color:{c['fg']}; font-size:13px; padding:2px;
                    border-left:2px solid {c['accent']}; padding-left:8px; }}

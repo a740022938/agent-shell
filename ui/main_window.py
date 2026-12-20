@@ -1630,7 +1630,8 @@ class MainWindow(QMainWindow):
         elif t == events.ARTIFACT:
             # 文件真的落盘了：对话流里出一张能点的卡，别让人去文件夹里翻
             self.chat.append_artifact(ev.get("path", ""), ev.get("name", ""),
-                                      int(ev.get("size") or 0))
+                                      int(ev.get("size") or 0),
+                                      ev.get("kind", ""))
         elif t == events.DONE:
             self.chat.close_message()
             self.chat.finish_questions()

@@ -1,0 +1,86 @@
+"""把「工具说它产出了什么」变成界面上真看得见的东西。
+
+两条路都汇到这里：
+
+1. **参数里就写着目标路径**——`write_file` / `restore_file` / `download_file`。
+   老路，见 `Agent.ARTIFACT_ARGS` 那张表。
+2. **工具自己决定文件名**，只在回执里报一句——配音、音乐、视频超分、图片超清都是这样。
+   新路，靠下面这个标记。
+
+第 2 条为什么用标记，而不是让内核去猜「产物：」：
+
+    工具箱那几个脚本的产物行前缀本来就乱（产物 / 成片 / 产出 / 输出），而且日志里
+    会出现「输出：检测到 3 个边框」这种根本不是路径的行。猜=误报。
+    server 是我们自己写的，让它多打一行专门的机器标记最省事，也零误报。
+
+标记长这样，一行一个，出现在回执的任何位置：
+
+    __ART__ D:\\Desktop\\已处理\\配音-1217-1830.wav
+
+这行**不回灌给模型**（`strip()` 负责剥），只是给界面看的。模型该知道的事
+回执正文里已经说过了（产物：xxx + 用时 + 退出码），它不需要看见一个协议标记。
+"""
+from pathlib import Path
+
+MARK = "__ART__ "
+
+IMAGE = {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif", ".tif", ".tiff"}
+AUDIO = {".wav", ".mp3", ".m4a", ".flac", ".ogg", ".aac"}
+VIDEO = {".mp4", ".mov", ".mkv", ".avi", ".webm"}
+
+
+def kind_of(path) -> str:
+    """界面上按这个分档：图出缩略、音出播放条、影出封面位、其余走老卡。"""
+    ext = Path(str(path)).suffix.lower()
+    if ext in IMAGE:
+        return "image"
+    if ext in AUDIO:
+        return "audio"
+    if ext in VIDEO:
+        return "video"
+    return "file"
+
+
+def scan(text: str) -> list:
+    """从回执里捞出标记过的路径（原样，不校验）。"""
+    out = []
+    for line in str(text or "").splitlines():
+        s = line.strip()
+        if not s.startswith(MARK.strip()):
+            continue
+        p = s[len(MARK.strip()):].strip().strip('"').strip("'").strip()
+        if p and p not in out:
+            out.append(p)
+    return out
+
+
+def strip(text: str) -> str:
+    """把标记行从回执里删掉——回灌给模型的文本不该带协议噪音。"""
+    keep = [ln for ln in str(text or "").splitlines()
+            if not ln.strip().startswith(MARK.strip())]
+    return "\n".join(keep).strip()
+
+
+def pick(text: str) -> list:
+    """捞出来并补全成卡片需要的字段。文件不在盘上就不给（点不开的卡是噪音）。
+
+    这里**不做越界检查**（不套 tools.resolve）。理由：越界拦截是给模型读写文件用的，
+    而这张卡只是「用系统程序打开它」——文件是工具自己刚写出来的，真实存在就够了。
+    工具箱默认把成品丢在「桌面\\已处理」，那个目录本来就不在可访问目录里，
+    套了 resolve 等于多媒体产物一张卡都出不来。
+    """
+    out, seen = [], set()
+    for raw in scan(text):
+        try:
+            p = Path(raw)
+            if not p.is_file():
+                continue
+            key = str(p)
+            if key in seen:
+                continue
+            seen.add(key)
+            out.append({"path": key, "name": p.name,
+                        "size": p.stat().st_size, "kind": kind_of(p)})
+        except OSError:
+            continue
+    return out

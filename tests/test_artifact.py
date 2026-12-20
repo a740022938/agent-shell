@@ -138,8 +138,8 @@ def main() -> None:
         def __init__(self):
             self.calls = []
 
-        def append_artifact(self, p, n, s):
-            self.calls.append((p, n, s))
+        def append_artifact(self, p, n, s, k=""):
+            self.calls.append((p, n, s, k))
 
     class FakeWin:
         pass
@@ -147,12 +147,13 @@ def main() -> None:
     w = FakeWin()
     w.chat = Recorder()
     MainWindow._on_event(w, {"type": events.ARTIFACT, "path": "C:/a.md",
-                             "name": "a.md", "size": 12})
-    ok(w.chat.calls == [("C:/a.md", "a.md", 12)], f"原样传了三件事，实际 {w.chat.calls}")
+                             "name": "a.md", "size": 12, "kind": "file"})
+    ok(w.chat.calls == [("C:/a.md", "a.md", 12, "file")],
+       f"四件事原样传下去，实际 {w.chat.calls}")
 
     w.chat.calls.clear()
     MainWindow._on_event(w, {"type": events.ARTIFACT, "path": "C:/b.txt"})
-    ok(w.chat.calls == [("C:/b.txt", "", 0)], "缺字段也接得住（空名、0 字节，不炸）")
+    ok(w.chat.calls == [("C:/b.txt", "", 0, "")], "缺字段也接得住（空名、0 字节，不炸）")
 
     print("\n[6] 同一个文件只出一张卡")
     chat = ChatView()
@@ -195,7 +196,8 @@ def main() -> None:
     ok(cv._size_text(3 * 1024 * 1024) == "3.0 MB", f"3MB → {cv._size_text(3 * 1024 * 1024)!r}")
 
     print("\n[8] 角标按后缀认字")
-    cases = {"a.md": "文", "a.py": "码", "a.png": "图", "a.pdf": "页", "a.zip": "件", "a": "件"}
+    cases = {"a.md": "文", "a.py": "码", "a.png": "图", "a.pdf": "页", "a.zip": "件", "a": "件",
+             "配音.wav": "音", "歌.mp3": "音", "片.mp4": "影", "片.mov": "影"}
     for nm, want in cases.items():
         got = cv._kind_badge(nm)
         ok(got == want, f"{nm} → {got}（要 {want}）")
