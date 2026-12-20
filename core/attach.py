@@ -27,10 +27,15 @@ MIME = {
 _ID_RE = re.compile(r"^[0-9a-f]{16}$")
 _uri_cache = {}          # id → "data:image/png;base64,..."，省得每轮重编码同一张
 
+# 测试可以把它指到临时目录（跟 flows.DIR / jobs.FILE 一个套路）。
+# 不指的话，测试里随手存的一张图就落进用户真正的附件库——按内容哈希命名，
+# 看着像"同一张"所以不显眼，但每次都多几张没人引用的孤儿，最后占的还是用户磁盘。
+DIR: Path | None = None
+
 
 def root() -> Path:
     from . import config
-    p = config.data_dir() / "attachments"
+    p = Path(DIR) if DIR else config.data_dir() / "attachments"
     p.mkdir(parents=True, exist_ok=True)
     return p
 

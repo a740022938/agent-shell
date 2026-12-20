@@ -16,12 +16,17 @@ import os
 import sys
 import time
 from pathlib import Path
+import tempfile
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from core import flows, jobs                                # noqa: E402
+from core import attach                                 # noqa: E402
+
+# 截图 / 存图的测试要改道：不改的话每跑一次就往 data\attachments 落几张哈希命名的孤儿。
+attach.DIR = tempfile.mkdtemp(prefix="attach-test-")   # 别往用户附件库里存图
 
 TMP_FLOW = "测试用临时流程"
 STEPS = [{"do": "note", "text": "面板测试用"}]

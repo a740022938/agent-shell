@@ -40,6 +40,15 @@ if (Test-Path -LiteralPath $flowsDir) {
         Select-Object -ExpandProperty Name)
 }
 
+# data\attachments 同理：测试截个图、存张图就落一张按哈希命名的孤儿，
+# 界面上的「没人认领」多半就是这么攒出来的。记名单，跑完只删新冒的。
+$attDir = Join-Path $root "data\attachments"
+$attBefore = @()
+if (Test-Path -LiteralPath $attDir) {
+    $attBefore = @(Get-ChildItem -LiteralPath $attDir -File -ErrorAction SilentlyContinue |
+        Select-Object -ExpandProperty Name)
+}
+
 $py = Join-Path $root "venv\Scripts\python.exe"
 if (-not (Test-Path $py)) {
     Write-Host "找不到 venv，先把环境装好：$py" -ForegroundColor Red
@@ -113,6 +122,15 @@ if ($tmpRoot -and (Test-Path -LiteralPath $tmpRoot)) {
 if (Test-Path -LiteralPath $flowsDir) {
     foreach ($f in @(Get-ChildItem -LiteralPath $flowsDir -File -ErrorAction SilentlyContinue)) {
         if ($flowsBefore -contains $f.Name) { continue }
+        Remove-Item -LiteralPath $f.FullName -Force -ErrorAction SilentlyContinue
+        if (-not (Test-Path -LiteralPath $f.FullName)) { $cleaned++ }
+    }
+}
+
+# 附件库里这一趟新冒出来的图也收掉（跑前就在的一张不碰）
+if (Test-Path -LiteralPath $attDir) {
+    foreach ($f in @(Get-ChildItem -LiteralPath $attDir -File -ErrorAction SilentlyContinue)) {
+        if ($attBefore -contains $f.Name) { continue }
         Remove-Item -LiteralPath $f.FullName -Force -ErrorAction SilentlyContinue
         if (-not (Test-Path -LiteralPath $f.FullName)) { $cleaned++ }
     }

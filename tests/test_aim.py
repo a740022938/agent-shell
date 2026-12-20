@@ -18,11 +18,16 @@ from __future__ import annotations
 import sys
 import time
 from pathlib import Path
+import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from core import desktop, flows                        # noqa: E402
+from core import attach                                 # noqa: E402
+
+# 截图 / 存图的测试要改道：不改的话每跑一次就往 data\attachments 落几张哈希命名的孤儿。
+attach.DIR = tempfile.mkdtemp(prefix="attach-test-")   # 别往用户附件库里存图
 
 BENCH = "瞄准测试台"
 BW, BH = 640, 430

@@ -9,14 +9,18 @@ from __future__ import annotations
 
 import re
 import sys
-import tempfile
 from pathlib import Path
+import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+from core import attach                                 # noqa: E402
 from core import ocr                                     # noqa: E402
 from core.readers import dispatch                        # noqa: E402
+
+# 截图 / 存图的测试要改道：不改的话每跑一次就往 data\attachments 落几张哈希命名的孤儿。
+attach.DIR = tempfile.mkdtemp(prefix="attach-test-")   # 别往用户附件库里存图
 
 FONT = r"C:\Windows\Fonts\msyh.ttc"
 SAMPLE_TEXT = ["啤酒花采收记录", "采收日期：九月十二日", "产量：四十五公斤"]
