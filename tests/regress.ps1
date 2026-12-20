@@ -31,6 +31,15 @@ if ($tmpRoot -and (Test-Path -LiteralPath $tmpRoot)) {
         Select-Object -ExpandProperty Name)
 }
 
+# data\flows 是用户自己的流程库（进了库的资产），测试写进去就是脏了两处：
+# 用户面板里多一条假流程、git status 里多一个 ??。所以也记名单，跑完只删新冒的。
+$flowsDir = Join-Path $root "data\flows"
+$flowsBefore = @()
+if (Test-Path -LiteralPath $flowsDir) {
+    $flowsBefore = @(Get-ChildItem -LiteralPath $flowsDir -File -ErrorAction SilentlyContinue |
+        Select-Object -ExpandProperty Name)
+}
+
 $py = Join-Path $root "venv\Scripts\python.exe"
 if (-not (Test-Path $py)) {
     Write-Host "找不到 venv，先把环境装好：$py" -ForegroundColor Red
@@ -97,6 +106,15 @@ if ($tmpRoot -and (Test-Path -LiteralPath $tmpRoot)) {
         if ($tempBefore -contains $it.Name) { continue }
         Remove-Item -LiteralPath $it.FullName -Recurse -Force -ErrorAction SilentlyContinue
         if (-not (Test-Path -LiteralPath $it.FullName)) { $cleaned++ }
+    }
+}
+
+# 流程库里这一趟新冒出来的 .json 也收掉（同名旧文件不动，那是用户自己的）
+if (Test-Path -LiteralPath $flowsDir) {
+    foreach ($f in @(Get-ChildItem -LiteralPath $flowsDir -File -ErrorAction SilentlyContinue)) {
+        if ($flowsBefore -contains $f.Name) { continue }
+        Remove-Item -LiteralPath $f.FullName -Force -ErrorAction SilentlyContinue
+        if (-not (Test-Path -LiteralPath $f.FullName)) { $cleaned++ }
     }
 }
 

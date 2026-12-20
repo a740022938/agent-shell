@@ -88,6 +88,14 @@ def main() -> int:
 
     app = QApplication.instance() or QApplication([])
 
+    # 先把流程目录挪到临时夹再动笔：下面「能存」那条会真的落一个 x.json，
+    # 落进 data\flows 就成了用户目录里的垃圾（跑完 git status 脏着，得手动删）。
+    tmp = Path(tempfile.mkdtemp(prefix="heal-test-"))
+    saved_dir = flows.DIR
+    flows.DIR = tmp
+    flows.clear_notes()
+    bench = None
+
     print("== 1. 校验层（不用窗口） ==")
     check("click_text 进了动作白名单", "click_text" in flows.ACTIONS)
     check("click_text 缺 text 被拦",
@@ -96,12 +104,6 @@ def main() -> int:
     check("click_text 有 window+text 能存",
           not raises(lambda: flows.save("x", [{"do": "click_text", "window": "记事本",
                                               "text": "保存"}]), ValueError))
-
-    tmp = Path(tempfile.mkdtemp(prefix="heal-test-"))
-    saved_dir = flows.DIR
-    flows.DIR = tmp
-    flows.clear_notes()
-    bench = None
 
     try:
         print("== 2. 越界：窗口变小了得说出来，别乱点 ==")

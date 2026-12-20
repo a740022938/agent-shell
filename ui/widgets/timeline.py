@@ -17,7 +17,7 @@ import time
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import (QBrush, QColor, QLinearGradient, QPainter,
                            QPainterPath, QPen)
-from PySide6.QtWidgets import (QLabel, QPushButton, QStyle, QStyleOptionButton,
+from PySide6.QtWidgets import (QLabel, QPushButton,
                                QVBoxLayout, QWidget)
 
 from core import toolnames

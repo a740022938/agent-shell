@@ -10,7 +10,6 @@ import itertools
 import os
 import subprocess
 import sys
-from pathlib import Path
 
 from ... import config
 from .. import registry

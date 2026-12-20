@@ -3,7 +3,6 @@
 `.lnk` 是二进制，`read_file` 直接读只有乱码。read_file 里已经会自动调解析，
 这个工具是给它一个明确的入口（模型看到一屏 .lnk 时，直接问「这些指向啥」）。
 """
-from pathlib import Path
 
 from ... import shortcut
 from ..registry import resolve, tool

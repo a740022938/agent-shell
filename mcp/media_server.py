@@ -23,7 +23,6 @@
 启动（agent-shell 的 config.json → mcp.servers.media）：
     E:\\AI\\工具箱Pro\\venv\\Scripts\\python.exe D:\\agent-shell\\mcp\\media_server.py
 """
-import importlib.util
 import json
 import os
 import re
