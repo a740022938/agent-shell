@@ -16,7 +16,7 @@ from PySide6.QtGui import (QImage, QKeySequence, QPixmap, QShortcut,
 from PySide6.QtWidgets import (
     QApplication, QComboBox, QDialog, QHBoxLayout, QLabel, QMainWindow,
     QMenu, QMessageBox, QPlainTextEdit, QPushButton, QScrollArea, QSplitter,
-    QVBoxLayout, QWidget,
+    QStackedWidget, QVBoxLayout, QWidget,
 )
 
 from core import (attach, config, context, discover, engine, events, flows,
@@ -34,6 +34,7 @@ from ui.sidebar import Sidebar
 from ui.srv_worker import SrvWorker
 from ui.widgets.chat_view import ChatView
 from ui.widgets.panel import Panel
+from ui.widgets.preview import PreviewPanel
 from ui.widgets.top_bar import TopBar
 from ui.worker import AgentWorker
 
@@ -181,6 +182,9 @@ class MainWindow(QMainWindow):
         self._health_probing = False
         self._last_call = None          # 云端灯只能说这个：(成没成, 几点, 为什么)
         self._last_error = ""
+        # 右栏这一轮归谁：False=系统可以自己切到预览；True=用户自己点了进度/关了预览，
+        # 这一轮不再抢他的视线。每问一句重置一次（见 _send_text）。
+        self._preview_pinned = False
 
         # 上次用的是哪个服务商/模型，一开机就把那档窗口套上（不然会退回全局值）
         _p = config.active(self.cfg)
@@ -611,12 +615,15 @@ class MainWindow(QMainWindow):
         # 将来代码/图片/视频要预览了再拖出来，不画"待放内容"的空框。
         split.setChildrenCollapsible(True)
         outer.addWidget(split, 1)
+        self.split = split
 
         split.addWidget(self._build_sidebar())
         split.addWidget(self._build_center())
         split.addWidget(self._build_panels())
 
-        split.setSizes([190, 700, 280])
+        # 右栏默认 380：一列中文放得下 20 来字，够说清「第 2 步 · 打包成…」，
+        # 也够放一张竖图的小样。宽度仍归鼠标（见上：能拖到 0）。
+        split.setSizes([190, 700, 380])
         split.setStretchFactor(0, 0)
         split.setStretchFactor(1, 1)
         split.setStretchFactor(2, 0)
@@ -624,9 +631,24 @@ class MainWindow(QMainWindow):
         # 底下一行小字：工作目录 · 权限 · 工具数，进度事件也写这儿。
         # 以前挂在 QStatusBar 上——那条东西不吃外面的 12px 边距，字从窗口最左边
         # 起笔，和上面的三栏错开一截，看着像忘了对齐。挪进同一个布局就齐了。
+        status_row = QWidget()
+        sl = QHBoxLayout(status_row)
+        sl.setContentsMargins(0, 0, 0, 0)
+        sl.setSpacing(8)
         self.status = QLabel("")
         self.status.setObjectName("statusText")
-        outer.addWidget(self.status)
+        sl.addWidget(self.status, 1)
+        # 角标：右栏被预览占着的时候，「进度」还剩这么一颗小方块在地上。
+        # 它同时是「进度没丢」的凭据和回进度的门——不然预览一开，人以为进度没了。
+        self.plan_badge = QPushButton("")
+        self.plan_badge.setObjectName("planBadge")
+        self.plan_badge.setCursor(Qt.PointingHandCursor)
+        self.plan_badge.setFixedHeight(20)
+        self.plan_badge.setToolTip("回到进度（计划 / 任务 / 流程）")
+        self.plan_badge.clicked.connect(lambda: self._show_progress())
+        self.plan_badge.hide()
+        sl.addWidget(self.plan_badge, 0, Qt.AlignRight)
+        outer.addWidget(status_row)
 
         self.chat.render_history(self.agent.session.messages)
         self._refresh_sidebar()
@@ -652,6 +674,7 @@ class MainWindow(QMainWindow):
         self.chat.retry_requested.connect(self._retry)
         self.chat.edit_requested.connect(self._edit)
         self.chat.files_dropped.connect(self._on_files_dropped)
+        self.chat.preview_requested.connect(self._preview_artifact)
         self.chat.answer_ready.connect(self._on_answer)
         cv.addWidget(self.chat, 1)
 
@@ -1031,6 +1054,7 @@ class MainWindow(QMainWindow):
         #    等于让用户在两个都关着的盒子里找同一件事。
         self.plan = PlanPanel()
         self.plan.changed.connect(self._fit_plan_view)
+        self.plan.changed.connect(self._sync_plan_badge)
         self.plan_view = _FitScroll()
         self.plan_view.resized.connect(self._fit_plan_view)
         self.plan_view.setWidgetResizable(True)
@@ -1056,9 +1080,18 @@ class MainWindow(QMainWindow):
         pv.addWidget(self.task_view, 1)
         self.progress_panel = Panel("进度", self.progress_box, expanded=True)
 
-        # 右栏只剩一块：进度。工具流水并回对话里那条时间线了（第七十四刀）——
-        # 同一件事在两个地方说，除了多一处会看漏，没有好处。
-        rv.addWidget(self.progress_panel, 1)
+        # 右栏一场两用（第七十七刀）：
+        #   平时  —— 进度（计划 + 任务 + 流程），地标在这儿，用户认这个位置
+        #   出制品 —— 换成预览：点对话里哪张卡就看哪张，✕ 回进度
+        # 为什么不两栏并排：右栏本来就只有 380px，竖着再切一半，图和字都看不清；
+        # 而且「正在排队干活」和「这件东西长什么样」从来不是同时要看的两件事。
+        self.preview = PreviewPanel()
+        self.preview.closed.connect(self._show_progress)
+
+        self.right_stack = QStackedWidget()
+        self.right_stack.addWidget(self.progress_panel)
+        self.right_stack.addWidget(self.preview)
+        rv.addWidget(self.right_stack, 1)
 
         # ② 运行信息：退休。Token / 上下文 / 工具数属于「要查才查」的东西，
         #    不值得常驻一列——真正随时要看的（模型、能不能用）已经在顶栏了。
@@ -1069,6 +1102,56 @@ class MainWindow(QMainWindow):
 
         self._fit_plan_view()
         return right
+
+    # ---------- 右栏：一场两用（进度 ⇄ 预览） ----------
+
+    def _sync_plan_badge(self) -> None:
+        """角标上的数是计划进度：`▤ 1/3`。
+
+        为什么还带数：预览占着右栏时，人只想知道「活儿没停吧」——
+        一个数字就答了，点开才是细节。
+        """
+        p = self.plan.progress_text()
+        self.plan_badge.setText(f"▤ {p}" if p else "")
+        self.plan_badge.setVisible(bool(p))
+
+    def _show_progress(self, manual: bool = True) -> None:
+        """右栏切回进度。manual=用户自己点的（角标 / ✕）。"""
+        self.right_stack.setCurrentWidget(self.progress_panel)
+        if manual:
+            # 他明说了要看进度，这一轮后面的产物就别再把画面抢走
+            self._preview_pinned = True
+
+    def _preview_artifact(self, path: str, name: str = "", size: int = 0,
+                          kind: str = "", auto: bool = False) -> None:
+        """把一件东西放进右栏主位。
+
+        auto=True 表示是系统自己切的（工具刚出了个文件），这时要尊重两件事：
+        他这一轮手动切回过进度（不再抢）、以及右栏被拖成 0 宽（得先给它让出地儿）。
+        """
+        if not path:
+            return
+        if auto and self._preview_pinned:
+            return
+        self.preview.show_artifact(path, name, int(size or 0), kind)
+        self.right_stack.setCurrentWidget(self.preview)
+        if auto:
+            self._widen_right()
+
+    def _widen_right(self) -> None:
+        """右栏被拖没了的时候，出制品要能自己长回来——否则预览开了也看不见。
+
+        只补到 380（默认宽），不多占：他之前拖窄是有理由的。
+        """
+        try:
+            sizes = self.split.sizes()
+        except RuntimeError:
+            return
+        if len(sizes) < 3 or sizes[2] >= 200:
+            return
+        sizes[2] = 380
+        sizes[1] = max(320, sizes[1] - 380)
+        self.split.setSizes(sizes)
 
     def _fit_plan_view(self) -> None:
         """计划这块收到刚好放得下：短计划不留一屏空白，长计划封顶 150 自己滚。
@@ -1299,7 +1382,19 @@ class MainWindow(QMainWindow):
         self.chat.reset()
         self.plan.clear()
         self.progress_panel.set_badge("")
+        self._reset_preview()
         self._ctx = {}
+
+    def _reset_preview(self) -> None:
+        """右栏回默认态：显示进度、预览清空、这一轮的让位记录也归零。
+
+        会话换了就得清预览：右栏挂着的还是上一场对话的文件，看着像它属于这一场。
+        """
+        self.preview.path = ""
+        self.preview.title.setText("")
+        self.preview.info.setText("")
+        self._preview_pinned = False
+        self._show_progress(manual=False)
 
     def _save_session(self) -> None:
         s = self.agent.session
@@ -1352,6 +1447,7 @@ class MainWindow(QMainWindow):
         self.chat.render_history(s.messages)
         self.plan.clear()
         self.progress_panel.set_badge("")
+        self._reset_preview()
         self._ctx = {}
         self._refresh_sidebar()
         self._refresh_status()
@@ -1431,6 +1527,8 @@ class MainWindow(QMainWindow):
     def _send_text(self, text: str, images: list = None) -> None:
         self.chat.append_user(text, images)
 
+        # 新一轮开始：右栏的让位重新交给系统决定（上一轮他手动回进度的记性到此为止）
+        self._preview_pinned = False
         self.agent.add_user(text, images)
         self._save_session()        # 先落盘，模型那边挂了提问也不丢
         self._spawn_worker()
@@ -1713,6 +1811,11 @@ class MainWindow(QMainWindow):
             self.chat.append_artifact(ev.get("path", ""), ev.get("name", ""),
                                       int(ev.get("size") or 0),
                                       ev.get("kind", ""))
+            # 顺手在右栏放大（第七十七刀）。这是「让位」的全部含义：
+            # 干活的时候右栏是进度；一旦真出了东西，进度收进角标，画面给它。
+            self._preview_artifact(ev.get("path", ""), ev.get("name", ""),
+                                   int(ev.get("size") or 0),
+                                   ev.get("kind", ""), auto=True)
         elif t == events.DONE:
             self.chat.close_message()
             self.chat.finish_questions()

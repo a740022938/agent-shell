@@ -107,7 +107,33 @@ w.progress_panel.set_badge("1/3")
 
 w.show()
 
-out = ROOT / (f"shot-{forced}.png" if forced else "shot.png")
+# ---------- 出制品那一屏（--art）----------
+# 拍的是「让位」之后的样子：右栏是预览，进度收成底行那颗 `▤ 1/3`。
+# 图现造一张（磁盘上不落真文件，会话也不动），只是为了验版面，不是作品。
+if "--art" in sys.argv:
+    import tempfile
+
+    from PySide6.QtGui import QColor, QPainter, QPixmap
+
+    tmp = Path(tempfile.mkdtemp(prefix="shot-art-")) / "封面-1221-2215.png"
+    pm = QPixmap(900, 560)
+    pm.fill(QColor("#16233c"))
+    pt = QPainter(pm)
+    pt.fillRect(0, 360, 900, 200, QColor("#0c1526"))
+    pt.setBrush(QColor("#3f6fd8"))
+    pt.setPen(QColor("#7ea6ff"))
+    pt.drawEllipse(110, 70, 250, 250)
+    pt.setPen(QColor("#5c7ba8"))
+    for i in range(6):
+        pt.drawLine(480, 150 + i * 30, 820 - i * 26, 150 + i * 30)
+    pt.end()
+    pm.save(str(tmp))
+    w._preview_artifact(str(tmp), "封面-1221-2215.png",
+                        tmp.stat().st_size, "image", auto=True)
+
+out = ROOT / (f"shot-art-{forced}.png" if ("--art" in sys.argv and forced)
+              else "shot-art.png" if "--art" in sys.argv
+              else f"shot-{forced}.png" if forced else "shot.png")
 def snap() -> None:
     """对准这一轮的顶：思考块 + 整条时间线（含展开的入参和返回）+ 正文。
 

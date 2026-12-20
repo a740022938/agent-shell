@@ -554,12 +554,22 @@ class ArtifactCard(QWidget):
     为什么按类型分档：一张写着「配音-1217-1830.wav · 320 KB」的卡，对音频来说
     等于什么都没说——人想知道的是「念成什么样」。缩略图和播放条不是装饰，
     是「让你当场判断这东西要不要留」。
+
+    点法（第七十七刀改的）：
+      单击 —— 右栏放大看（预览面板），不离开这一屏
+      双击 —— 直接用系统程序打开。**留着这条快速路**：想听想播的时候，
+              先去右栏再点「打开」是两步，双击是一步
+    以前单击就是开系统程序，一碰就弹窗，反而不好挑——挑的时候不该有窗口跳出来。
     """
+
+    preview_requested = Signal(str, str, int, str)   # path, name, size, kind
 
     def __init__(self, path: str, name: str = "", size: int = 0,
                  kind: str = "", parent=None):
         super().__init__(parent)
         self.path = path
+        self._name = name or ""
+        self._size = int(size or 0)
         self.kind = kind or artifacts.kind_of(path)
         self._player = None
         self._out = None
@@ -645,8 +655,7 @@ class ArtifactCard(QWidget):
         v.addWidget(self._where())
 
     def _build_audio(self, name: str, size: int) -> None:
-        # 音频卡整体不"点击打开"：里面有播放条和进度，误点在进度上很正常
-        self.setCursor(Qt.ArrowCursor)
+        # 卡里那颗 ▶ 管试听，整卡单击管右栏预览；进度条自己吃鼠标，互不打扰
         row = QHBoxLayout(self)
         row.setContentsMargins(10, 8, 12, 8)
         row.setSpacing(10)
@@ -698,7 +707,7 @@ class ArtifactCard(QWidget):
         col.setContentsMargins(0, 0, 0, 0)
         col.setSpacing(2)
         col.addLayout(self._title_row(name, size))
-        hint = QLabel("点一下用系统播放器打开", self)
+        hint = QLabel("点开在右栏看，双击用系统播放器打开", self)
         hint.setObjectName("artifactMeta")
         col.addWidget(hint)
         col.addWidget(self._where())
@@ -768,14 +777,16 @@ class ArtifactCard(QWidget):
         QDesktopServices.openUrl(QUrl.fromLocalFile(self.path))
 
     def mousePressEvent(self, event) -> None:
-        # 音频卡不整卡点开：里面的进度条要能正常拖
-        if event.button() == Qt.LeftButton and self.kind != "audio":
-            self.open()
+        # 单击只往右栏送，不弹窗。音频卡也一样：整卡点开在右栏看名字/路径/另存，
+        # 播放仍归里面那颗 ▶（按钮自己吃点击，走不到这儿）。
+        if event.button() == Qt.LeftButton:
+            self.preview_requested.emit(self.path, self._name, self._size,
+                                        self.kind)
         super().mousePressEvent(event)
 
     def mouseDoubleClickEvent(self, event) -> None:
-        if event.button() == Qt.LeftButton and self.kind == "audio":
-            self.open()
+        if event.button() == Qt.LeftButton:
+            self.open()                      # 快速路：直接拿系统程序开
         super().mouseDoubleClickEvent(event)
 
 
@@ -784,6 +795,7 @@ class ChatView(QScrollArea):
     edit_requested = Signal(str)
     files_dropped = Signal(list)      # 拖进来的本地路径
     answer_ready = Signal(str, list)  # 用户在提问卡片上选完了：call_id, picks
+    preview_requested = Signal(str, str, int, str)   # 有人点了产物卡：path, name, size, kind
 
     # 正文列的最大宽度。900 换算下来一行中文四十来字，
     # 正好是"眼睛一跳到行尾、不用回头找"的长度。窗口再宽也不拉长。
@@ -985,6 +997,7 @@ class ChatView(QScrollArea):
             return
         self._artifacts.add(path)
         card = ArtifactCard(path, name, size, kind)
+        card.preview_requested.connect(self.preview_requested)
         self._finish()          # 收口，顺手把这条回复记进 _round_bot
         if self._round_bot is not None:
             self._round_bot.add_footer(card)

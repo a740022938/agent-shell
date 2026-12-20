@@ -228,6 +228,31 @@ QSlider#artBar::handle:horizontal {{ width:9px; margin:-3px 0; border-radius:5px
 QSlider#artBar::handle:horizontal:hover {{ background:{c['accent']}; }}
 QLabel#artCover {{ background:#0d0d0f; color:#ffffff; border:1px solid {c['border']};
                   border-radius:6px; font-size:18px; }}
+/* 右栏预览（第七十七刀）：一件东西的主位，样式跟着面板走，不再套一层白盒 */
+/* 预览那块跟面板长一个样：右栏换页时不该从「有框的卡」变成「一片裸底」 */
+QWidget#previewPane {{ background:{c['panel']}; border:1px solid {c['border']};
+                       border-radius:8px; }}
+QLabel#previewTitle {{ font-size:13px; font-weight:600; }}
+QPushButton#previewClose {{ background:transparent; border:none; color:{c['muted']};
+                            font-size:12px; padding:0; border-radius:5px; }}
+QPushButton#previewClose:hover {{ background:{c['ghost_bg']}; color:{c['fg']}; }}
+/* 音频/视频/压缩包这类只给一个「大字徽标」，按类型写汉字（图/音/影/文/件） */
+QLabel#previewBadge {{ background:{c['card_bg']}; border:1px solid {c['border']};
+                       border-radius:10px; color:{c['ghost_fg']}; font-size:40px;
+                       font-weight:600; }}
+QLabel#previewInfo {{ color:{c['muted']}; font-size:11px; }}
+QPlainTextEdit#previewText {{ background:{c['input_bg']}; color:{c['fg']};
+                              font-size:12px; border:1px solid {c['border']};
+                              border-radius:6px; padding:6px; }}
+QPushButton#previewBtn {{ background:{c['ghost_bg']}; border:1px solid {c['border']};
+                          border-radius:5px; color:{c['fg']}; font-size:12px;
+                          padding:0 10px; }}
+QPushButton#previewBtn:hover {{ border-color:{c['accent']}; color:{c['accent']}; }}
+/* 底行那颗角标：预览占着右栏时，进度就剩这么一块地儿 */
+QPushButton#planBadge {{ background:{c['ghost_bg']}; border:1px solid {c['border']};
+                         border-radius:5px; color:{c['muted']}; font-size:11px;
+                         padding:0 8px; }}
+QPushButton#planBadge:hover {{ color:{c['accent']}; border-color:{c['accent']}; }}
 QLabel#notice {{ color:{c['err']}; font-size:13px; padding:2px; }}
 QLabel#noticeOk {{ color:{c['fg']}; font-size:13px; padding:2px;
                    border-left:2px solid {c['accent']}; padding-left:8px; }}

@@ -169,8 +169,9 @@ def main() -> None:
     ok(cv._mmss(187000) == "3:07", f"187 秒 → {cv._mmss(187000)!r}")
     ok(cv._mmss(0) == "0:00" and cv._mmss(-5) == "0:00", "负数不炸")
 
-    print("\n[7b] 音频卡不整卡点开：里面要能拖进度")
+    print("\n[7b] 点法：单击送右栏预览，双击才拉系统程序（第七十七刀改的）")
     opened = []
+    previews = []
 
     class FakeDesktop:
         @staticmethod
@@ -190,14 +191,18 @@ def main() -> None:
                              Qt.LeftButton, Qt.NoModifier)
             (widget.mouseDoubleClickEvent if dbl else widget.mousePressEvent)(ev)
 
+        c.preview_requested.connect(lambda p, n, s, k: previews.append(p))
         click(c)
-        ok(opened == [], "单击音频卡不打开（会误触进度条）")
+        ok(opened == [], "单击音频卡不弹窗（要挑，窗一弹就没法挑了）")
+        ok(previews == [c.path], "单击把这张送进右栏")
         click(c, dbl=True)
         ok(len(opened) == 1, "双击才开系统播放器")
 
         plain = ArtifactCard(str(Path(__file__)), "test_artmedia.py", 0)
         click(plain)
-        ok(len(opened) == 2, "普通卡还是单击就开，跟以前一样")
+        ok(len(opened) == 1, "普通卡单击也不弹窗了")
+        click(plain, dbl=True)
+        ok(len(opened) == 2, "普通卡双击照样一步打开")
     finally:
         cv.QDesktopServices = real
 

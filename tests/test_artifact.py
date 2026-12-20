@@ -142,7 +142,12 @@ def main() -> None:
             self.calls.append((p, n, s, k))
 
     class FakeWin:
-        pass
+        def __init__(self):
+            # 第七十七刀起，出产物还要往右栏主位送一件（让位预览）
+            self.previewed = []
+
+        def _preview_artifact(self, p, n="", s=0, k="", auto=False):
+            self.previewed.append((p, n, s, k, auto))
 
     w = FakeWin()
     w.chat = Recorder()
@@ -150,10 +155,14 @@ def main() -> None:
                              "name": "a.md", "size": 12, "kind": "file"})
     ok(w.chat.calls == [("C:/a.md", "a.md", 12, "file")],
        f"四件事原样传下去，实际 {w.chat.calls}")
+    ok(w.previewed == [("C:/a.md", "a.md", 12, "file", True)],
+       f"同一件也进了右栏预览，且是「自动让位」那一档，实际 {w.previewed}")
 
     w.chat.calls.clear()
+    w.previewed.clear()
     MainWindow._on_event(w, {"type": events.ARTIFACT, "path": "C:/b.txt"})
     ok(w.chat.calls == [("C:/b.txt", "", 0, "")], "缺字段也接得住（空名、0 字节，不炸）")
+    ok(w.previewed == [("C:/b.txt", "", 0, "", True)], "预览那一头同样接得住空字段")
 
     print("\n[6] 同一个文件只出一张卡")
     chat = ChatView()

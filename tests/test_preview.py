@@ -1,0 +1,203 @@
+"""右栏预览 + 「进度让位」（第七十七刀）。
+
+用户口径：
+- 「右边可以默认宽度也可以鼠标自由大小」——能拖，默认 380，不做 0 宽一开局
+- 「视频，图片，音频。文件等等，可以暂时用电脑自带的打开」——不内嵌播放器
+- 「生文件的时候，让他自动最小化，放在角落，点击再展开」——进度收成角标，点回进度
+
+这里盯四件事：
+1. 三种长相各自到位（图给图、文本给字、其余给徽标+「用系统打开」），且互不重叠
+2. 另存为：真复制一份出去，返回落点
+3. 产物卡：单击只送预览（不弹窗），双击才开系统程序
+4. 主窗口：出产物 → 右栏换预览、底行出角标 `▤ 1/3`；点角标/✕ → 回进度；
+   用户手动回进度后，这一轮后面的产物不再抢画面；下一条消息重新放行
+
+跑法：venv\\Scripts\\python.exe tests\\test_preview.py
+"""
+from __future__ import annotations
+
+import os
+import sys
+import tempfile
+from pathlib import Path
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")      # 不弹窗
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+from PySide6.QtCore import Qt                                    # noqa: E402
+from PySide6.QtGui import QColor, QPainter, QPixmap              # noqa: E402
+from PySide6.QtTest import QTest                                 # noqa: E402
+from PySide6.QtWidgets import QApplication                       # noqa: E402
+
+from ui.widgets.chat_view import ArtifactCard                    # noqa: E402
+from ui.widgets.preview import PreviewPanel                      # noqa: E402
+
+app = QApplication.instance() or QApplication([])
+
+PASS = FAIL = 0
+
+
+def ok(cond, what: str) -> None:
+    global PASS, FAIL
+    if cond:
+        PASS += 1
+        print(f"  ok   {what}")
+    else:
+        FAIL += 1
+        print(f"  FAIL {what}")
+
+
+tmp = Path(tempfile.mkdtemp(prefix="preview-test-"))
+
+
+def make_image(name: str = "样图.png", w: int = 640, h: int = 400) -> Path:
+    pm = QPixmap(w, h)
+    pm.fill(QColor("#3366cc"))
+    p = QPainter(pm)
+    p.fillRect(0, 0, w // 2, h // 2, QColor("#cc3366"))
+    p.end()
+    f = tmp / name
+    pm.save(str(f))
+    return f
+
+
+print("\n[1] 图片：主位放图，别的都不占地方")
+img = make_image()
+pv = PreviewPanel()
+pv.resize(380, 600)
+pv.show_artifact(str(img), "样图.png", img.stat().st_size, "image")
+app.processEvents()
+ok(pv.kind == "image", "按后缀认成图")
+ok(not pv.image.isHidden() and pv.image.pixmap() is not None
+   and not pv.image.pixmap().isNull(), "图真画上去了")
+ok(pv.badge.isHidden() and pv.text.isHidden(), "徽标和文本框都收着（主位只有一个）")
+ok(pv.hint.isHidden(), "没有多余提示语")
+ok("640×400" in pv.info.text(), f"信息行报了原尺寸：{pv.info.text()}")
+ok(str(img) in pv.info.text(), "路径也在，找文件不用猜")
+ok(pv.title.text() == "样图.png", "标题是文件名")
+
+print("\n[2] 文本/代码：直接给字，不为一行字去开记事本")
+md = tmp / "说明.md"
+md.write_text("# 标题\n\n正文一行\n", encoding="utf-8")
+pv.show_artifact(str(md), "说明.md", md.stat().st_size, "")
+app.processEvents()
+ok(not pv.text.isHidden(), "文本框顶上来")
+ok("正文一行" in pv.text.toPlainText(), "内容是原样的")
+ok(pv.image.isHidden() and pv.badge.isHidden(), "图和徽标让位")
+ok(pv.text.isReadOnly(), "只读——预览不是编辑器")
+
+print("\n[3] 视频/音频/压缩包：不装作能预览")
+mp4 = tmp / "成片.mp4"
+mp4.write_bytes(b"\x00" * 2048)
+pv.show_artifact(str(mp4), "成片.mp4", 2048, "")
+app.processEvents()
+ok(pv.badge.text() == "影", f"视频给「影」徽标（实为 {pv.badge.text()}）")
+ok(not pv.hint.isHidden() and "系统程序" in pv.hint.text(),
+   "明说要靠系统程序打开，不假装这里能播")
+zipf = tmp / "包.zip"
+zipf.write_bytes(b"PK\x03\x04" + b"\x00" * 512)
+pv.show_artifact(str(zipf), "包.zip", zipf.stat().st_size, "")
+app.processEvents()
+ok(pv.badge.text() == "件", "压缩包给「件」")
+ok("不装作能预览" in pv.hint.text(), "话说在前面")
+
+print("\n[4] 另存为：真复制一份出去，落点由调用方给")
+target = tmp / "另存-副本.md"
+pv.show_artifact(str(md), "说明.md", md.stat().st_size, "")
+got = pv.save_as(str(target))
+ok(got == str(target), f"返回落点 {got}")
+ok(target.is_file() and target.read_text("utf-8") == md.read_text("utf-8"),
+   "内容一字不差")
+ok(md.is_file(), "原件还在（另存不是搬家）")
+
+print("\n[5] Esc 收起来；空路径不折腾")
+seen = {"n": 0}
+pv.closed.connect(lambda: seen.__setitem__("n", seen["n"] + 1))
+pv.show()
+pv.setFocus()
+QTest.keyClick(pv, Qt.Key_Escape)
+app.processEvents()
+ok(seen["n"] == 1, "Esc 发一次 closed")
+pv2 = PreviewPanel()
+ok(pv2.save_as(str(tmp / "x")) == "", "没装东西时不另存、不报错")
+
+print("\n[6] 产物卡：单击送预览，双击开系统程序")
+card = ArtifactCard(str(img), "样图.png", img.stat().st_size, "image")
+calls = []
+card.preview_requested.connect(lambda p, n, s, k: calls.append((p, n, s, k)))
+opened = []
+card.open = lambda: opened.append(1)
+QTest.mouseClick(card, Qt.LeftButton)
+app.processEvents()
+ok(len(calls) == 1 and calls[0][0] == str(img), "单击把路径送出去了")
+ok(calls[0][3] == "image" and calls[0][2] == img.stat().st_size, "名字/大小/档位一起带上")
+ok(not opened, "单击**不**弹窗——挑的时候不该有窗口跳出来")
+QTest.mouseDClick(card, Qt.LeftButton)
+app.processEvents()
+ok(len(opened) == 1, "双击才用系统程序打开（快速路留着）")
+
+print("\n[7] 主窗口：出产物 → 右栏换预览、底行出角标")
+from ui.main_window import MainWindow                            # noqa: E402
+from core import events                                          # noqa: E402
+
+w = MainWindow()
+w.resize(1280, 900)
+w.show()
+app.processEvents()
+
+ok(w.right_stack.currentWidget() is w.progress_panel, "开机时右栏是进度")
+ok(w.plan_badge.isHidden(), "没计划时不出角标（空的数字没意义）")
+
+w.plan.set_steps([{"text": "第一步", "state": "doing"},
+                  {"text": "第二步", "state": "todo"},
+                  {"text": "第三步", "state": "todo"}], "0/3")
+app.processEvents()
+ok(not w.plan_badge.isHidden() and w.plan_badge.text() == "▤ 0/3",
+   f"有步骤就有角标：{w.plan_badge.text()}")
+
+w._on_event({"type": events.ARTIFACT, "path": str(img), "name": "样图.png",
+             "size": img.stat().st_size, "kind": "image"})
+app.processEvents()
+ok(w.right_stack.currentWidget() is w.preview, "出产物 → 右栏自动让给预览")
+ok(w.preview.path == str(img), "预览里的就是这件")
+ok(w.split.sizes()[2] >= 200, "右栏有宽度（默认/自动补宽都算）")
+
+print("\n[8] 点角标 / ✕ → 回进度；这一轮不再被抢")
+QTest.mouseClick(w.plan_badge, Qt.LeftButton)
+app.processEvents()
+ok(w.right_stack.currentWidget() is w.progress_panel, "点角标回到进度")
+ok(w._preview_pinned, "记住了：这一轮他自己选的进度")
+
+w._on_event({"type": events.ARTIFACT, "path": str(md), "name": "说明.md",
+             "size": md.stat().st_size, "kind": ""})
+app.processEvents()
+ok(w.right_stack.currentWidget() is w.progress_panel,
+   "同一轮又来一件：画面不抢，只当没发生（进度还在这儿）")
+
+w._preview_pinned = False        # 等同下一条消息开始（_send_text 里就干这个）
+w.preview.closed.emit()
+app.processEvents()
+ok(w.right_stack.currentWidget() is w.progress_panel, "✕ 也回进度")
+ok(w._preview_pinned, "✕ 同样算「这一轮别再抢」")
+
+print("\n[9] 右栏被拖成 0 时，产物来了要能自己长回来")
+w._preview_pinned = False
+w.split.setSizes([190, 1090, 0])
+app.processEvents()
+w._on_event({"type": events.ARTIFACT, "path": str(img), "name": "样图.png",
+             "size": img.stat().st_size, "kind": "image"})
+app.processEvents()
+ok(w.split.sizes()[2] >= 200, f"自动补宽到 {w.split.sizes()[2]}")
+ok(w.right_stack.currentWidget() is w.preview, "而且真停在预览上")
+
+print("\n[10] 换会话：预览清干净，右栏回进度")
+w._reset_preview()
+app.processEvents()
+ok(w.preview.path == "" and w.preview.info.text() == "", "上一场的文件不留在右栏")
+ok(w.right_stack.currentWidget() is w.progress_panel, "右栏回默认态")
+ok(not w._preview_pinned, "让位记录也归零")
+
+print(f"\n{'=' * 46}\n通过 {PASS} / 失败 {FAIL}\n{'=' * 46}")
+sys.exit(1 if FAIL else 0)
