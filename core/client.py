@@ -59,6 +59,7 @@ class LLMClient:
         """
         from . import attach
         from . import config as cfgmod
+        from . import engine
 
         p = cfgmod.active(self.cfg)
         messages = attach.expand(messages)      # att:// → data URI，最后一刻才读盘
@@ -76,8 +77,18 @@ class LLMClient:
             "stream": True,
             "stream_options": {"include_usage": True},
         }
-        if thinking is not None and p.get("thinking"):
-            payload["thinking"] = {"type": "enabled" if thinking else "disabled"}
+        # 思考开关：两家走的路完全不同，实测过的（b13171 + Qwen4-35B-A3B）：
+        #   DeepSeek 一系认 OpenAI 的 {"thinking":{"type":...}}
+        #   llama.cpp 不认这个字段（发了等于没发），只认模板变量
+        #       {"chat_template_kwargs":{"enable_thinking":true/false}}
+        # 判据是"这家归不归本机管"，不是猜：本机的引擎就那一个，参数就那一套。
+        # 以前这里写的是 `and p.get("thinking")`，本地档 thinking=False 直接把整段
+        # 跳过了——开关点了没反应，就是这一行。
+        if thinking is not None:
+            if engine.managed(self.cfg, p["name"]):
+                payload["chat_template_kwargs"] = {"enable_thinking": bool(thinking)}
+            elif p.get("thinking"):
+                payload["thinking"] = {"type": "enabled" if thinking else "disabled"}
         if tool_schemas:
             payload["tools"] = tool_schemas
             payload["tool_choice"] = "auto"
@@ -125,13 +136,17 @@ class LLMClient:
             except urllib.error.HTTPError as e:
                 body = e.read().decode("utf-8", "replace")
                 low = body.lower()
-                # 逐个降级：不认 stream_options 的老服务、不认 thinking 的服务
+                # 逐个降级：不认 stream_options 的老服务、不认思考参数的服务
                 if e.code == 400 and "stream_option" in low:
                     payload.pop("stream_options", None)
                 if e.code == 400 and "thinking" in low and "thinking" in payload:
                     payload.pop("thinking", None)
+                if (e.code == 400 and "chat_template" in low
+                        and "chat_template_kwargs" in payload):
+                    payload.pop("chat_template_kwargs", None)
                 if e.code == 400 and ("stream_options" in payload
-                                      or "thinking" in payload):
+                                      or "thinking" in payload
+                                      or "chat_template_kwargs" in payload):
                     resp = post(payload)
                 else:
                     raise explain(e, body) from None

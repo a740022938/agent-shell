@@ -838,14 +838,20 @@ class MainWindow(QMainWindow):
         self.cfg.setdefault("ui", {})["thinking"] = v
         config.save(self.cfg)
         self.agent.cfg = self.cfg
-        if key != "off" and not self._active().get("thinking"):
-            self._note(f"{self._active()['label']} 不认思考参数，这一档对它无效")
+        act = self._active()
+        # 本机引擎走模板变量（chat_template_kwargs），是认这个开关的；
+        # 云端要看服务商自己支不支持（DeepSeek 一系认 thinking 字段）。
+        supported = self._is_local(act) or bool(act.get("thinking"))
+        if not supported:
+            self._note(f"{act['label']} 不认思考开关，这一档对它无效")
         elif key == "auto":
             self._note("思考交给模型自己决定")
         elif key == "on":
             self._note("思考开 · 推理过程显示在回复上方")
         else:
-            self._clear_note()
+            # 「关」以前是直接清空提示，等于什么都没说。
+            # 而这条恰恰最需要回执：用户点完要确认一下它真的关了。
+            self._note("思考关 · 直接给结论")
 
     def _pick_model(self, name: str) -> None:
         """只换模型名，不动进程——换完立刻生效。"""

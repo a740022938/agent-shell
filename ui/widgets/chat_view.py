@@ -402,6 +402,15 @@ class BotRow(QWidget):
         """流式还在写的时候先别露操作行，写完再给。"""
         self._bar.setVisible(on)
 
+    def body_empty_hide(self) -> None:
+        """这一轮模型一个字正文都没说（只调了工具，或者被步数上限截断）。
+
+        以前这种时候正文区会留一个 16px 的空块：上面是工具流水、下面是计费行，
+        中间夹一条空白，看着像两行字叠在一起。没内容就不该占位。
+        """
+        if not (self.body._md or "").strip():
+            self.body.hide()
+
     def add_footer(self, widget) -> None:
         """往「正文」和「操作行」之间塞东西——产物卡走这儿。
 
@@ -900,6 +909,7 @@ class ChatView(QScrollArea):
             self._bot.finish_reasoning()
             self._bot.timeline.close_run()      # 这一轮的工具流水定稿并收起
             self._bot.body.set_md(self._bot.body._md, theme.colors())
+            self._bot.body_empty_hide()         # 一个字都没说就别留个空块
             self._bot.show_actions(True)
             # 记下这一轮的回复：产物卡可能有好几张，第一张收口之后还得插回同一个地方，
             # 否则后面几张会掉到按钮下面，看着像按钮的附属品

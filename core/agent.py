@@ -466,6 +466,7 @@ class Agent:
 
         treg.ASK_HANDLER = self._ask_user
         treg.PROGRESS = self._on_progress
+        said = ""                        # 最后一次模型说的正文，收尾时要看它有没有
         try:
             for step in range(step0 + 1, max_steps + 1):
                 if self._stop:
@@ -503,6 +504,8 @@ class Agent:
                     log(f"模型错误：{e}")
                     self.emit({"type": events.ERROR, "message": str(e)})
                     return
+
+                said = text or ""
 
                 if not calls:
                     # 它准备收尾。先核一遍这轮落盘的东西——不核上就不让它收工，
@@ -552,6 +555,14 @@ class Agent:
                     # 每跑完一个工具就记一笔：正好在这儿被拔电，回来还能接着走
                     self._save(step, max_steps, turn)
 
+            # 跑到上限还没收尾。以前只写状态栏一句话，对话里是一片空白——
+            # 上面一串工具流水、下面一行计费，中间什么都没有，看着像两行叠在一起。
+            # 这里补一句说清楚：为什么停、停在哪、下一步能怎么办。
+            if not said.strip():
+                self.emit({"type": events.DELTA, "text": (
+                    f"\n\n> 已经跑满 {max_steps} 步，还没到收尾，这一轮停在这里。\n"
+                    f"> 可以让我接着跑（说一句「继续」就行），"
+                    f"或者把这件事拆成两件小事，一件一件来。")})
             self._finish(f"已达步数上限 {max_steps}，停在这里")
         finally:
             treg.ASK_HANDLER = None         # 线程收工，别留悬挂的回调
