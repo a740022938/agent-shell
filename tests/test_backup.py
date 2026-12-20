@@ -73,7 +73,11 @@ def main():
     ok = all(checks)
     print(f"\n备份测试 {sum(checks)}/{len(checks)}:", "通过" if ok else "失败")
 
-    shutil.rmtree(work, ignore_errors=True)   # 清掉测试目录，备份留着供查看
+    # 两个沙盒都清掉。以前只删 work、把 bak 留着「供查看」——可没人真去查看，
+    # 每跑一次回归就往用户的 data 里多三个时间戳目录，跑几十次就是上百个，
+    # 还被 .gitignore 盖着，git status 里根本看不见。要查就跑 -Only backup 再跑一次。
+    shutil.rmtree(work, ignore_errors=True)
+    shutil.rmtree(bak, ignore_errors=True)
     return 0 if ok else 1
 
 
