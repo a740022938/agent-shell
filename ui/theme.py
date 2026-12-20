@@ -131,6 +131,9 @@ QLabel#sideTitle {{ color:{c['muted']}; font-size:12px; font-weight:600;
 QLabel#panelArrow {{ color:{c['muted']}; font-size:11px; }}
 QLabel#panelBadge {{ color:{c['muted']}; font-size:11px; }}
 QLabel#muted {{ color:{c['muted']}; font-size:12px; }}
+/* 插头页那盏灯：背后那个服务在不在（只对配了 health 的插头出现） */
+QLabel#healthOn {{ color:{c['ok']}; font-size:12px; }}
+QLabel#healthOff {{ color:{c['muted']}; font-size:12px; }}
 QLabel#groupTitle {{ color:{c['muted']}; font-size:11px; font-weight:600;
                     padding:8px 0 1px 2px; }}
 QLabel#toolsSummary {{ color:{c['muted']}; font-size:11px; padding:2px 2px 4px 2px; }}

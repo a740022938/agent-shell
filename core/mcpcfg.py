@@ -223,3 +223,36 @@ def discover(name: str, spec: dict, log_dir=None):
             srv.close()
         except Exception:                    # noqa: BLE001
             pass
+
+
+def probe_health(spec: dict, timeout: float = 2.5) -> str:
+    """插头背后的那个东西在不在。
+
+    有些插头只是个转发层（比如 FreeDL 下载器），插头进程永远连得上，
+    但真正干活的服务可能还没起——光看「插着 ●」看不出来。
+    这类 server 在配置里写一行：
+
+        "health": {"url": "http://127.0.0.1:8765/api/ping", "label": "下载器"}
+
+    没写就返回空串，界面什么也不显示（不写的插头照旧）。
+    """
+    h = spec.get("health")
+    if isinstance(h, str):
+        h = {"url": h}
+    if not isinstance(h, dict):
+        return ""
+    url = str(h.get("url") or "").strip()
+    if not url:
+        return ""
+    label = str(h.get("label") or "服务").strip() or "服务"
+    import urllib.error
+    import urllib.request
+    try:
+        with urllib.request.urlopen(url, timeout=timeout) as r:
+            good = 200 <= getattr(r, "status", 200) < 300
+    except urllib.error.HTTPError as e:
+        # 有应答就算活着：401/404 说明那个端口上确实有东西在听
+        return f"{label}在线（回的 {e.code}）"
+    except Exception:                        # noqa: BLE001 连不上是常态，不是错误
+        return f"{label}没起"
+    return f"{label}{'在线' if good else '应答不对'}"

@@ -58,12 +58,36 @@ PRESETS = {
             "desc": "浏览器自动化（本机 Edge，独立 profile）",
         },
     },
+    "freedl": {
+        "label": "FreeDL 下载器",
+        "hint": "搜模型 / 解析链接 / 下视频和模型 / 看进度 / 停续取消",
+        "name": "freedl",
+        # 它自己就是个本地 HTTP 服务，插头只是转发 —— 所以 FreeDL 不开也能接，
+        # 真要用的时候插头会把它拉起来。
+        "spec": {
+            "command": r"D:\agent-shell\venv\Scripts\python.exe",
+            "args": [r"D:\agent-shell\mcp\freedl_server.py"],
+            "enabled": True,
+            "mode": "read",                   # 默认只读：搜、解析、看队列随便看
+            # 动手的三样单独提到标准；不抢显卡，但会改磁盘
+            "tool_modes": {"add_download": "write", "job_action": "write",
+                           "open_folder": "write"},
+            "timeout": 900,                   # add_download 带 wait 时会一直等到下完
+            # 插头本身永远连得上（它只转发），真正要看的是下载器进程在不在
+            "health": {"url": "http://127.0.0.1:8765/api/ping", "label": "下载器"},
+            "desc": "FreeDL 下载器：搜模型、解析链接、下载、看进度、停续取消、查历史，共 8 个工具",
+        },
+    },
 }
 
 
 class ProbeWorker(QThread):
-    """连一次 server 问工具清单。连不上不算错，界面照用。"""
-    done = Signal(str, list, str)            # 名字、工具、错误
+    """连一次 server 问工具清单。连不上不算错，界面照用。
+
+    顺手探一下 health：有些插头只是转发层，插头进程永远连得上，
+    但背后真干活的服务可能没起——这一行小字就是给那种情况看的。
+    """
+    done = Signal(str, list, str, str)       # 名字、工具、错误、背后的服务
 
     def __init__(self, name: str, spec: dict, parent=None):
         super().__init__(parent)
@@ -72,7 +96,8 @@ class ProbeWorker(QThread):
 
     def run(self) -> None:
         tools, err = mcpcfg.discover(self.name, self.spec, config.DATA_DIR / "logs")
-        self.done.emit(self.name, tools, err)
+        extra = mcpcfg.probe_health(self.spec)
+        self.done.emit(self.name, tools, err, extra)
 
 
 class McpDialog(QDialog):
@@ -194,8 +219,12 @@ class McpDialog(QDialog):
         self.probe_btn.clicked.connect(self._start_probe)
         self.probe_hint = QLabel("")
         self.probe_hint.setObjectName("muted")
+        self.health_hint = QLabel("")
+        self.health_hint.setObjectName("muted")
+        self.health_hint.setToolTip("配了 health 的插头才有这一行：背后那个服务在不在")
         prow.addWidget(self.probe_btn)
         prow.addWidget(self.probe_hint, 1)
+        prow.addWidget(self.health_hint)
         right.addLayout(prow)
 
         self.table = QTableWidget(0, 3)
@@ -288,6 +317,7 @@ class McpDialog(QDialog):
             self.timeout.setValue(120)
         self._fill_table(mcpcfg.tool_modes_table(spec, None))
         self.probe_hint.setText("（还没探测；探测一次才知道它有哪些工具）")
+        self._set_health("")                   # 上一台的灯别留在这一台上
         self._dirty_guard = False
 
     def _edit_spec(self) -> dict:
@@ -377,13 +407,14 @@ class McpDialog(QDialog):
         self._probe.done.connect(self._on_probe)
         self._probe.start()
 
-    def _on_probe(self, name: str, tools: list, err: str) -> None:
+    def _on_probe(self, name: str, tools: list, err: str, health: str = "") -> None:
         # 探测是后台线程，回来时用户可能已经切到别的插头了——别把别人的表冲了。
         # 判据不能只看 _cur：改完名字还没保存时，界面上的名字和 _cur 本来就不一样，
         # 那台正是用户在看的那台，结果得填进去。
         if name not in (self._cur, self.name.text().strip()):
             return
         self.probe_btn.setEnabled(True)
+        self._set_health(health)
         if err:
             self.probe_hint.setText(f"连不上：{err[:120]}")
             return
@@ -394,6 +425,14 @@ class McpDialog(QDialog):
         # 已配过的权限优先保留（探测不该把人的设置冲掉）
         rows = [(n, keep.get(n, m), note) for n, m, note in rows]
         self._fill_table(rows)
+
+    def _set_health(self, text: str) -> None:
+        """背后那个服务在不在。没配 health 的插头这里一直是空的。"""
+        self.health_hint.setText(("● " + text) if text else "")
+        self.health_hint.setObjectName(
+            "healthOn" if text.endswith("在线") or "在线（" in text else "healthOff")
+        self.health_hint.style().unpolish(self.health_hint)
+        self.health_hint.style().polish(self.health_hint)
 
     # ---------- 增删保存 ----------
 
