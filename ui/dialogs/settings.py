@@ -20,6 +20,7 @@ from core import config, discover
 from core.client import LLMClient
 from ui.dialogs.mcp_manage import McpDialog
 from ui.dialogs.new_provider import NewProviderDialog
+from ui.panels.storage import StoragePanel
 from ui.panels.tool_settings import ToolSettingsPanel
 
 
@@ -292,9 +293,13 @@ class SettingsDialog(QDialog):
         self.plug_page = McpDialog(cfg, self, embed=True,
                                    on_switch=self._launch_switch)
         self.mcp_changed = False
+        # --- 存储页：只回答「占了多少、能不能清」，清的是删会话后没人认领的附件 ---
+        # 放在最后一页：它是低频维护，不该抢「模型」那页的位置。
+        self.storage_page = StoragePanel()
         self.tabs.addTab(page_model, "模型")
         self.tabs.addTab(self.tools_page, "工具")
         self.tabs.addTab(self.plug_page, "插头")
+        self.tabs.addTab(self.storage_page, "存储")
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(12, 12, 12, 12)

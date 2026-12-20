@@ -123,6 +123,16 @@ def qss() -> str:
 QWidget {{ background:{c['bg']}; color:{c['fg']};
           font-family:"Microsoft YaHei UI"; font-size:13px; }}
 QMainWindow, QDialog {{ background:{c['bg']}; }}
+/* 页签：自己画一条下划线。
+   系统默认那套在深色下是灰底灰字——设置页顶上「模型/工具/插头/存储」几乎看不见，
+   而它恰恰是这一页唯一的入口。 */
+QTabWidget::pane {{ border:none; border-top:1px solid {c['hr']}; top:-1px; }}
+QTabBar::tab {{ background:transparent; color:{c['muted']};
+                padding:7px 12px 6px 12px; margin-right:4px; border:none;
+                border-bottom:2px solid transparent; }}
+QTabBar::tab:hover {{ color:{c['fg']}; }}
+QTabBar::tab:selected {{ color:{c['fg']}; font-weight:600;
+                         border-bottom:2px solid {c['accent']}; }}
 QLabel {{ background:transparent; color:{c['fg']}; }}
 QLabel#panelTitle {{ font-size:14px; font-weight:600; }}
 QLabel#statusText {{ color:{c['muted']}; font-size:12px; padding:2px 4px; }}

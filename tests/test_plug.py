@@ -122,12 +122,13 @@ p5.name.setText("name with space")
 _warned.clear()
 chk("名字带空格的 flush 被拦", p5.flush() is False and _warned, _warned)
 
-print("— 设置页三页签 + 保存闸门 —")
+print("— 设置页四页签 + 保存闸门 —")
 cfg6 = {"mcp": {"servers": {}}, "providers": {}, "ui": {}}
 sd = SettingsDialog(cfg6, None)
-chk("三个页签", sd.tabs.count() == 3, sd.tabs.count())
+chk("四个页签", sd.tabs.count() == 4, sd.tabs.count())
 chk("第三页叫插头", sd.tabs.tabText(2) == "插头", sd.tabs.tabText(2))
 chk("第三页就是插头面板", sd.tabs.widget(2) is sd.plug_page)
+chk("第四页是存储", sd.tabs.tabText(3) == "存储", sd.tabs.tabText(3))
 chk("插头页是嵌入的", sd.plug_page.embed is True)
 sd.plug_page.servers["bad"] = {"command": "", "mode": "read", "timeout": 60}
 _warned.clear()

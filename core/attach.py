@@ -115,3 +115,111 @@ def count(messages: list) -> int:
                      if isinstance(p, dict)
                      and ((p.get("image_url") or {}).get("url") or "").startswith(PREFIX))
     return n
+
+
+# ---------- 回收：删掉会话以后，没人认领的图 ----------
+#
+# 附件是「同内容同 id」的仓库，删会话只删 json、不动图——所以仓库只会涨。
+# 实测：一个会话用完，附件目录 1659 张 / 546 MB，其中九成以上没有任何会话在引用。
+#
+# 两个原则，都是为了「错删一张不可恢复」这件事让路：
+#   1. **宽进严出**：判引用不只看 `att://<id>`，任何 16 位十六进制串都算「有人提过」。
+#      因为会话里存的是裸 id（`m["images"] = [id, ...]`），只认前缀会把正在用的图判死。
+#      后果是多留几张（占点地方），而不是删掉人家还要用的。
+#   2. **新东西先不动**：mtime 在 `min_age_hours` 以内的不碰。图刚存下、会话还没落盘，
+#      这一刻它就是「没人引用」的，但再等一秒就不是了。
+#
+# 扫的是 data 下的文本（会话 json / 记忆 md / 流程 / 日志），图片目录和浏览器档不扫。
+
+_HEX_ID = re.compile(r"(?<![0-9a-f])[0-9a-f]{16}(?![0-9a-f])")
+_TEXT_SUFFIX = {".json", ".jsonl", ".md", ".txt", ".log"}
+_SCAN_SKIP = {"attachments", "browser-profile", "browser", "cache",
+              "downloads", "backups", "regbackups", "tmp", "runs"}
+_MAX_TEXT = 8 * 1024 * 1024      # 单个文本超过这个就不扫了，免得拿日志磨时间
+
+
+def referenced(scan_root=None) -> set:
+    """把 data 下所有文本里出现过的 16 位 id 收成一个集合。"""
+    base = Path(scan_root) if scan_root else root().parent
+    if not base.is_dir():
+        return set()
+    ids = set()
+    for p in base.rglob("*"):
+        try:
+            if not p.is_file() or p.suffix.lower() not in _TEXT_SUFFIX:
+                continue
+            rel = p.relative_to(base)
+        except (OSError, ValueError):
+            continue
+        if any(part in _SCAN_SKIP for part in rel.parts[:-1]):
+            continue
+        try:
+            if p.stat().st_size > _MAX_TEXT:
+                continue
+            text = p.read_text(encoding="utf-8", errors="ignore")
+        except OSError:
+            continue
+        ids.update(_HEX_ID.findall(text))
+    return ids
+
+
+def _att_files(root_dir=None) -> list:
+    d = Path(root_dir) if root_dir else root()
+    if not d.is_dir():
+        return []
+    return [p for p in d.iterdir()
+            if p.is_file() and p.suffix.lower() in MIME]
+
+
+def inventory(root_dir=None, scan_root=None, min_age_hours: float = 24) -> dict:
+    """只读盘点：总共几张多大、其中几张没人认领。
+
+    `files` 是准备删的那批（给 sweep 用，别拿去乱删）。
+    """
+    import time
+    files = _att_files(root_dir)
+    ids = referenced(scan_root)
+    now = time.time()
+    dead = []
+    total_bytes = orphan_bytes = 0
+    for p in files:
+        try:
+            st = p.stat()
+        except OSError:
+            continue
+        total_bytes += st.st_size
+        if p.stem in ids:
+            continue
+        if now - st.st_mtime < min_age_hours * 3600:
+            continue
+        dead.append(p)
+        orphan_bytes += st.st_size
+    return {
+        "total": len(files),
+        "total_bytes": total_bytes,
+        "orphans": len(dead),
+        "orphan_bytes": orphan_bytes,
+        "files": dead,
+    }
+
+
+def sweep(root_dir=None, scan_root=None, min_age_hours: float = 24,
+          dry_run: bool = True) -> dict:
+    """清掉没人认领的图。默认只算不删（dry_run=True）。
+
+    界面必须让人先看见「几张 / 多大」再按确认，所以这里不提供「悄悄清」的默认值。
+    """
+    info = inventory(root_dir=root_dir, scan_root=scan_root,
+                     min_age_hours=min_age_hours)
+    removed = 0
+    if not dry_run:
+        for p in info["files"]:
+            try:
+                p.unlink()
+                removed += 1
+            except OSError:
+                continue
+        # 缓存里可能正躺着刚删那张的 base64，一起丢掉
+        _uri_cache.clear()
+    info["removed"] = removed
+    return info
