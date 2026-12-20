@@ -78,6 +78,21 @@ PRESETS = {
             "desc": "FreeDL 下载器：搜模型、解析链接、下载、看进度、停续取消、查历史，共 8 个工具",
         },
     },
+    "disk": {
+        "label": "磁盘清理",
+        "hint": "扫一遍看哪儿胖 / 按编号清到回收站 / 打开报告",
+        "name": "disk",
+        # 扫描只读不动写；clean 才动盘，而且只认上次扫出来的编号
+        "spec": {
+            "command": r"D:\agent-shell\venv\Scripts\python.exe",
+            "args": [r"D:\agent-shell\mcp\disk_server.py"],
+            "enabled": True,
+            "mode": "read",
+            "tool_modes": {"clean": "write", "open_folder": "write"},
+            "timeout": 300,                   # deep 模式要扫各盘一级目录，给宽点
+            "desc": "磁盘清理：扫一遍出清单（4 档判定）、按编号清到回收站、打开报告目录，共 3 个工具",
+        },
+    },
 }
 
 
