@@ -56,6 +56,10 @@ THINK_ITEMS = [
 # 完整名字在 tooltip 和菜单里，一个都不少。
 _TAIL = re.compile(r"[-_](?:I?Q\d[A-Z0-9_]*|UD|GGUF|gguf)$")
 
+RIGHT_W = 380                  # 右栏默认宽（第一次开、以及没拖过的时候）
+MAX_W = 900                    # 记住的上限：再宽就不是「抽屉」了，对话会被挤没
+MIN_CENTER_W = 320             # 对话区底线：再窄就没法读，右栏也别想再宽
+
 
 def _human_size(n: int) -> str:
     """给删除确认弹窗用：1.2 GB / 318 KB / 199 B。"""
@@ -632,11 +636,25 @@ class MainWindow(QMainWindow):
         split.addWidget(self._build_panels())
 
         # 右栏默认 380：一列中文放得下 20 来字，够说清「第 2 步 · 打包成…」，
-        # 也够放一张竖图的小样。宽度仍归鼠标（见上：能拖到 0）。
-        split.setSizes([190, 700, 380])
+        # 也够放一张竖图的小样。宽度仍归鼠标（见上：能拖到 0），
+        # 拖成多宽就记多宽——下次开还在那儿，别让人每次重拖（第八十一刀）。
+        ui = self.cfg.get("ui") or {}
+        rw = ui.get("right_width", RIGHT_W)
+        try:
+            rw = max(0, min(MAX_W, int(rw)))
+        except (TypeError, ValueError):
+            rw = RIGHT_W
+        split.setSizes([190, 700, rw])
         split.setStretchFactor(0, 0)
         split.setStretchFactor(1, 1)
         split.setStretchFactor(2, 0)
+
+        # 拖动结束才写盘（拖的过程中每像素都写一次 config.json 太浪费）
+        self._width_timer = QTimer(self)
+        self._width_timer.setSingleShot(True)
+        self._width_timer.setInterval(400)
+        self._width_timer.timeout.connect(self._remember_width)
+        split.splitterMoved.connect(lambda *_: self._width_timer.start())
 
         # 底下一行小字：工作目录 · 权限 · 工具数，进度事件也写这儿。
         # 以前挂在 QStatusBar 上——那条东西不吃外面的 12px 边距，字从窗口最左边
@@ -676,6 +694,11 @@ class MainWindow(QMainWindow):
 
     def _build_center(self) -> QWidget:
         center = QWidget()
+        # 对话区能被挤窄，但不该被它自己的内容定死：QWidget 的 minimumSizeHint
+        # 是「按内容算出来的最小宽」，一条长路径/长代码就能把它顶到 900，
+        # 于是右栏拖到一半就撞墙——鼠标还在拖，宽度不动，像卡住了（第八十一刀）。
+        # 显式给一条底线，让「自由大小」真的自由。
+        center.setMinimumWidth(MIN_CENTER_W)
         cv = QVBoxLayout(center)
         cv.setContentsMargins(0, 0, 0, 0)
         cv.setSpacing(8)
@@ -1190,6 +1213,7 @@ class MainWindow(QMainWindow):
         """右栏被拖没了的时候，出制品要能自己长回来——否则预览开了也看不见。
 
         只补到 380（默认宽），不多占：他之前拖窄是有理由的。
+        补宽这件事**不**记进配置：那是这一下被抢着用，不是他的选择。
         """
         try:
             sizes = self.split.sizes()
@@ -1197,9 +1221,32 @@ class MainWindow(QMainWindow):
             return
         if len(sizes) < 3 or sizes[2] >= 200:
             return
-        sizes[2] = 380
-        sizes[1] = max(320, sizes[1] - 380)
+        sizes[2] = RIGHT_W
+        sizes[1] = max(320, sizes[1] - RIGHT_W)
         self.split.setSizes(sizes)
+
+    def _remember_width(self) -> None:
+        """把右栏当前宽度记进配置（拖动停 400ms 后、以及关窗时）。
+
+        只记右栏那一格：左栏导航和中间对话的分配由 Qt 按伸缩比自己算，
+        记下来反而会在换分辨率后错位。
+        0 也记——「我把右栏收了」是个决定，下次开就该还是收着的。
+        """
+        try:
+            sizes = self.split.sizes()
+        except RuntimeError:               # 窗口已经在拆了（关窗时会把兜底调用留在这）
+            return
+        if len(sizes) < 3:
+            return
+        w = max(0, min(MAX_W, int(sizes[2])))
+        ui = self.cfg.setdefault("ui", {})
+        if ui.get("right_width") == w:
+            return
+        ui["right_width"] = w
+        try:
+            config.save(self.cfg)
+        except OSError:
+            pass                           # 写不进去就别为这个弹框，界面照常用
 
     def _fit_plan_view(self) -> None:
         """计划这块收到刚好放得下：短计划不留一屏空白，长计划封顶 150 自己滚。
@@ -1535,6 +1582,10 @@ class MainWindow(QMainWindow):
         self._refresh_status()
 
     def closeEvent(self, event) -> None:
+        # 关窗前把右栏宽度落一次：拖完 400ms 内就关掉的话，那次拖动本来会丢
+        if getattr(self, "_width_timer", None):
+            self._width_timer.stop()
+        self._remember_width()
         if getattr(self, "scheduler", None):
             self.scheduler.stop()
         if self._busy():
