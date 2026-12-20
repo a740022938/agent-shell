@@ -66,9 +66,9 @@ class Sidebar(QFrame):
         self.add_btn.clicked.connect(lambda: self.new_session.emit())
         v.addWidget(self.add_btn)
 
-        self.mcp_btn = QPushButton("MCP")
+        self.mcp_btn = QPushButton("插头")
         self.mcp_btn.setObjectName("ghost")
-        self.mcp_btn.setToolTip("管理 MCP 服务器：加/删/改、探测工具、逐个配权限")
+        self.mcp_btn.setToolTip("插头直通车：打开设置里的插头页，加/拔/探工具/配权限")
         self.mcp_btn.clicked.connect(lambda: self.mcp_manage.emit())
         v.addWidget(self.mcp_btn)
 

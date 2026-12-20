@@ -1575,10 +1575,13 @@ panic / denied`（不分大小写）、以及「错误 / 失败 / 无法 / 拒�
 定位到第 6 行那句故意写的 `import nosuchmodule_xyz`、删掉、用 `run_shell` 原地重跑，
 退出码 0，然后报「修好了，验收通过」。跑—失败—定位—改，一次接通。
 
-## 接 MCP 服务：别人写好的工具，直接变成它的工具
+## 接 MCP 服务（插头）：别人写好的工具，直接变成它的工具
 
 MCP（Model Context Protocol）就是「工具服务端」的通用接口。接进来之后，
 server 里有什么工具，它就有什么工具——不用为每个软件单独写适配。
+
+界面上它叫**插头**：一个外挂进程 = 一组工具，插上一个，Agent 就多一双手。
+`mcp` 这层协议名没变，只是把「服务器」这个吓人的词换掉了。
 
 **没引官方 SDK，零新依赖**：一个 `core\mcp.py`，纯标准库，只做四件事——
 `initialize` 握手 → `notifications/initialized` → `tools/list` → `tools/call`。
@@ -1603,24 +1606,54 @@ server 里有什么工具，它就有什么工具——不用为每个软件单�
 }
 ```
 
-### 图形化管理：不用再手改 json
+### 图形化管理：设置 →「插头」，不用再手改 json
 
-侧栏「MCP 服务器」打开管理框，左边清单、右边详情：
+左边清单（`● 启用 / ○ 停用`）、右边详情：
 
-- 加 / 删 / 改名；命令、参数（一行一个）、工作目录都能直接填，也能点「浏览」选
+- 加 / 拔 / 改名；命令、参数（一行一个）、工作目录都能直接填，也能点「浏览」选
+- **「＋ 添加插头」是预设菜单**：多媒体工具箱、浏览器各一份填好的命令与超时，
+  插上就顺手探一次；也可以加一个空白的自己填
 - **「探测工具」是这段最值钱的按钮**：真拉一次进程走 `tools/list`，
   既确认真连得上，又把每个工具连它自己的说明一起列出来——省得凭 `config.json` 猜它有什么
 - 工具权限表一格一档，**点一下就切**：只读（灰）→ 标准（蓝）→ 执行（红）。
   和 server 默认档一样的**不单独记**，配置里只留例外，json 不会越滚越脏
 - 保存只写 `config.json`；**真改动了才重连**——只打开看一眼再点保存，不会白拉一遍进程
-- 切换 server 时先把当前这台收进内存，改一半切走不会丢
+- 切换插头时先把当前这台收进内存，改一半切走不会丢
+- 保存按钮在设置页底部统一一个：插头页校验不过就**不许关窗**，不会留下半截配置
+
+左栏那个「插头」按钮是直通车——开设置并直接跳到这一页。
 
 配色两套共用一份：深色下表头、权限格、下拉箭头各自有样式（`ui\theme.py`），
 系统一换主题整框跟着刷。
 
-真机跑过一遍（`scripts\try_mcp_manage.py --dark`，17 项断言全过）：侧栏点进去 → 加一台
-`demo2` → 探测拿到 3 个工具连说明一起列出来 → 保存 → 主窗立刻重连，工具面板底部多出
-`MCP · demo2` 那组。脚本跑完会把 `config.json` 原样还原（备份 → 改 → 验 → 还原），不留痕。
+### 现成的插头：多媒体工具箱
+
+`mcp\media_server.py` 是给「多媒体工具箱 Pro」写的转接器。它不抄工具箱的功能，
+而是**读工具箱的 SPEC 表**：启动时 `features.load_all()` 拿到每个功能页声明的
+脚本路径、参数名、类型、必填，一次翻译成 MCP 工具；调用时照 `pro_plugin.argv()`
+的六条规则拼命令行起子进程。**工具箱一行没改**，以后 `features\` 加新页，
+agent 侧自动多一个工具。
+
+12 个功能页里「引擎对测」「两段式精修」是开发用的（`dev`），默认不暴露，所以是 10 个：
+
+| 插头暴露的工具 | 干什么 | 大概多久 |
+|---|---|---|
+| `tts_speak` | IndexTTS-2 克隆音色念台词 | 几十秒 |
+| `music_make` | ACE-Step 按描述生成音乐 | 约 1 分钟 |
+| `image_upscale` / `image_enhance` / `image_trim` / `image_denoise` | 图片超清 / 综合增强 / 裁边框 / 降噪 | 几秒～几分钟 |
+| `video_upscale` / `video_enhance` / `video_compress` / `video_matte` | 视频超分 / 综合增强 / 压缩 / 抠像透明底 | 视片长，超分十分钟起 |
+| `batch_run` | 一条流程套一批参数 | 看内容 |
+
+三个不显眼但会坑人的点：
+
+- **不能 `import pro_plugin` 复用 `argv()`**：那文件顶层就 `from PySide6 import ...`，
+  为拼几个字符串把整个 Qt 拖进一个 stdio 进程不划算。规则只有六条，抄比引入便宜
+  （代价是真的会漂——`features\_模板.py` 改了规则，这边得跟着改）
+- **必须用工具箱自己的 venv 跑本文件**：有些 SPEC 的默认值是模块顶层算出来的
+  （配音的默认音色要扫 `examples\`），静态解析拿不到，得真 import
+- **产物行不止一种写法**：官方协议是 `产物：`，可有几个脚本打的是 `成片：`、
+  `产出：`、`输出：`。宽着认四种，认完**再验文件在不在**——不然
+  「输出：检测到 3 个边框」也会被当成产物
 
 规矩：
 
@@ -2350,7 +2383,8 @@ venv\Scripts\python.exe scripts\shot_ui.py         # 生成界面快照 shot.png
 venv\Scripts\python.exe scripts\shot_tasks.py      # 任务面板两张图（shot-tasks.png / -close.png，拍完还原 jobs.json）
 venv\Scripts\python.exe scripts\try_tasks_live.py  # 真机点「跑一次」：真开记事本跑 7 步 → 通知进对话 → 一次性任务自动撤，5 项（22 秒）
 venv\Scripts\python.exe scripts\try_heal_live.py   # 演示流程自愈：坐标故意写窗口外 → 按文字找回来 → 按钮真被点到
-venv\Scripts\python.exe scripts\try_mcp_manage.py --dark   # 真机走一遍 MCP 管理：侧栏 → 加一台 → 探测 → 保存 → 重连出工具，17 项（跑完还原 config）
+venv\Scripts\python.exe scripts\try_mcp_manage.py --dark   # 真机走一遍插头管理：加一台 → 探测 → 保存 → 重连出工具，17 项（跑完还原 config）
+venv\Scripts\python.exe scripts\try_media_plug.py          # 真机验收工具箱插头：起加载流程 → mcp:media 10 个工具就位 + 真跑一次裁边框
 venv\Scripts\python.exe scripts\try_extra_roots.py         # 真机看桌面：没点名被拦 → 加上就读得到（只改内存，不写盘）
 venv\Scripts\python.exe scripts\try_shell.py               # 真机常驻 shell：cd / 变量留着、中文不乱、超时自愈、多行能跑，14 项
 venv\Scripts\python.exe scripts\try_shell_live.py          # 真模型自己跑两步：切目录 → 不切就说出现在在哪，2 项（13 秒）

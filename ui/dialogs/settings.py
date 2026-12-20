@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
 
 from core import config, discover
 from core.client import LLMClient
+from ui.dialogs.mcp_manage import McpDialog
 from ui.dialogs.new_provider import NewProviderDialog
 from ui.panels.tool_settings import ToolSettingsPanel
 
@@ -268,11 +269,11 @@ class SettingsDialog(QDialog):
         actwrap.setLayout(acts)
         form.addRow("", actwrap)
 
-        # --- 保存 / 取消：两页共用，钉在页签下面 ---
+        # --- 保存 / 取消：钉在页签下面，三页共用 ---
         btns = QDialogButtonBox(
             QDialogButtonBox.Ok | QDialogButtonBox.Cancel
         )
-        btns.accepted.connect(self.accept)
+        btns.accepted.connect(self._ok)
         btns.rejected.connect(self.reject)
         btns.button(QDialogButtonBox.Ok).setText("保存")
         btns.button(QDialogButtonBox.Cancel).setText("取消")
@@ -284,8 +285,13 @@ class SettingsDialog(QDialog):
         _label = ((cfg.get("providers") or {}).get(_prov) or {}).get("label") or _prov
         self.tools_page = ToolSettingsPanel(
             on_toggle=on_tool_toggle, on_bulk=on_tool_bulk, provider_label=_label)
+        # --- 插头页：一个插头 = 一个外挂进程 = 一组工具 ---
+        # 它自己管增删改，保存时机交给下面那排按钮统一管（flush 不过就不许关）
+        self.plug_page = McpDialog(cfg, self, embed=True)
+        self.mcp_changed = False
         self.tabs.addTab(page_model, "模型")
         self.tabs.addTab(self.tools_page, "工具")
+        self.tabs.addTab(self.plug_page, "插头")
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(12, 12, 12, 12)
@@ -296,6 +302,14 @@ class SettingsDialog(QDialog):
         self._load_provider()
 
     # ---------- 服务商 ----------
+
+    def _ok(self) -> None:
+        """保存：先把插头页收摊（校验不过就留在原地），再关窗。"""
+        if not self.plug_page.flush():
+            return
+        # 插头清单真动过才让主窗口重连，只翻一页点保存不该白拉一遍进程
+        self.mcp_changed = getattr(self.plug_page, "mcp_changed", False)
+        self.accept()
 
     def _fill_combo(self, select=None) -> None:
         """按 cfg.providers 重建下拉，尽量选回原来那个。"""

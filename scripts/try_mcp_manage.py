@@ -1,6 +1,6 @@
-"""真机走一遍「MCP 图形化管理」整条路：
+"""真机走一遍「插头」整条路：
 
-    侧栏入口 → 加一台 server → 探测拿工具清单 → 保存 → 主窗重连后工具真出现
+    侧栏入口 → 加一台插头 → 探测拿工具清单 → 保存 → 主窗重连后工具真出现
 
 跑完把 config.json 还原（备份 config\\config.json.bak-mcp），不留痕。
 用法：venv\\Scripts\\python.exe scripts\\try_mcp_manage.py [--dark]
@@ -15,13 +15,13 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from PySide6.QtCore import QTimer  # noqa: E402
+from PySide6.QtCore import Qt, QTimer  # noqa: E402
 from PySide6.QtWidgets import (QApplication, QCheckBox, QLabel,  # noqa: E402
                                QScrollArea)
 
 from core import config, tools  # noqa: E402
 from ui import theme  # noqa: E402
-from ui.dialogs.mcp_manage import McpDialog  # noqa: E402
+from ui.dialogs.settings import SettingsDialog  # noqa: E402
 from ui.main_window import MainWindow  # noqa: E402
 
 CFG = ROOT / "config" / "config.json"
@@ -102,7 +102,7 @@ def main() -> int:
 
         if st["stage"] == "click":
             # 从侧栏那个按钮走，而不是直接 new 一个对话框——这才是真机路径
-            chk("侧栏有 MCP 入口按钮", w.sidebar.mcp_btn.isVisible(),
+            chk("侧栏有插头入口按钮", w.sidebar.mcp_btn.isVisible(),
                 w.sidebar.mcp_btn.text())
             st["stage"] = "wait_modal"
             st["t0"] = now
@@ -111,13 +111,16 @@ def main() -> int:
 
         if st["stage"] == "wait_modal":
             dlg = QApplication.activeModalWidget()
-            if not isinstance(dlg, McpDialog):
+            if not isinstance(dlg, SettingsDialog):
                 if now - st["t0"] > 8:
-                    return fail("点了侧栏按钮，没弹出 MCP 管理框")
+                    return fail("点了侧栏按钮，没弹出设置框")
                 return
-            dlg_ref["d"] = dlg
-            chk("侧栏按钮真的打开了管理框", True)
-            chk("框里列出了现有 server", dlg.list.count() >= 2, dlg.list.count())
+            dlg_ref["w"] = dlg                 # 外层设置框（保存/关窗归它）
+            dlg_ref["d"] = dlg.plug_page       # 插头页本身
+            chk("侧栏按钮真的打开了设置框", True)
+            chk("而且停在插头页", dlg.tabs.currentIndex() == 2, dlg.tabs.currentIndex())
+            chk("插头页列出了现有插头", dlg.plug_page.list.count() >= 2,
+                dlg.plug_page.list.count())
             st["stage"] = "add"
             return
 
@@ -147,18 +150,19 @@ def main() -> int:
                      if dlg.table.item(r, 0)]
             chk("探测真拿到了工具", rows >= 3, f"{rows} 行")
             chk("工具名对得上 server 的", "sys_info" in names, ", ".join(names[:5]))
+            notes = [dlg.table.item(r, 2) for r in range(rows)]
             chk("探测结果带说明",
-                any((dlg.table.item(r, 2).text() or "").strip() for r in range(rows)))
+                any((it.text() or "").strip() for it in notes if it is not None))
             hint = dlg.probe_hint.text()
             chk("提示说了连上几个工具", "连上了" in hint, hint)
-            dlg.grab().save(str(ROOT / f"shot-mcp-live-{theme.scheme()}.png"))
+            dlg_ref["w"].grab().save(str(ROOT / f"shot-mcp-live-{theme.scheme()}.png"))
             st["stage"] = "save"
             return
 
         if st["stage"] == "save":
             dlg = dlg_ref["d"]
-            dlg._save()
-            # 写盘不在这里——对话框只负责 accept，落盘是主窗 conversation 的活
+            dlg_ref["w"]._ok()                # 点设置的「保存」：先 flush 插头页，再 accept
+            # 写盘在 exec() 返回后由主窗做，这里先关窗
             chk("对话框收下了这台", NAME in dlg.servers, ", ".join(dlg.servers))
             chk("工具权限表没塞垃圾",
                 (dlg.servers.get(NAME) or {}).get("tool_modes") == {},
@@ -183,10 +187,24 @@ def main() -> int:
                 return
             chk("保存后 config.json 有这台", st.get("saw_file") is True)
             chk("重连后工具真注册进来了", bool(got), f"{len(got)} 个")
-            panel_names = [b.text() for b in w.tools_list.findChildren(QCheckBox)]
-            chk("工具面板里也能看到这组",
-                any(f"mcp__{NAME}__" in n for n in panel_names),
-                f"{len(panel_names)} 项")
+            # 工具页在设置里（主窗没有 tools_list 了），重开一个不显示也查得到
+            dlg2 = SettingsDialog(w.cfg, w)
+            dlg2.tabs.setCurrentIndex(1)
+            # 不用勾选框判断了：工具卡是自绘开关，QCheckBox 一个都找不到。
+            # 组标题才是稳定信号——它说明这一组真的被面板收进去了。
+            heads = [lb.text() for lb in dlg2.tools_page.findChildren(QLabel)]
+            chk("面板里有这组的标题", any(NAME in h for h in heads),
+                " / ".join([h for h in heads if "MCP" in h]) or f"{len(heads)} 个标题")
+            dlg2.tabs.setCurrentIndex(1)
+            dlg2.resize(880, 760)
+            dlg2.setAttribute(Qt.WA_DontShowOnScreen, True)
+            dlg2.show()
+            for _ in range(4):
+                app.processEvents()
+            dlg2.repaint()
+            app.processEvents()
+            dlg2.grab().save(str(ROOT / f"shot-tools-mcp-{theme.scheme()}.png"))
+            dlg2.close()
             st["stage"] = "restore"
             return
 
@@ -195,19 +213,6 @@ def main() -> int:
             restore()
             cfg = json.loads(CFG.read_text(encoding="utf-8"))
             chk("配置还原成没这台", NAME not in ((cfg.get("mcp") or {}).get("servers") or {}))
-            # 工具面板里 MCP 组垫底，滚到底才看得见，单独截一张留着看
-            heads = [lb.text() for lb in w.tools_list.findChildren(QLabel)]
-            chk("面板里有这组的标题",
-                any(NAME in h for h in heads),
-                " / ".join([h for h in heads if "MCP" in h]) or f"{len(heads)} 个标题")
-            box = w.tools_list.parentWidget()
-            while box is not None and not isinstance(box, QScrollArea):
-                box = box.parentWidget()
-            if box is not None:
-                app.processEvents()
-                box.verticalScrollBar().setValue(box.verticalScrollBar().maximum())
-                app.processEvents()
-            w.tools_list.grab().save(str(ROOT / f"shot-tools-mcp-{theme.scheme()}.png"))
             w.grab().save(str(ROOT / f"shot-main-mcp-{theme.scheme()}.png"))
             st["stage"] = "done"
             return

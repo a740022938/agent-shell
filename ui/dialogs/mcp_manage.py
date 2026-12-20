@@ -1,20 +1,64 @@
-"""MCP 服务器管理：加/删/改、探测工具、逐个配权限。
+"""插头管理：加/删/改、探测工具、逐个配权限。
 
-以前加一台 server 得手改 config.json（命令、参数、工具权限三层嵌套），
-错一个引号就整块失效。这里把同一份数据摆成界面：
-左边是清单，右边是详情，权限表点着改。
+“插头”就是原来的 MCP server——一个能自己长出工具的外挂进程。
+改叫插头是因为界面上的问题只有一个：「这东西插上去，Agent 多了几只手」。
+工具箱是插头，浏览器是插头，以后写的任何 stdio server 也是插头。
+
+同一份界面能用两种方式挂出来：
+- `McpDialog(cfg)`             独立对话框（侧栏那个按钮走这条）
+- `McpDialog(cfg, embed=True)` 设置里的「插头」页签（保存交给设置统一管）
+
+以前加一台得手改 config.json（命令、参数、工具权限三层嵌套），错一个引号
+整块失效。现在把同一份数据摆成界面：左边清单，右边详情，权限表点着改。
 """
 from PySide6.QtCore import Qt, QThread, Signal
 from PySide6.QtWidgets import (
     QAbstractItemView, QCheckBox, QComboBox, QDialog, QDialogButtonBox,
     QFileDialog, QFormLayout, QHBoxLayout, QHeaderView, QLabel, QLineEdit,
-    QListWidget, QListWidgetItem, QMessageBox, QPlainTextEdit, QPushButton,
-    QSpinBox, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
+    QListWidget, QListWidgetItem, QMenu, QMessageBox, QPlainTextEdit,
+    QPushButton, QSpinBox, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
 from core import config, mcpcfg
 
 ROLE = Qt.UserRole
+
+# 「＋ 添加」里那几样常备插头。
+# 只填机器上真实存在的东西，填错的留给探测去报错——猜路径比留空更坑。
+PRESETS = {
+    "media": {
+        "label": "多媒体工具箱",
+        "hint": "配音 / 音乐 / 图片超清 / 视频超分…工具箱加新页这边自动多一个工具",
+        "name": "media",
+        "spec": {
+            "command": r"E:\AI\工具箱Pro\venv\Scripts\python.exe",
+            "args": [r"D:\agent-shell\mcp\media_server.py"],
+            "cwd": r"E:\AI\工具箱Pro",
+            "enabled": True,
+            "mode": "write",
+            "timeout": 3600,
+            "desc": "多媒体工具箱：配音、音乐、图片超清、视频超分压缩抠像、批量，共 10 个工具",
+        },
+    },
+    "browser": {
+        "label": "浏览器",
+        "hint": "开网页 / 读正文 / 点按钮 / 填表单 / 截图 / 下载上传",
+        "name": "browser",
+        "spec": {
+            "command": r"D:\agent-shell\venv\Scripts\python.exe",
+            "args": [r"D:\agent-shell\mcp\browser_server.py", "--port", "9222"],
+            "enabled": True,
+            "mode": "read",
+            "timeout": 150,
+            # 读页面不用批，动手的（点/填/下载/上传）单独提到标准，跑 JS 给执行
+            "tool_modes": {"click": "write", "fill": "write", "back": "write",
+                           "js": "exec", "note_site": "write",
+                           "switch_tab": "write", "close_tab": "write",
+                           "download": "write", "upload": "write"},
+            "desc": "浏览器自动化（本机 Edge，独立 profile）",
+        },
+    },
+}
 
 
 class ProbeWorker(QThread):
@@ -32,11 +76,17 @@ class ProbeWorker(QThread):
 
 
 class McpDialog(QDialog):
-    def __init__(self, cfg: dict, parent=None):
+    def __init__(self, cfg: dict, parent=None, embed: bool = False):
         super().__init__(parent)
-        self.setWindowTitle("MCP 服务器")
-        self.setMinimumSize(820, 560)
-        self.resize(920, 720)                 # 参数/命令一行放得下，工具表也够高
+        self.embed = embed
+        self.setWindowTitle("插头")
+        if embed:
+            # 塞进设置页签里用：它不是窗口，别自带标题栏和边距
+            self.setWindowFlags(Qt.Widget)
+            self.setContentsMargins(0, 0, 0, 0)
+        else:
+            self.setMinimumSize(820, 560)
+            self.resize(920, 720)             # 参数/命令一行放得下，工具表也够高
         self.cfg = cfg                        # 直接改调用方这份（上层会 save + 重连）
         self.servers = mcpcfg.servers_of(self.cfg)
         self.mcp_changed = False
@@ -46,7 +96,10 @@ class McpDialog(QDialog):
         self._dirty_guard = False
 
         root = QVBoxLayout(self)
-        tip = QLabel("改完点保存会写回 config.json；真改动了会自动重连，没改就不重连。")
+        pad = 0 if embed else 9
+        root.setContentsMargins(pad, pad, pad, pad)
+        tip = QLabel("插头 = 一个外挂进程 = 一组工具。插上一个，Agent 就多一双手。\n"
+                     "改完点保存会写回 config.json；真改动了会自动重连，没改就不重连。")
         tip.setObjectName("muted")
         root.addWidget(tip)
         body = QHBoxLayout()
@@ -57,12 +110,23 @@ class McpDialog(QDialog):
         self.list = QListWidget()
         self.list.setMinimumWidth(200)
         self.list.currentItemChanged.connect(self._on_pick)
-        left.addWidget(QLabel("服务器"))
+        left.addWidget(QLabel("已插上的"))
         left.addWidget(self.list, 1)
         brow = QHBoxLayout()
-        add = QPushButton("＋ 添加")
-        add.clicked.connect(self._add)
-        rm = QPushButton("－ 删除")
+        add = QPushButton("＋ 添加插头")
+        add.setObjectName("ghost")
+        add.setToolTip("从常备的开始，或者插一个空的自己填")
+        # 带菜单的按钮点了只会弹菜单（clicked 不触发），所以空白那项也放进菜单里
+        menu = QMenu(add)
+        for key, pre in PRESETS.items():
+            act = menu.addAction(f"{pre['label']}　·　{pre['hint']}")
+            act.triggered.connect(lambda _=False, k=key: self._add_preset(k))
+        menu.addSeparator()
+        menu.addAction("空白插头（自己填命令）").triggered.connect(self._add)
+        add.setMenu(menu)
+        rm = QPushButton("－ 拔掉")
+        rm.setObjectName("ghost")
+        rm.setToolTip("拔掉后它的工具立刻从工具列表里消失")
         rm.clicked.connect(self._del)
         brow.addWidget(add, 1)
         brow.addWidget(rm, 1)
@@ -73,7 +137,7 @@ class McpDialog(QDialog):
         right = QVBoxLayout()
         form = QFormLayout()
         self.name = QLineEdit()
-        self.name.setPlaceholderText("如 browser（会变成工具名前缀 mcp__browser__*）")
+        self.name.setPlaceholderText("如 media（它的工具会叫 mcp__media__*）")
         self.cmd = QLineEdit()
         self.cmd.setPlaceholderText("启动 server 的程序，如 ...\\python.exe")
         cmd_btn = QPushButton("浏览")
@@ -88,7 +152,7 @@ class McpDialog(QDialog):
 
         self.args = QPlainTextEdit()
         self.args.setPlaceholderText("一行一个参数，如\nD:\\agent-shell\\mcp\\browser_server.py\n--port\n9222")
-        self.args.setFixedHeight(72)
+        self.args.setFixedHeight(66)          # 一行脚本 + 两三个开关就够，再多是空着占地方
 
         self.cwd = QLineEdit()
         self.cwd.setPlaceholderText("可选：server 的工作目录")
@@ -108,6 +172,7 @@ class McpDialog(QDialog):
         self.mode.setToolTip("这台 server 的工具默认给哪一档。个别工具在下面的表里单独调")
         self.timeout = QSpinBox()
         self.timeout.setRange(1, 3600)
+        self.timeout.setValue(120)            # 空表单时别显示「1 秒」，那是下限不是默认
         self.timeout.setSuffix(" 秒")
         self.enabled = QCheckBox("启用（不勾就整台不加载）")
         self.desc = QLineEdit()
@@ -151,12 +216,13 @@ class McpDialog(QDialog):
         right.addWidget(self.table, 1)
         body.addLayout(right, 1)
 
-        bb = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
-        bb.button(QDialogButtonBox.Save).setText("保存")
-        bb.button(QDialogButtonBox.Cancel).setText("取消")
-        bb.accepted.connect(self._save)
-        bb.rejected.connect(self.reject)
-        root.addWidget(bb)
+        if not embed:
+            bb = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
+            bb.button(QDialogButtonBox.Save).setText("保存")
+            bb.button(QDialogButtonBox.Cancel).setText("取消")
+            bb.accepted.connect(self._save)
+            bb.rejected.connect(self.reject)
+            root.addWidget(bb)
 
         self._refresh_list()
 
@@ -166,12 +232,21 @@ class McpDialog(QDialog):
         self.list.blockSignals(True)
         self.list.clear()
         for name, spec in sorted(self.servers.items()):
-            it = QListWidgetItem(f"{name}\n{mcpcfg.summary(spec)}")
+            # 开头那个点是「插着没插着」：实心 = 启用，空心 = 停用
+            dot = "○" if spec.get("enabled", True) is False else "●"
+            it = QListWidgetItem(f"{dot} {name}\n{mcpcfg.summary(spec)}")
             it.setData(ROLE, name)
             self.list.addItem(it)
-            if name == select:
-                self.list.setCurrentItem(it)
         self.list.blockSignals(False)
+        # 选中必须在信号恢复之后：setCurrentRow 要触发 _on_pick 才会载入右边详情。
+        # 没指定就选第一台——打开页面右边空着，等于让人先自己点一下。
+        if select:
+            for r in range(self.list.count()):
+                if self.list.item(r).data(ROLE) == select:
+                    self.list.setCurrentRow(r)
+                    break
+        elif self.list.count() and self.list.currentRow() < 0:
+            self.list.setCurrentRow(0)
 
     def _sync_item(self, name: str) -> None:
         """改完一台，左边那行的小字（命令 / 权限）跟着变。"""
@@ -179,7 +254,8 @@ class McpDialog(QDialog):
             it = self.list.item(r)
             if it.data(ROLE) == name:
                 spec = self.servers.get(name) or {}
-                it.setText(f"{name}\n{mcpcfg.summary(spec)}")
+                dot = "○" if spec.get("enabled", True) is False else "●"
+                it.setText(f"{dot} {name}\n{mcpcfg.summary(spec)}")
                 return
 
     def _on_pick(self, cur, _prev) -> None:
@@ -302,6 +378,11 @@ class McpDialog(QDialog):
         self._probe.start()
 
     def _on_probe(self, name: str, tools: list, err: str) -> None:
+        # 探测是后台线程，回来时用户可能已经切到别的插头了——别把别人的表冲了。
+        # 判据不能只看 _cur：改完名字还没保存时，界面上的名字和 _cur 本来就不一样，
+        # 那台正是用户在看的那台，结果得填进去。
+        if name not in (self._cur, self.name.text().strip()):
+            return
         self.probe_btn.setEnabled(True)
         if err:
             self.probe_hint.setText(f"连不上：{err[:120]}")
@@ -327,6 +408,28 @@ class McpDialog(QDialog):
         self.name.setFocus()
         self.name.selectAll()
 
+    def _add_preset(self, key: str) -> None:
+        """插一个常备插头：命令/参数/超时/权限都填好，插上就顺手探一次。"""
+        pre = PRESETS.get(key)
+        if not pre:
+            return
+        self._stash()
+        name = pre["name"]
+        if name in self.servers:
+            # 已经插着就别覆盖——用户可能在那儿调过权限
+            self._refresh_list(select=name)
+            QMessageBox.information(self, "已经插着了",
+                                    f"「{name}」已经在清单里，直接编辑就行。")
+            return
+        spec = mcpcfg.default()
+        spec.update(pre["spec"])
+        self.servers[name] = spec
+        self.mcp_changed = True
+        self._cur = ""
+        self._refresh_list(select=name)
+        self._load(name)
+        self._start_probe()                   # 真探一次，权限表按真实清单铺开
+
     def _del(self) -> None:
         it = self.list.currentItem()
         if it is None:
@@ -350,7 +453,12 @@ class McpDialog(QDialog):
             self.cwd.clear()
             self.desc.clear()
 
-    def _save(self) -> None:
+    def flush(self) -> bool:
+        """收摊：把界面上的改动校验完写回 cfg。没通过就弹窗并留在原地。
+
+        独立对话框和设置页签共用这一条——设置页的「保存」会先调它，
+        通不过就不许关窗，免得用户以为存上了其实写的是半截配置。
+        """
         self._stash()
         # 改名要单独处理：键变了，还得防重名
         new = self.name.text().strip()
@@ -358,7 +466,8 @@ class McpDialog(QDialog):
             if new in self.servers:
                 self.name.setFocus()
                 self.name.selectAll()
-                return
+                QMessageBox.warning(self, "名字撞了", f"已经有一个叫「{new}」的插头了")
+                return False
             spec = self.servers.pop(self._cur)
             self.servers[new] = spec
             self._cur = new
@@ -369,13 +478,18 @@ class McpDialog(QDialog):
                 QMessageBox.warning(self, f"「{name}」还差点东西", err)
                 self._refresh_list(select=name)
                 self._load(name)
-                return
+                return False
         self.cfg.setdefault("mcp", {})["servers"] = {
             n: mcpcfg.clean(s) for n, s in self.servers.items()}
         # 真改过才重连：只是打开看一眼、点保存，不该白拉一遍进程
         after = repr(sorted((n, s) for n, s in self.cfg["mcp"]["servers"].items()))
-        self.mcp_changed = after != self._before
-        self.accept()
+        self.mcp_changed = self.mcp_changed or after != self._before
+        return True
+
+    def _save(self) -> None:
+        """独立对话框的「保存」：过了就关窗。"""
+        if self.flush():
+            self.accept()
 
     # ---------- 小工具 ----------
 

@@ -1133,9 +1133,18 @@ class MainWindow(QMainWindow):
     # ---------- 动作 ----------
 
     def _settings(self):
+        self._open_settings()
+
+    def _mcp_manage(self):
+        """左栏「插头」直达：开设置并跳到插头页（tab 2）。"""
+        self._open_settings(tab=2)
+
+    def _open_settings(self, tab: int | None = None):
         dlg = SettingsDialog(self.cfg, self,
                              on_tool_toggle=self._on_tool_toggle,
                              on_tool_bulk=self._on_tools_bulk)
+        if tab is not None:
+            dlg.tabs.setCurrentIndex(tab)
         if dlg.exec() == QDialog.Accepted:
             self.cfg.update(dlg.values())
             config.save(self.cfg)
@@ -1144,20 +1153,8 @@ class MainWindow(QMainWindow):
             self.agent.client.cfg = self.cfg
             self._after_switch()            # 套窗口 + 估算比例按新模型重取
             self._refresh_status()
-            if getattr(dlg, "mcp_changed", False):   # server 清单动过才重连，省得白拉进程
+            if getattr(dlg, "mcp_changed", False):   # 插头清单动过才重连，省得白拉进程
                 self._reload_mcp()
-
-    def _mcp_manage(self):
-        """MCP 服务器管理：改完写盘 + 重连（没真改就不重连，省得白拉进程）。"""
-        from ui.dialogs.mcp_manage import McpDialog
-        dlg = McpDialog(self.cfg, self)
-        if dlg.exec() != QDialog.Accepted:
-            return
-        config.save(self.cfg)
-        self.apply_config(self.cfg)
-        self.agent.cfg = self.cfg
-        if getattr(dlg, "mcp_changed", False):
-            self._reload_mcp()
 
     def _reload_mcp(self):
         old = getattr(self, "mcp", None)
