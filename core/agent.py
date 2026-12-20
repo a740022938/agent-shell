@@ -184,6 +184,22 @@ def images_text(ids) -> str:
     return "\n---\n".join(parts)
 
 
+def _ui_args(args: dict) -> dict:
+    """把工具参数裁成「够画一行字」的大小，存进会话给历史还原用。
+
+    界面那行只显示 brief()（path=… cmd=… 这种），整段 content 留着既没人看，
+    又会让会话文件从几十 KB 涨到几百 KB。前四个键、每个值最多 80 字。
+    """
+    out = {}
+    for k, v in list((args or {}).items())[:4]:
+        if isinstance(v, (int, float, bool)) or v is None:
+            out[k] = v
+        else:
+            s = str(v).replace("\n", " ")
+            out[k] = s[:80] + "…" if len(s) > 80 else s
+    return out
+
+
 def wire_message(m: dict, can_see: bool) -> dict:
     """存档形态 → 请求形态。带图的消息拼成多模态数组。
 
@@ -193,6 +209,11 @@ def wire_message(m: dict, can_see: bool) -> dict:
     认不出字（纯画面）才明说看不到。
     """
     imgs = m.get("images") or []
+    # ui 是界面还原用的摘要（工具流水/耗时），模型不该看见它。
+    # 不剥的话它会原样跟着请求发出去——既有被当成非法字段拒掉的风险，
+    # 也白白让模型去读一串它用不上的东西。
+    if "ui" in m:
+        m = {k: v for k, v in m.items() if k != "ui"}
     if not imgs:
         return m
     parts = []
@@ -345,6 +366,12 @@ class Agent:
         self._fails = {}                    # 撞墙计数按"这一次任务"重算
         self._artifacts = []                # 收尾自检要核的产物
         self._verifies = 0
+        # 这一轮「界面上长什么样」的底账：收工后跟正文一起落进会话，
+        # 过一周翻旧会话还能看见调了几个工具、哪个失败、跑了多久。
+        self._ui_steps = []
+        self._ui_reason = 0
+        self._ui_t0 = 0.0                   # 第一个工具开始
+        self._ui_t1 = 0.0                   # 最后一个工具结束
         self._pname = self._ratio_key()
         self._pname_raw = config.active(self.cfg)["name"]
 
@@ -496,8 +523,10 @@ class Agent:
                         should_stop=lambda: self._stop,
                         on_usage=self._on_usage,
                         thinking=thinking,
-                        on_reasoning=lambda p: self.emit(
-                            {"type": events.REASONING, "text": p}),
+                        on_reasoning=lambda p: (
+                            self.emit({"type": events.REASONING, "text": p}),
+                            setattr(self, "_ui_reason",
+                                    getattr(self, "_ui_reason", 0) + len(p))),
                         on_metrics=self._on_metrics,
                     )
                 except Exception as e:
@@ -523,7 +552,7 @@ class Agent:
                         continue
                     # 先落回答、再落证据：会话里的顺序要和界面上看到的一样
                     #（界面上回答是流式先出现的，提示跟在它后面）
-                    self.session.add_assistant(text)
+                    self.session.add_assistant(text, ui=self._ui_brief_data())
                     # 结论留在会话里：过一周翻记录，也能看见当时核没核、核出了什么
                     note = verify.note_text(v, exhausted=not v["ok"])
                     if note:
@@ -618,6 +647,7 @@ class Agent:
             self.emit({"type": events.TOOL_RESULT, "name": name,
                        "call_id": call["id"], "ok": False, "output": out,
                        "elapsed": 0.0, "args": {}})
+            self._ui_tool(name, {}, False, 0.0)
             return out, []
 
         self.emit({"type": events.TOOL_CALL, "name": name, "args": args,
@@ -630,6 +660,7 @@ class Agent:
                 self.emit({"type": events.TOOL_RESULT, "name": name,
                            "call_id": call["id"], "ok": False, "output": out,
                            "elapsed": 0.0, "args": args})
+                self._ui_tool(name, args, False, 0.0)
                 log(f"审批拒绝 {name}：{json.dumps(args, ensure_ascii=False)[:200]}")
                 return out, []
 
@@ -668,7 +699,44 @@ class Agent:
             f"{'OK' if ok else 'FAIL'} {elapsed:.2f}s" + (f" +{len(imgs)}图" if imgs else ""))
         self.emit({"type": events.TOOL_RESULT, "name": name, "call_id": call["id"],
                    "ok": ok, "output": out, "elapsed": elapsed, "args": args})
+        self._ui_tool(name, args, ok, elapsed)
         return out, imgs
+
+    # ---------- 界面还原用的底账 ----------
+
+    def _ui_tool(self, name: str, args: dict, ok: bool, elapsed: float) -> None:
+        """记一笔「这一轮调过什么」。只留在内存，收工时跟正文一起落盘。
+
+        参数**必须裁**：write_file 的 content 动辄几千字，整段存进会话，
+        一个会话几百 KB，列表都加载不动。界面那行本来就只显示一行摘要，
+        留前几个短值够了。
+        """
+        steps = getattr(self, "_ui_steps", None)
+        if steps is None:
+            return
+        secs = round(float(elapsed or 0.0), 2)
+        now = time.time()
+        steps.append({"name": name, "args": _ui_args(args),
+                      "ok": bool(ok), "secs": secs})
+        if not self._ui_t0:
+            self._ui_t0 = now - secs
+        self._ui_t1 = max(self._ui_t1, now)
+
+    def _ui_brief_data(self):
+        """打包给 session.add_assistant。没调过工具也没计过账就返回 None。"""
+        steps = getattr(self, "_ui_steps", None) or []
+        m = getattr(self, "_last_metrics", None) or {}
+        if not steps and not m:
+            return None
+        span = (self._ui_t1 - self._ui_t0) if self._ui_t0 else 0.0
+        return {
+            "steps": steps,
+            "span": round(span, 1),
+            "metrics": {k: m[k] for k in
+                        ("model", "where", "ttft", "tps", "completion",
+                         "elapsed", "estimated") if k in m},
+            "reason": int(getattr(self, "_ui_reason", 0)),
+        }
 
     @staticmethod
     def _call_key(name: str, args: dict) -> str:

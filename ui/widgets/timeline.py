@@ -251,6 +251,26 @@ class Timeline(QWidget):
     def toggle(self) -> None:
         self.set_open(not self._open)
 
+    def restore(self, steps: list, span: float = 0.0) -> None:
+        """从存档回填一串已收工的步骤（render_history 用）。
+
+        走的是"已经跑完"这条路：不启动秒表、不开扫光、不逐条 animate。
+        历史是过去时，屏幕上不该有一条假装还在跑的时间线——那和
+        「跑完还闪」是同一种骗人。
+        """
+        for i, s in enumerate(steps or []):
+            cid = f"h{i}"
+            self.add_call(s.get("name") or "?", s.get("args") or {}, cid)
+            self.finish(cid, bool(s.get("ok", True)), float(s.get("secs") or 0.0))
+        if not self._order:
+            return
+        self._done = True
+        self._span = float(span or 0.0)
+        self._clock.stop()
+        self.head.set_running(False)
+        self.set_open(False)             # 历史默认收起，把正文让出来
+        self._head_text()
+
     def set_open(self, on: bool) -> None:
         self._open = bool(on)
         self.body.setVisible(self._open)

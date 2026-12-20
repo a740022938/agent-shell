@@ -101,8 +101,19 @@ class Session:
         if not self.title:
             self.title = self.make_title()
 
-    def add_assistant(self, text: str) -> None:
-        self.messages.append({"role": "assistant", "content": text})
+    def add_assistant(self, text: str, ui: dict = None) -> None:
+        """落一条回答。
+
+        `ui` 是「这一轮在界面上长什么样」的摘要（工具流水、耗时、计费），
+        只给 render_history 还原用，**不进请求**——wire_message 会把它剥掉，
+        上下文预算也不数它。留这一份的理由：过一周翻旧会话，还能看见当时
+        调了几个工具、哪一个失败、跑了多久；只有正文的话，读起来像它凭空
+        把活干完了。
+        """
+        m = {"role": "assistant", "content": text}
+        if ui:
+            m["ui"] = ui
+        self.messages.append(m)
         self.updated = time.time()
 
     def add_note(self, text: str) -> None:

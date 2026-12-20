@@ -839,24 +839,35 @@ class ChatView(QScrollArea):
         self._cards = {}
 
         rows = [(m.get("role"), (m.get("content") or "").strip(),
-                 list(m.get("images") or []))
+                 list(m.get("images") or []), m.get("ui") or {})
                 for m in messages
-                if (m.get("content") or "").strip() or m.get("images")]
+                if ((m.get("content") or "").strip() or m.get("images")
+                    or m.get("ui"))]
         if not rows:
             self._add(BotRow(WELCOME, theme.colors()))
             return
 
         last_user = ""
-        for role, text, imgs in rows:
+        for role, text, imgs, ui in rows:
             if role == "user":
                 self._md += f"**你 ▸** {text}\n\n"
                 self._add(UserBubble(text, imgs))
                 last_user = text
             elif role == "assistant":
                 self._md += f"**Agent ▸** {text}\n\n"
-                self._add(BotRow(text, theme.colors(), user_text=last_user,
-                                 on_retry=self.retry_requested.emit,
-                                 on_edit=self.edit_requested.emit))
+                row = BotRow(text, theme.colors(), user_text=last_user,
+                             on_retry=self.retry_requested.emit,
+                             on_edit=self.edit_requested.emit)
+                # 这一轮当时怎么跑的：工具流水 + 计量行，从存档里回填。
+                # 老会话没有 ui 字段（改动前落的盘），那就只显示正文——
+                # 不为了"看着完整"给它编一条空时间线。
+                if ui.get("steps"):
+                    row.timeline.restore(ui["steps"], ui.get("span") or 0.0)
+                if ui.get("metrics"):
+                    row.add_metrics(ui["metrics"])
+                # 推理原文没存（几千字，留在会话里纯占地方），只记了字数。
+                # 与其画一个点开是空的盒子，不如这里什么都不显示。
+                self._add(row)
             elif role == "note":
                 # 系统留下的事实（自检结论）：一行淡提示，不占对话位置
                 self._md += f"**自检 ▸** {text}\n\n"
