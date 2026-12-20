@@ -131,14 +131,24 @@ def test_panel() -> list:
     ], "1/3", "先摸底")
     checks.append(("画了三行", len(p._rows) == 4))       # 3 步 + 1 条说明
     checks.append(("进度读得出", p.progress_text() == "1/3"))
+    # 第七十五刀：话改成人话，符号配了图例
+    checks.append(("头部说人话：第几步 / 共几步", p._head.text().startswith("第 2 步 / 共 3 步")))
+    checks.append(("头部点名正在做的那一步", "统计行数" in p._head.text()))
+    checks.append(("有步骤才露图例", p._legend.isVisibleTo(p)))
+    checks.append(("图例解释了每个符号", all(m in p._legend.text()
+                                       for m in ("○", "◐", "●"))))
     checks.append(("进行中那行有高亮名", any(
         lb.objectName() == "planDoing" for lb in p._rows)))
     checks.append(("完成那行是灰的", any(
         lb.objectName() == "planDone" for lb in p._rows)))
 
+    p.set_steps([{"text": "一步", "state": "done"}], "1/1")
+    checks.append(("全做完就说全做完", p._head.text() == "1 步全做完了"))
+
     p.clear()
     checks.append(("清空后没行", p._rows == []))
     checks.append(("清空后进度空", p.progress_text() == ""))
+    checks.append(("清空后图例也收", not p._legend.isVisibleTo(p)))
     return checks
 
 

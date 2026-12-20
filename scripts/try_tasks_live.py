@@ -1,8 +1,11 @@
-"""真机验证：点面板上的「跑一次」，整个后台链是不是真跑起来了。
+"""真机验证：排一条一次性流程任务，整个后台链是不是真跑起来了。
 
 走的是正统路径——不开新线程、不在界面里干等：
-  面板点一下 → 往任务表排一条 1 秒后的一次性任务 → Scheduler 线程到点跑流程
+  往任务表排一条 1 秒后的一次性任务 → Scheduler 线程到点跑流程
   → 结果经 job_done 信号插一条提示进对话
+
+第七十五刀把面板上的「跑一次」按钮砍了（用户从没点过，要跑直接说话），
+所以这里不再假装点按钮，改为直接排一条——验的是**后台链**，不是那个按钮。
 
 会真的开记事本、打字、按 Ctrl+A/C、读剪贴板，跑完把记事本关掉。
 
@@ -16,7 +19,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from PySide6.QtCore import QTimer  # noqa: E402
-from PySide6.QtWidgets import QApplication, QInputDialog, QLabel  # noqa: E402
+from PySide6.QtWidgets import QApplication, QLabel  # noqa: E402
 
 from core import desktop, jobs  # noqa: E402
 from ui import theme  # noqa: E402
@@ -45,9 +48,11 @@ state = {}
 
 
 def kick():
-    # 真走面板上那条路：点「跑一次」。它要变量，就把输入框的答案先备好
-    QInputDialog.getText = staticmethod(lambda *a, **k: (WORD, True))
-    w.task_list._run_once(FLOW)
+    # 直接排一条一次性任务：面板上那条「跑一次」第七十五刀已经砍掉
+    jobs.add("flow", flow=FLOW, vars={"内容": WORD}, temp=True,
+             when={"type": "once", "ts": time.time() + 1},
+             title=f"手动跑「{FLOW}」")
+    w.task_list.reload()
     w._poll_tasks()
     rows = [j for j in jobs.load() if j.get("temp")]
     print(f"已排进任务表（temp 任务 {len(rows)} 条），等它自己跑…", flush=True)
@@ -91,7 +96,7 @@ def report() -> int:
 
     # 顺手拍一张：面板上能看到「上次成」
     try:
-        w.task_panel.set_expanded(True)
+        w.progress_panel.set_expanded(True)
         w._poll_tasks()
         QTimer.singleShot(200, lambda: None)
         out = ROOT / "shot-tasks-live.png"

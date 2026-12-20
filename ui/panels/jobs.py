@@ -2,23 +2,25 @@
 
 两节：
   后台任务——勾上就跑、取消就停；右边写着「下次几点」「上次成没成」
-  流程     ——点「跑一次」立刻排一次，点「删」清掉
+  流程     ——原来每行一个「跑一次」+「N 步」，第七十五刀整节折成一行：
+              `流程 8 条 · AI 自己会用 ▸`，点开才列名字，只留「删」（点两下）。
+
+为什么这么砍：那截「N 步 / 跑一次」是给写代码的人调试用的，用户一个都不点
+（真机问过：「我从没手动去点过那个跑一次」）。流程的用法是说话——「再跑一遍
+整理下载夹」，模型自己去挑。界面只当个「存根目录」，能删掉跑坏的就够了。
 
 数据只认文件（`data/jobs.json`、`data/flows/*.json`），面板只管显示和改。
 所以模型在对话里建的任务，这里会自动冒出来；在这儿删掉的，模型也看得见。
 """
-import re
 import time
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtWidgets import (
-    QCheckBox, QHBoxLayout, QInputDialog, QLabel, QPushButton, QSizePolicy,
+    QCheckBox, QHBoxLayout, QLabel, QPushButton, QSizePolicy,
     QVBoxLayout, QWidget,
 )
 
 from core import flows, jobs
-
-_VAR = re.compile(r"\{\{\s*([^{}]+?)\s*\}\}")
 
 
 class JobsPanel(QWidget):
@@ -27,6 +29,9 @@ class JobsPanel(QWidget):
 
     def __init__(self, parent=None):
         super().__init__(parent)
+        self._flows_open = False        # 流程明细默认收着，只有一行总账
+        self._flow_head = None          # 那行「流程 N 条 ▸」，没有流程时是 None
+        self._flow_rows: list = []
         v = QVBoxLayout(self)
         v.setContentsMargins(2, 2, 2, 2)
         v.setSpacing(5)
@@ -56,26 +61,70 @@ class JobsPanel(QWidget):
 
     def reload(self) -> None:
         self._clear()
+        self._flow_rows = []
+        self._flow_head = None
         try:
             items = jobs.load()
             flows_ = flows.list_flows()
         except Exception:                      # noqa: BLE001  面板不该为读文件报错
             items, flows_ = [], []
-        on = [j for j in items if j.get("enabled")]
-        self.summary.setText(
-            f"{len(on)} 个开着 · 任务 {len(items)} · 流程 {len(flows_)}")
+        self.summary.setText(self._summary_text(items))
 
-        self._title("后台任务")
+        self._title("定时任务")
         if not items:
-            self._hint("还没有任务。跟它说「每天九点跑整理下载夹」，这儿就有了。")
+            # 空的时候不加状态行：一句「没有定时任务」挨着一句「还没有任务」，
+            # 说的是同一件事，看着像两处都在提醒你（截图里就是这么重复的）。
+            self.summary.setText("")
+            self._hint("还没有定时任务。跟它说「每天九点跑整理下载夹」，这儿就有了。")
         for j in items:
             self._job_row(j)
 
-        self._title("流程")
+        # 流程整节折成一行总账。名字 + 「11 步」摊在明面上，用户看不懂、
+        # 也用不上（他从没点过「跑一次」）；要跑直接说话，模型自己去挑。
         if not flows_:
+            self._title("流程")
             self._hint("还没有流程。干完一遍说「存成流程」就有一条。")
-        for f in flows_:
-            self._flow_row(f)
+        else:
+            head = QPushButton(self._flow_head_text(len(flows_)))
+            head.setObjectName("flowHead")
+            head.setCursor(Qt.PointingHandCursor)
+            head.setToolTip("点开看有哪些；删也在这儿。平时用嘴说「再跑一遍 <名字>」就行")
+            head.clicked.connect(self._toggle_flows)
+            self._box.addWidget(head)
+            self._flow_head = head
+            for f in flows_:
+                self._flow_rows.append(self._flow_row(f))
+
+    @staticmethod
+    def _summary_text(items) -> str:
+        """一句人话：有没有活、有没有出事。不要「0 个开着 · 任务 0 · 流程 8」那种账本。"""
+        items = items or []
+        if not items:
+            return "没有定时任务"
+        running = [j for j in items
+                   if j.get("kind") == "run" and j.get("state") == "running"]
+        on = [j for j in items if j.get("enabled")]
+        bad = [j for j in on if (j.get("last") or {}).get("ok") is False]
+        if running:
+            return f"{len(running)} 个任务正在跑"
+        if bad:
+            return f"{len(bad)} 个任务上次失败了"
+        if on:
+            return f"{len(on)} 个任务开着"
+        return f"{len(items)} 个任务都停着"
+
+    def _flow_head_text(self, n: int) -> str:
+        return f"流程 {n} 条 · AI 自己会用  {'▾' if self._flows_open else '▸'}"
+
+    def _toggle_flows(self) -> None:
+        self._flows_open = not self._flows_open
+        try:
+            if self._flow_head is not None:
+                self._flow_head.setText(self._flow_head_text(len(self._flow_rows)))
+        except RuntimeError:                  # 行已经跟着上一次次载销毁
+            pass
+        for row in self._flow_rows:
+            row.setVisible(self._flows_open)
 
     def _title(self, text: str) -> None:
         lb = QLabel(text)
@@ -136,30 +185,65 @@ class JobsPanel(QWidget):
         h.addWidget(look)
 
         b = self._tiny("删", "删掉这个任务", act="del", row_id=j.get("id") or "")
-        b.clicked.connect(lambda _=False, jid=j.get("id"): self._remove_job(jid))
+        b = self._two_step(b, lambda jid=j.get("id"): self._remove_job(jid))
         h.addWidget(b)
         self._box.addWidget(row)
 
-    def _flow_row(self, f: dict) -> None:
+    def _two_step(self, btn: QPushButton, run) -> QPushButton:
+        """删，要点两下：第一下先变成「确定删?」，三秒不管自己复原。
+
+        这块的用户原话是「我看不懂，具体也不会用」——一键真删迟早出事；
+        弹个确认对话框又太重（这行才 22px 高），所以让按钮自己问一句。
+        """
+        btn.setProperty("armed", False)
+        btn.setProperty("plain", btn.text())
+
+        def click() -> None:
+            if btn.property("armed"):
+                btn.setProperty("armed", False)
+                run()
+                return
+            btn.setProperty("armed", True)
+            btn.setText("确定删?")
+            btn.setToolTip("再点一下就真删了；三秒不管自己复原")
+
+            def back() -> None:
+                try:
+                    if btn.property("armed"):
+                        btn.setProperty("armed", False)
+                        btn.setText(btn.property("plain"))
+                        btn.setToolTip("删掉它")
+                except RuntimeError:          # 按钮已经跟着那一行一起销毁
+                    pass
+
+            QTimer.singleShot(3000, back)
+
+        btn.clicked.connect(click)
+        return btn
+
+    def _flow_row(self, f: dict) -> QWidget:
+        """一行一份流程：只有名字和「删」。
+
+        步数去掉（用户看不懂也不需要），「跑一次」去掉（他从不点，说话就能跑）；
+        那句说明留在 tooltip 里——要细看的场合才看得到。
+        """
         row = QWidget()
         h = QHBoxLayout(row)
         h.setContentsMargins(0, 0, 0, 0)
         h.setSpacing(6)
 
-        name = QLabel(f"{f['name']}  {f['steps']} 步")
+        name = QLabel(f["name"])
         name.setObjectName("muted")
-        name.setToolTip(f.get("note") or f.get("saved") or "")
+        name.setToolTip(f.get("note") or f.get("saved") or "没有说明")
         h.addWidget(name, 1)
 
-        run = self._tiny("跑一次", "立刻排一次，结果会插进对话",
-                         act="run", row_id=f["name"])
-        run.clicked.connect(lambda _=False, n=f["name"]: self._run_once(n))
-        h.addWidget(run)
-
-        dele = self._tiny("删", "删掉这份流程文件", act="del", row_id=f["name"])
-        dele.clicked.connect(lambda _=False, n=f["name"]: self._remove_flow(n))
+        dele = self._two_step(
+            self._tiny("删", "删掉这份流程文件", act="del", row_id=f["name"]),
+            lambda n=f["name"]: self._remove_flow(n))
         h.addWidget(dele)
         self._box.addWidget(row)
+        row.setVisible(self._flows_open)     # 默认收着，点那行总账才露
+        return row
 
     @staticmethod
     def _when_text(j: dict) -> str:
@@ -224,39 +308,6 @@ class JobsPanel(QWidget):
         dlg.destroyed.connect(lambda *_, k=jid: self._tails.pop(k, None))
         self._tails[jid] = dlg
         dlg.show()
-
-    @staticmethod
-    def _vars_of(name: str) -> list:
-        """这份流程要哪些变量（`{{内容}}` 那种）——点「跑一次」得先问出值。"""
-        try:
-            flow = flows.load(name) or {}
-        except Exception:                      # noqa: BLE001
-            return []
-        keys = []
-        for st in flow.get("steps") or []:
-            for v in st.values():
-                if isinstance(v, str):
-                    for k in _VAR.findall(v):
-                        if k not in keys:
-                            keys.append(k)
-        return keys
-
-    def _run_once(self, name: str) -> None:
-        """立刻排一次——交给后台线程去跑，不在这儿等，界面不卡。"""
-        vals = {}
-        for k in self._vars_of(name):
-            text, go = QInputDialog.getText(self, "跑流程", f"「{name}」要一个「{k}」：")
-            if not go:
-                return
-            vals[k] = text
-        try:
-            jobs.add("flow", flow=name, vars=vals, temp=True,
-                     when={"type": "once", "ts": time.time() + 1},
-                     title=f"手动跑「{name}」")
-        except Exception:                      # noqa: BLE001
-            return
-        self.reload()
-        self.changed.emit()
 
     def _remove_flow(self, name: str) -> None:
         flows.delete(name)

@@ -56,6 +56,12 @@ def run() -> int:
     def texts(panel) -> str:
         return " ".join(lb.text() for lb in panel.findChildren(QLabel))
 
+    def flow_head(panel):
+        for b in panel.findChildren(QPushButton):
+            if b.objectName() == "flowHead":
+                return b
+        return None
+
     # ---------- 备份现场 ----------
     had_file = jobs.FILE.exists()
     backup = jobs.FILE.read_text("utf-8") if had_file else None
@@ -68,11 +74,22 @@ def run() -> int:
     try:
         panel = JobsPanel()
 
-        # ① 空表：该给提示，不该是空白
-        ok("还没有任务" in texts(panel), "空表时提示「还没有任务」")
-        ok("0 个开着" in panel.summary.text(), f"摘要是 0 开：{panel.summary.text()}")
-        ok(btn(panel, "run", TMP_FLOW) is not None, "流程行有「跑一次」")
-        ok(btn(panel, "del", TMP_FLOW) is not None, "流程行有「删」")
+        # ① 空表：该给提示，不该是空白；话得是人话
+        ok("还没有定时任务" in texts(panel), "空表时提示「还没有定时任务」")
+        ok(panel.summary.text() == "", "空表不再叠一句状态行（两处说同一件事）")
+        ok(btn(panel, "run", TMP_FLOW) is None, "流程行不再有「跑一次」（第七十五刀砍的）")
+        ok(btn(panel, "del", TMP_FLOW) is not None, "流程行还有「删」")
+        head = flow_head(panel)
+        ok(head is not None and head.text().startswith("流程 9 条"), f"流程折成一行总账：{head.text() if head else None}")
+        ok(head is not None and "AI 自己会用" in head.text(), "总账上说清谁在用")
+        ok(not any(r.isVisibleTo(panel) for r in panel._flow_rows), "明细默认收着")
+        ok("步" not in texts(panel) or "跑一次" not in texts(panel),
+           f"不再摆「N 步」这种内部账：{texts(panel)[:80]}")
+        head.click()
+        ok(all(r.isVisibleTo(panel) for r in panel._flow_rows), "点总账才露明细")
+        ok("▾" in head.text(), "箭头跟着翻")
+        head.click()
+        ok(not any(r.isVisibleTo(panel) for r in panel._flow_rows), "再点收回去")
 
         # ② 建一条定时任务 → 面板立刻认得
         jobs.add("flow", flow=TMP_FLOW, when={"type": "daily", "at": "09:00"},
@@ -81,7 +98,7 @@ def run() -> int:
         cbs = panel.findChildren(QCheckBox)
         ok(len(cbs) == 1, f"多出一行任务（{len(cbs)} 行）")
         ok(bool(cbs) and cbs[0].isChecked(), "新任务是勾上的")
-        ok("1 个开着" in panel.summary.text(), f"摘要变 1 开：{panel.summary.text()}")
+        ok("1 个任务开着" in panel.summary.text(), f"摘要说清了：{panel.summary.text()}")
         ok("下次" in texts(panel) and "09:00" in texts(panel),
            "行里写清了下次几点（下次 09:00）")
 
@@ -89,7 +106,7 @@ def run() -> int:
         cbs[0].setChecked(False)
         got = jobs.load()
         ok(bool(got) and got[0]["enabled"] is False, "取消勾选后文件里是停用")
-        ok("0 个开着" in panel.summary.text(), f"摘要变 0 开：{panel.summary.text()}")
+        ok("都停着" in panel.summary.text(), f"都停了就说都停了：{panel.summary.text()}")
         ok("已停" in texts(panel), "停用行显示「已停」")
 
         # ③b 后台命令（run）：面板得说「这一趟怎么样了」，不能一律「已停」
@@ -107,27 +124,41 @@ def run() -> int:
         jobs.remove(jr["id"])
         panel.reload()
 
-        # ④ 跑一次：不在界面线程里干等，只排一条 1 秒后的一次性任务
+        # ④ 删要两下：第一下只是问一句，第二下才真删（误点太容易）
+        jobs.save_all([])                       # 从干净的账本开始，账才对得上
+        jobs.add("flow", flow=TMP_FLOW, when={"type": "daily", "at": "09:00"},
+                 title="准备被删的那条")
+        panel.reload()
         before = len(jobs.load())
-        btn(panel, "run", TMP_FLOW).click()
-        after = jobs.load()
-        once = [j for j in after if (j.get("when") or {}).get("type") == "once"]
-        ok(len(after) == before + 1, f"多排了一条任务（{before} → {len(after)}）")
-        ok(bool(once) and once[0]["flow"] == TMP_FLOW, "排的正是那份流程")
-        ok(bool(once) and once[0]["next_ts"] - time.time() < 5, "一秒左右就该跑")
+        jid0 = jobs.load()[0]["id"]
+        dbtn = btn(panel, "del", jid0)
+        ok(dbtn is not None and before == 1, "任务行有「删」")
+        dbtn.click()
+        ok(len(jobs.load()) == before, "第一下不删")
+        ok(dbtn.text() == "确定删?", f"第一下变成问句：{dbtn.text()}")
+        dbtn.click()
+        ok(len(jobs.load()) == before - 1, f"第二下才删（{before} → {len(jobs.load())}）")
 
-        # ⑤ 删任务：精确删掉刚排的那条
-        ok(bool(once), "有可删的那条")
-        jid = once[0]["id"]
-        btn(panel, "del", jid).click()
-        left = jobs.load()
-        ok(all(j.get("id") != jid for j in left), f"按 id 删掉了 {jid}")
-        ok(len(left) == len(after) - 1, f"任务少一个（{len(after)} → {len(left)}）")
-        ok(btn(panel, "del", jid) is None, "删完那行就没了")
+        # ⑤ 三秒不管自己复原——真等三秒太慢，直接做那个复原回调做的事
+        jobs.save_all([])                       # 只留下面这一条，账才对得上
+        jobs.add("flow", flow=TMP_FLOW, when={"type": "daily", "at": "09:00"},
+                 title="等着被问一句")
+        panel.reload()
+        dbtn = btn(panel, "del", jobs.load()[0]["id"])
+        dbtn.click()
+        ok(dbtn.text() == "确定删?", "又问了一句")
+        # 三秒后那个回调做的事，这里直接做一遍
+        dbtn.setProperty("armed", False)
+        dbtn.setText(dbtn.property("plain"))
+        ok(dbtn.text() == "删" and len(jobs.load()) == 1, "复原之后什么都没删")
 
-        # ⑥ 删流程：只删它自己，别人不动
-        btn(panel, "del", TMP_FLOW).click()
-        ok(not flows.load(TMP_FLOW), "流程文件没了")
+        # ⑥ 删流程：点两下才真删，且只删它自己
+        fbtn = btn(panel, "del", TMP_FLOW)
+        fbtn.click()
+        ok(bool(flows.load(TMP_FLOW)), "第一下不删流程，先问一句")
+        ok(fbtn.text() == "确定删?", f"流程的删也得问：{fbtn.text()}")
+        fbtn.click()
+        ok(not flows.load(TMP_FLOW), "第二下流程文件才没了")
         ok(all(f["name"] != TMP_FLOW for f in flows.list_flows()), "列表里也没有了")
 
         # ⑦ 「看」：任务行点开一个日志窗，全程不经过模型

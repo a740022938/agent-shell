@@ -136,6 +136,11 @@ QLabel#healthOn {{ color:{c['ok']}; font-size:12px; }}
 QLabel#healthOff {{ color:{c['muted']}; font-size:12px; }}
 QLabel#groupTitle {{ color:{c['muted']}; font-size:11px; font-weight:600;
                     padding:8px 0 1px 2px; }}
+/* 流程那一行总账：看着像小标题，实际能点开（第七十五刀） */
+QPushButton#flowHead {{ background:transparent; border:none; color:{c['muted']};
+                        font-size:11px; font-weight:600; text-align:left;
+                        padding:8px 0 1px 2px; }}
+QPushButton#flowHead:hover {{ color:{c['accent']}; }}
 QLabel#toolsSummary {{ color:{c['muted']}; font-size:11px; padding:2px 2px 4px 2px; }}
 QLabel#toolZh {{ color:{c['muted']}; font-size:11px; padding-top:1px; }}
 /* 工具设置页：左边分类、右边卡片，每张卡一个拨动开关 */

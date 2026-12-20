@@ -2,6 +2,10 @@
 
 数据来自模型调 update_plan —— 内核把它的返回值拆成 events.PLAN 发过来，
 这里只负责显示：顶部一行进度，下面一步一行，正在做的那步高亮。
+
+第七十五刀把话改成人话：原来写「1/3 完成 · 正在做：xxx」，读的人得先把两个数
+对一遍；现在直接说「第 2 步 / 共 3 步 · 打包成 归档.zip」。符号也配了图例行，
+○◐● 这排东西没人天生认得。
 """
 from PySide6.QtCore import Signal
 from PySide6.QtWidgets import QLabel, QVBoxLayout, QWidget
@@ -31,6 +35,14 @@ class PlanPanel(QWidget):
         self._head.hide()
         self._v.addWidget(self._head)
 
+        # 图例：○◐● 这排符号本身没人看得懂，摆一行小字说明白。
+        # 只在真有步骤时出现——空的时候多一行解释等于多一行噪音。
+        self._legend = QLabel("○ 待  ·  ◐ 在做  ·  ● 完  ·  – 跳过")
+        self._legend.setObjectName("muted")
+        self._legend.setWordWrap(True)
+        self._legend.hide()
+        self._v.addWidget(self._legend)
+
         self._v.addStretch(1)
 
         self._rows = []          # 步骤与说明的标签，清空时一起删
@@ -46,6 +58,7 @@ class PlanPanel(QWidget):
 
         self._empty.setVisible(not steps)
         self._head.setVisible(bool(steps))
+        self._legend.setVisible(bool(steps))
 
         if not steps:
             self._progress = ""
@@ -56,16 +69,19 @@ class PlanPanel(QWidget):
         done = sum(1 for s in steps if s.get("state") in ("done", "skip"))
         doing = next((s for s in steps if s.get("state") == "doing"), None)
 
-        line = progress or f"{done}/{total}"
-        self._progress = line.split(" ")[0]
+        self._progress = (progress or f"{done}/{total}").split(" ")[0]
+        # 「1/3 完成 · 正在做：xxx」是账本写法，读的人得先把两个数对一遍。
+        # 换成人话：说清「现在在做第几步、这一步要干什么」。
         if doing:
-            line += f" 完成 · 正在做：{doing.get('text', '')}"
+            idx = steps.index(doing) + 1
+            line = f"第 {idx} 步 / 共 {total} 步 · {doing.get('text', '')}"
         elif done >= total:
-            line += " 完成 · 全部做完了"
+            line = f"{total} 步全做完了"
         else:
-            line += " 完成"
+            line = f"已做 {done} 步 / 共 {total} 步"
         self._head.setText(line)
 
+        # 步骤插在图例**之前**：图例是这摞行的小尾巴，跑到最后一行下面才对
         for st in steps:
             state = st.get("state", "todo")
             mark = MARK.get(state, "○")
@@ -76,14 +92,14 @@ class PlanPanel(QWidget):
                 "skip": "planDone",
                 "doing": "planDoing",
             }.get(state, "planItem"))
-            self._v.insertWidget(self._v.count() - 1, lb)
+            self._v.insertWidget(self._v.indexOf(self._legend), lb)
             self._rows.append(lb)
 
         if note:
             n = QLabel(f"↳ {note}")
             n.setObjectName("planNote")
             n.setWordWrap(True)
-            self._v.insertWidget(self._v.count() - 1, n)
+            self._v.insertWidget(self._v.indexOf(self._legend), n)
             self._rows.append(n)
 
         self.changed.emit()
