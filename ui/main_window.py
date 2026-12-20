@@ -577,6 +577,11 @@ class MainWindow(QMainWindow):
         # 映射完成前设的那次会被窗口管理器覆盖掉，落定后再补一拍。
         QTimer.singleShot(0, lambda: theme.dark_titlebar(
             self, theme.scheme() == "dark"))
+        # 第七十六刀：启动时 _reset_view 先清计划，那时窗口还没显示、viewport 宽度是 0，
+        # _apply_plan_fit 直接返回，计划那块就停在默认的 150px 不收了——真机上表现为
+        # 空态那句话底下压着一大块空白。窗口真出来了再量一次。
+        if hasattr(self, "plan_view"):
+            self._fit_plan_view()
 
     def changeEvent(self, event) -> None:
         super().changeEvent(event)

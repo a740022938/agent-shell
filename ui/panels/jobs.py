@@ -69,12 +69,14 @@ class JobsPanel(QWidget):
         except Exception:                      # noqa: BLE001  面板不该为读文件报错
             items, flows_ = [], []
         self.summary.setText(self._summary_text(items))
+        self.summary.setVisible(bool(items))   # 空着就别留一条 17px 的空行
 
         self._title("定时任务")
         if not items:
             # 空的时候不加状态行：一句「没有定时任务」挨着一句「还没有任务」，
             # 说的是同一件事，看着像两处都在提醒你（截图里就是这么重复的）。
             self.summary.setText("")
+            self.summary.hide()
             self._hint("还没有定时任务。跟它说「每天九点跑整理下载夹」，这儿就有了。")
         for j in items:
             self._job_row(j)

@@ -118,6 +118,12 @@ ok(row is not None and row.timeline._order == ["x1"], "这一步落在对话里�
 ok(row.timeline._lines["x1"].detail._state[1] == "内容", "回执跟着到了那一步")
 
 print("\n[8] 计划区收放：三步的计划不该留一屏空白")
+# 第七十六刀：开窗那一刻计划是空的，必须已经收成一行——原来的顺序是
+# _reset_view 先清计划（那时 viewport 宽度还是 0，量身高直接 return），
+# 于是它停在默认的 150px，空态那句话底下压着一大块空白（真机截图里就是这个）。
+ok(w.plan_view.height() <= 40,
+   f"刚开窗、还没计划时也不许留一大块空白（实为 {w.plan_view.height()}）")
+
 w.plan.set_steps([{"text": "第一步", "state": "done"},
                   {"text": "第二步", "state": "todo"}], "1/2")
 app.processEvents()
