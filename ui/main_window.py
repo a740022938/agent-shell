@@ -381,7 +381,11 @@ class MainWindow(QMainWindow):
         # 软关思考（no_think）：这家每一步都在 system 里挂 /no_think，思考下拉说了不算。
         # 不置灰的话，用户选「开」、控件亮着、模型照样不推理——界面就成了假账。
         hard_off = config.no_think(self.cfg)
-        supported = bool(self._active().get("thinking")) and not hard_off
+        # 本机引擎走模板变量（chat_template_kwargs），它认这个开关——不能因为
+        # providers.local.thinking 那个能力位是 False 就把下拉整个禁掉。
+        # 以前这里只看了能力位，本地档下拉直接是灰的，点都点不动。
+        supported = (self._is_local(self._active())
+                     or bool(self._active().get("thinking"))) and not hard_off
         v = (self.cfg.get("ui") or {}).get("thinking")
         key = "auto" if v == "auto" else ("on" if v else "off")
 
