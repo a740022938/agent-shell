@@ -1106,18 +1106,22 @@ class MainWindow(QMainWindow):
     # ---------- 右栏：一场两用（进度 ⇄ 预览） ----------
 
     def _sync_plan_badge(self) -> None:
-        """角标上的数是计划进度：`▤ 1/3`。
+        """角标 = 「进度被预览挤走了，点这儿回去」。
 
-        为什么还带数：预览占着右栏时，人只想知道「活儿没停吧」——
-        一个数字就答了，点开才是细节。
+        带数的时候写 `▤ 1/3`：预览占着右栏，人只想知道「活儿没停吧」。
+        **没排计划也得有这颗门**——进度页里还有定时任务和流程，
+        藏着它等于预览一开就回不去（真机第一次试就撞上了：那轮模型没排计划）。
+        进度页正显示时不需要它，那会儿它就是多余的装饰。
         """
         p = self.plan.progress_text()
-        self.plan_badge.setText(f"▤ {p}" if p else "")
-        self.plan_badge.setVisible(bool(p))
+        self.plan_badge.setText(f"▤ {p}" if p else "▤ 进度")
+        self.plan_badge.setVisible(
+            self.right_stack.currentWidget() is self.preview)
 
     def _show_progress(self, manual: bool = True) -> None:
         """右栏切回进度。manual=用户自己点的（角标 / ✕）。"""
         self.right_stack.setCurrentWidget(self.progress_panel)
+        self._sync_plan_badge()
         if manual:
             # 他明说了要看进度，这一轮后面的产物就别再把画面抢走
             self._preview_pinned = True
@@ -1135,6 +1139,7 @@ class MainWindow(QMainWindow):
             return
         self.preview.show_artifact(path, name, int(size or 0), kind)
         self.right_stack.setCurrentWidget(self.preview)
+        self._sync_plan_badge()
         if auto:
             self._widen_right()
 
@@ -1395,6 +1400,7 @@ class MainWindow(QMainWindow):
         self.preview.info.setText("")
         self._preview_pinned = False
         self._show_progress(manual=False)
+        self._sync_plan_badge()
 
     def _save_session(self) -> None:
         s = self.agent.session

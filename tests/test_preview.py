@@ -148,14 +148,29 @@ w.show()
 app.processEvents()
 
 ok(w.right_stack.currentWidget() is w.progress_panel, "开机时右栏是进度")
-ok(w.plan_badge.isHidden(), "没计划时不出角标（空的数字没意义）")
+ok(w.plan_badge.isHidden(), "进度页自己摆着的时候，角标是多余的装饰")
+
+# 没排计划就出产物：进度页里还有定时任务/流程，这颗门必须照样出现
+# （真机第一次试就撞上了：那轮只有两次工具调用、没有计划，预览一开就回不去）
+w._on_event({"type": events.ARTIFACT, "path": str(img), "name": "样图.png",
+             "size": img.stat().st_size, "kind": "image"})
+app.processEvents()
+ok(not w.plan_badge.isHidden(), "没计划也出角标——不然预览一开就回不到进度")
+ok(w.plan_badge.text() == "▤ 进度", f"没数字就写「进度」，实际 {w.plan_badge.text()}")
+w._show_progress(manual=False)
+app.processEvents()
+w._reset_preview()
+app.processEvents()
 
 w.plan.set_steps([{"text": "第一步", "state": "doing"},
                   {"text": "第二步", "state": "todo"},
                   {"text": "第三步", "state": "todo"}], "0/3")
 app.processEvents()
+ok(w.plan_badge.isHidden(), "还在进度页上，照样不显示")
+w._preview_artifact(str(img), "样图.png", img.stat().st_size, "image", auto=True)
+app.processEvents()
 ok(not w.plan_badge.isHidden() and w.plan_badge.text() == "▤ 0/3",
-   f"有步骤就有角标：{w.plan_badge.text()}")
+   f"有步骤就带数：{w.plan_badge.text()}")
 
 w._on_event({"type": events.ARTIFACT, "path": str(img), "name": "样图.png",
              "size": img.stat().st_size, "kind": "image"})
