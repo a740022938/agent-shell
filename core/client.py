@@ -81,7 +81,9 @@ class LLMClient:
         #   DeepSeek 一系认 OpenAI 的 {"thinking":{"type":...}}
         #   llama.cpp 不认这个字段（发了等于没发），只认模板变量
         #       {"chat_template_kwargs":{"enable_thinking":true/false}}
-        # 判据是"这家归不归本机管"，不是猜：本机的引擎就那一个，参数就那一套。
+        # 判据是"这是不是本机那一家的 llama.cpp"，不是猜：本机的引擎就那一个，
+        # 参数就那一套。`managed` 这个名字是历史遗留（当年真在管进程），现在只
+        # 用来分这两种参数风格——程序本身已经不再启停任何进程了。
         # 以前这里写的是 `and p.get("thinking")`，本地档 thinking=False 直接把整段
         # 跳过了——开关点了没反应，就是这一行。
         if thinking is not None:

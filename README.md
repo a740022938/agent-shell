@@ -248,81 +248,31 @@ Qwen3 系默认先写一大段推理再动手。人聊天无所谓，Agent 是�
 **只对认这个软开关的模型开**：Qwen2.5、DeepSeek 这些会把 `/no_think` 当六个普通汉字
 读进上下文，白占 token 还添乱。所以做成一档配置，不按名字自动猜。
 
-### 换个底座：一个按钮，把四步压成一步
+### 换端点：只连，不起，也不杀
 
-换本地模型原来要四步：关服务 → 改启动命令 → 重开 → 回界面点「一键接管」。
-中间还得记住两个数：哪个端口、多大窗口。
+**这一节在第八十四刀变短了，因为那件事已经不归这个程序管。**
+引擎怎么被拉起来（llama-server 的 exe、gguf、ctx、ngl、`--n-cpu-moe` 那一串启动参数、
+换档时先停后起）全交给**桌面启动器**和**插头**：谁起的谁负责，本程序只认 `base_url + model`。
 
-现在控制条上有个 **⚡ 本地服务**，点开就是：
+于是界面上只剩两类动作，都不会动进程：
 
-```
-现在：Qwen4-35B-A3B-UD-IQ2_XS · 端口 8686
-────────────────────────────
-✓ Qwen4-35B-IQ2XS · 主力干活：22.8GB / 32K / 18-26 tok/s，会拆步骤、工具挑得省
-    Qwen4-35B       · 硬骨头+真看图：35GB / 128K / 1.4 tok/s，会吃满内存
-────────────────────────────
-重启当前档位
-停止服务
-```
-
-点一个档位，它自己停旧的、起新的、**等新模型真加载完**，然后把模型名、窗口、
-能力标记、思考开关、端口全部对齐并存盘。切换期间按钮变「⚡ 加载中…」，
-进度写在右下角提示条上，界面不冻（后台线程跑）。
-
-**一个必须先说清的物理约束**：两个档位**不能同时开**。35B-Q4 工作集约 30GB、
-IQ2_XS 要 12GB 显存 + 11GB 内存，这台机器 31.9GB 内存，一起开必把系统逼到
-「页文件太小」——之前 PowerShell 崩掉就是这么来的。所以「一键换」不是并行，
-是**先停后起**，代价是那几秒到一两分钟的加载时间（IQ2_XS 因为纯 mmap，只要 6 秒）。
-
-实测（真机，同一台机器）：
-
-| 动作 | 耗时 | 结果 |
+| 动作 | 在哪 | 代价 |
 |---|---|---|
-| 同档重启 | **4 秒** | PID 换新，窗口不变 |
-| 8B → 35B（历史档位，已删） | **65 秒** | 131072 窗口，`vision=true`，可用内存剩 4.8GB |
-| 35B → 8B（历史档位，已删） | 第一次失败，修好后成功 | 见下面第一个坑 |
-| 35B 起来后跑验收 | 6/6 通过 | 48.8 秒 2 次调用，`hits=1` |
-| 起 IQ2_XS | **6 秒** | 纯 mmap 只映射不预读，22.8GB 秒开 |
+| 换到另一个端点 | 顶栏模型名 → 「其他本机端点」 | 立刻生效（切之前先探一下活没活） |
+| 在这家名下换模型名 | 顶栏模型名 → 「这一家配过的模型」 | 立刻生效 |
+| 起 / 停 / 换档 | **不在这个程序里** | 用启动器或插头 |
 
-**真机撞出来的两个坑**（都写进文档了，不是"应该没问题"）：
+灯还在，但它现在只说实话：其中：
+绿=`/health` 通、黄=503 正在加载、灰=还没探、红=真连不上。
+**红的时候不会给你一个"帮你起"的按钮**——那不是它的活。
 
-1. **`taskkill` 返回 0 不等于进程没了**。35B 工作集 30GB，杀完之后内核要几十秒
-   才收完这些页；这期间 `tasklist` 里还看得见，端口其实已经关了。原来的 `stop()`
-   等 25 秒就判「没停干净」，于是切回 8B 时直接放弃——**切 35B 成功、切回 8B 失败**。
-   修法：以「进程表里消失」为准，给 60 秒，到点还在就补一刀再等。
-2. **两道"看不见"的门：`/health` 和 `/props` 一起看**。llama.cpp 在加载模型期间
-   就已经 bind 端口，这时候发请求吃 503。而且端口上可能压根是**别的模型**。
-   所以就绪判定是「`/health` 返 200」**且**「`/props` 报的 `model_path` 正是我们要的
-   那个 gguf」，两条缺一不算。这条也是 35B 切换能一次成的关键。
+配置里老字段（`server_exe`、`profiles`、`threads`）留着也不碍事，代码不读它们了。
+真要连别的本机服务（Strata 8080、LM Studio、vLLM），往 `providers` 里加一条
+`{"base_url": "...", "managed": false}` 就会出现在「其他本机端点」里。
 
-档位本身是配置，不是代码：
-
-```json
-"providers": {
-  "local": {
-    "server_exe": "C:\\llama.cpp\\b13171\\llama-server.exe",
-    "profiles": {
-      "Qwen4-35B-IQ2XS": { "model": "...IQ2_XS-00001-of-00002.gguf", "port": 8686,
-                           "ctx": 32768, "no_think": false, "reasoning_budget": -1,
-                           "extra": ["--n-cpu-moe","24","--moe-cache-mib","3072",
-                                     "--load-mode","none","--fit","off","--reasoning","auto"] },
-      "Qwen4-35B": { "model": "...", "mmproj": "...", "ctx": 131072, "no_think": false,
-                     "reasoning_budget": -1, "load_timeout": 420,
-                     "extra": ["--n-cpu-moe","40","--moe-cache-mib","5120"] }
-    }
-  }
-}
-```
-
-加一档 = 加一段 json（模型路径、窗口、要不要 `mmproj`、启动附加参数），不用改 Python。
-
-不想点界面也能命令行（我会代跑；你要自己跑也一条就够）：
-
-```powershell
-venv\Scripts\python.exe scripts\switch_profile.py              # 看状态和档位
-venv\Scripts\python.exe scripts\switch_profile.py Qwen4-35B-IQ2XS  # 切这一档
-venv\Scripts\python.exe scripts\switch_profile.py --stop       # 只停
-```
+> 当年那套「一键接管、先停后起」的实测与两个坑（`taskkill` 返回 0 不等于进程没了、
+> `/health` 和 `/props` 要一起看）没丢，记在 `docs/架构.md` 与 `docs/封板记录.md`——
+> 将来插头里重做启停时，那些坑照样会踩。
 
 ### 下模型：一条命令，断了能续
 
@@ -413,7 +363,7 @@ OpenAI 兼容接口开在某个端口上。这种「别人自己拉起的服务�
 }
 ```
 
-点顶栏模型名，菜单里就多一组「其他本机端点」，和 llama.cpp 档位并排。
+点顶栏模型名，菜单里就多一组「其他本机端点」，就这一类，没有别的分组。
 点下去只换地址，不重启引擎——服务活着没，一问就知道；没在跑就直说没跑，
 不切过去让人发一句才撞墙。
 
@@ -769,6 +719,11 @@ click_text(text="目标按钮", window="看图测试台")
 ```
 
 `{{内容}}` 是变量，跑的时候传：`flow_run("记事本写一句", {"内容": "今天下雨"})`。
+
+> **出厂示例不进你的列表**（第八十四刀）：`记事本写一句`、`另存为整条链`、`批量验证`
+> 这几份躺在 `tests/fixtures/flows/`，是给 `scripts/` 里长跑脚本当夹具用的。
+> 右栏「流程」只列 `data/flows/` 下你自己录的——别人的示例不该占你的面板。
+> 但你叫得出名字时它们还能跑（`flows.load` 会回落到夹具目录），同名时以你的那份为准。
 
 ### 能用的动作
 
@@ -2494,7 +2449,7 @@ venv\Scripts\python.exe tests\test_context.py      # 上下文估算 / 裁剪 / 
 venv\Scripts\python.exe tests\test_providers.py    # 服务商预设 / 多模型 / 新建删除 / 切模型，59 项
 venv\Scripts\python.exe tests\test_model_ctx.py    # 每模型一档窗口 / 切模型自动套 / 比例键，33 项
 venv\Scripts\python.exe tests\test_no_think.py     # 思考软开关：默认不挂 / 按服务商取 / 真值写法 / 追加位置，18 项
-venv\Scripts\python.exe tests\test_llamasrv.py     # 本地服务档位：拼命令 / 反查档位 / 就绪判定 / 配置四处对齐，46 项
+venv\Scripts\python.exe tests\test_engine.py       # 端点抽象：分组 / 探活四态 / 启停口子必须已拆，27 项
 venv\Scripts\python.exe tests\test_handoff.py      # 撞墙换手：认错 / 不乱认 / 计数升级 / 成功清账，28 项
 venv\Scripts\python.exe tests\test_verify.py       # 收尾自检：核对与误判 / 空账本不吹牛 / 叫回来补，34 项
 venv\Scripts\python.exe tests\test_notes.py        # 自检留痕：note 存读 / 不回灌 / 历史重绘 / 贴底，25 项

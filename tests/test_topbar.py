@@ -100,7 +100,6 @@ def main() -> int:
     # 用户切到云端之后这几条就全走云端分支了，测的也就不是本地灯。
     local = {"name": "local", "label": "本地 llama.cpp", "managed": True,
              "base_url": "http://127.0.0.1:8686/v1", "model": "m"}
-    w._srv_busy = False
     w._health = {}
     st, _tip = w._lamp_for(local)
     ok(st in ("down", "ok", "loading", "error"), "本地没探过也给个合法状态")

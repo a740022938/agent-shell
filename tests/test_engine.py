@@ -1,5 +1,9 @@
 """core.engine：端点抽象。界面不该知道谁在监听那个 URL。
 
+第八十四刀起这一层**只连、不起、也不杀**：`profiles/switch/stop/status` 连同
+`core/llamasrv.py`、`ui/srv_worker.py` 一起拆了。所以末尾那组「启停」用例换成了
+「这些口子必须已经不在了」——负向断言，防的是有人手滑把它们加回来。
+
 跑法：& .\\venv\\Scripts\\python.exe tests\\test_engine.py
 """
 import sys
@@ -44,8 +48,9 @@ def serve(health: int = 200, models: int = 200):
 
 
 def cfg(local_managed=None, cloud_managed=None) -> dict:
+    # profiles 是老的档位配置：故意留着，证明「配置里还有它，代码也不读了」
     local = {"base_url": "http://127.0.0.1:18686/v1", "model": "a.gguf",
-             "profiles": {"Qwen4-35B": {"note": "35B 主用"}, "Qwen3-8B": {}}}
+             "profiles": {"Qwen4-35B": {"note": "35B 主用"}}}
     if local_managed is not None:
         local["managed"] = local_managed
     cloud = {"base_url": "https://api.example.com/v1", "api_key": "k",
@@ -55,21 +60,29 @@ def cfg(local_managed=None, cloud_managed=None) -> dict:
     return {"provider": "local", "providers": {"local": local, "cloud1": cloud}}
 
 
-print("— 谁归本机管 —")
+print("— 谁算「本机那一家」（只管分组和思考参数，管不了进程）—")
 c = cfg()
 chk("local 默认算本机", engine.managed(c, "local") is True)
 chk("别的名字默认算远端", engine.managed(c, "cloud1") is False)
 chk("显式 managed=false 压过默认", engine.managed(cfg(local_managed=False), "local") is False)
 chk("显式 managed=true 也认", engine.managed(cfg(cloud_managed=True), "cloud1") is True)
 chk("不传名字时看当前 provider", engine.managed(c) is True)
-chk("managed_names 只列本机", engine.managed_names(c) == ["local"], engine.managed_names(c))
 
-print("— 档位只来自配置，不认识框架 —")
-chk("profiles 只含本机服务商", list(engine.profiles(c)) == ["local"], list(engine.profiles(c)))
-chk("档位名原样透出", "Qwen4-35B" in engine.flat_profiles(c))
-chk("档位参数原样透出", engine.flat_profiles(c)["Qwen4-35B"]["note"] == "35B 主用")
-chk("没有本机服务商时返回空", engine.flat_profiles(
-    {"provider": "x", "providers": {"x": {"base_url": "http://h/v1"}}}) == {})
+print("— 地址判定 —")
+chk("127.0.0.1 算本机地址", engine.is_local_url("http://127.0.0.1:8686/v1") is True)
+chk("localhost 算本机地址", engine.is_local_url("http://localhost:8080/v1") is True)
+chk("空串不算本机地址", engine.is_local_url("") is False)
+chk("公网地址不算本机", engine.is_local_url("https://api.deepseek.com/v1") is False)
+
+print("— 可切换的本机端点：只列本机地址、且不归本机那一家 —")
+c2 = cfg()
+c2["providers"]["strata"] = {"base_url": "http://127.0.0.1:8080/v1",
+                             "model": "strata"}
+c2["providers"]["remote"] = {"base_url": "https://api.example.com/v1"}
+chk("列出 strata、不列 remote、不列 local",
+    engine.external_names(c2) == ["strata"], engine.external_names(c2))
+chk("标了 managed 的就不算外部", engine.external_names(cfg(cloud_managed=True)) == [],
+    engine.external_names(cfg(cloud_managed=True)))
 
 print("— 探活：四种状态 —")
 s1 = serve(200, 200)
@@ -94,19 +107,16 @@ chk("端口没人听 -> down", engine.health("http://127.0.0.1:9/v1")["state"] =
 chk("base_url 空 -> down", engine.health("")["state"] == "down")
 chk("base_url 没 scheme -> down", engine.health("127.0.0.1:8686")["state"] == "down")
 
-print("— 启停：远端端点一律拒绝 —")
-r = engine.switch(c, "cloud1")
-chk("不给远端端点起进程", r["ok"] is False, r)
-chk("拒绝理由说清楚是远端", "远端" in r["detail"], r)
-
-c2 = cfg(cloud_managed=True)
-r2 = engine.switch(c2, "cloud1")
-chk("标了归本机管却没写引擎名 -> 拒绝，不瞎猜 llama",
-    r2["ok"] is False and "engine" in r2["detail"], r2)
-
-c3 = cfg(cloud_managed=True)
-c3["providers"]["cloud1"]["engine"] = "vllm"
-r3 = engine.switch(c3, "cloud1")
-chk("写了没实现的引擎名 -> 明确报错", "引擎实现" in r3.get("detail", ""), r3)
+print("— 启停口子必须已经拆干净（防手滑加回来）—")
+for gone in ("switch", "stop", "status", "profiles", "flat_profiles",
+             "engine_name", "managed_names"):
+    chk(f"engine 里没有 {gone}()", not hasattr(engine, gone),
+        [n for n in dir(engine) if not n.startswith("_")])
+chk("core 里没有 llamasrv 模块", "core.llamasrv" not in sys.modules)
+try:
+    import core.llamasrv                                 # noqa: F401
+    chk("import core.llamasrv 应该失败", False)
+except ImportError:
+    chk("import core.llamasrv 确实失败", True)
 
 print(f"\n全部 {N} 项通过")

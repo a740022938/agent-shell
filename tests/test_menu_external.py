@@ -56,10 +56,13 @@ try:
     m = w._build_model_menu()
     joined = "\n".join(x.text() for x in m.actions())
     print(joined)
-    chk("有「llama.cpp 档位」分组", "llama.cpp 档位" in joined)
+    chk("没有「llama.cpp 档位」分组了（启停已拆）", "llama.cpp 档位" not in joined)
+    chk("没有「换档要重启引擎」这种话", "重启引擎" not in joined)
     chk("有「其他本机端点」分组", "其他本机端点" in joined)
     chk("Strata 出现在菜单里", "Strata" in joined)
     chk("外部端点写明了不启停", "不启停进程" in joined)
+    chk("换档那套方法已经不在了", not hasattr(w, "_pick_profile")
+        and not hasattr(w, "_srv_switch"))
 
     print("— 没跑就不许切 —")
     w.cfg["provider"] = "local"

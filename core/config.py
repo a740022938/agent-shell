@@ -81,42 +81,9 @@ PRESETS = {
     "local": {
         "label": "本地 llama.cpp",
         "base_url": "http://127.0.0.1:8686/v1",
-        # 服务在哪个 exe 上跑：换档时要靠它起进程，也靠这个名字认进程
-        "server_exe": r"C:\llama.cpp\b13171\llama-server.exe",
-        "threads": 6,
-        # 档位：一个 gguf 一套启动参数。换档 = 停旧的、起新的、等真就绪（core/llamasrv.py）
-        "profiles": {
-            "Qwen4-35B": {
-                "model": (r"D:\AI-Models\unsloth__Qwen4-35B-A3B-GGUF\UD-Q4_K_M"
-                          r"\Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf"),
-                "mmproj": (r"D:\AI-Models\unsloth__Qwen4-35B-A3B-GGUF\UD-Q4_K_M"
-                           r"\mmproj-F16.gguf"),
-                "port": 8686,
-                "ctx": 131072,
-                "ngl": 999,
-                "no_think": False,
-                "vision": True,
-                "reasoning_budget": -1,
-                "load_timeout": 420,
-                "note": "硬骨头：35GB / 128K / 约 1.4 tok/s，能真看图，会吃满内存",
-                "extra": ["--n-cpu-moe", "40", "--moe-cache-mib", "5120",
-                          "--load-mode", "none", "--fit", "off", "--reasoning", "auto"],
-            },
-            "Qwen4-35B-IQ2XS": {
-                "model": (r"D:\AI-Models\unsloth__Qwen4-35B-A3B-GGUF\UD-IQ2_XS"
-                          r"\Qwen4-35B-A3B-UD-IQ2_XS-00001-of-00002.gguf"),
-                "port": 8686,
-                "ctx": 32768,
-                "ngl": 999,
-                "no_think": False,
-                "vision": False,
-                "reasoning_budget": -1,
-                "load_timeout": 600,
-                "note": "主力干活：22.8GB / 32K / 18-26 tok/s，会拆步骤、工具挑得省",
-                "extra": ["--n-cpu-moe", "24", "--moe-cache-mib", "3072",
-                          "--load-mode", "none", "--fit", "off", "--reasoning", "auto"],
-            },
-        },
+        # 起引擎的不在这儿：exe 路径、gguf、ctx、ngl、--n-cpu-moe 这些启动参数
+        # 归启动器或插头管，这个程序只认 base_url + model。老配置里还留着
+        # server_exe / profiles / threads 也没事——代码不读它们了，不影响连接。
         "model": "qwen4",
         "models": ["qwen4"],
         "model_ctx": {

@@ -53,12 +53,11 @@ chk("local 归本机管，不在外部名单", "local" not in engine.external_na
 chk("deepseek 是远端，不在名单", "deepseek" not in engine.external_names(cfg))
 chk("局域网里别人的服务不列进来", "lan" not in engine.external_names(cfg))
 
-print("— 能切、不能启停 —")
+print("— 只分组，不动进程 —")
 chk("managed(strata) 为假", engine.managed(cfg, "strata") is False)
 chk("managed(local) 为真", engine.managed(cfg, "local") is True)
-r = engine.switch(cfg, "strata")
-chk("对外部端点拒绝启停", r.get("ok") is False, r)
-chk("拒绝理由说清是远端", "远端" in str(r.get("detail") or ""), r)
+chk("engine 已经没有 switch()", not hasattr(engine, "switch"))
+chk("engine 已经没有 stop()", not hasattr(engine, "stop"))
 
 print("— 没跑就别切 —")
 h = engine.health("http://127.0.0.1:9/v1")

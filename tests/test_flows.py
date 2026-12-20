@@ -67,6 +67,22 @@ def main() -> int:
         check("列流程能列出", any(f["name"] == "测试流程" for f in flows.list_flows()))
         check("删除流程", flows.delete("测试流程") is True and flows.load("测试流程") is None)
 
+        print("== 1b. 出厂示例：不列进列表，但叫得出名字 ==")
+        # 示例躺在 tests/fixtures/flows，live 目录（用户自己的）里没有它们。
+        # 面板上不该出现别人的流程，但 scripts/ 里那些长跑脚本还得叫得动。
+        seeded = "记事本写一句"
+        check("live 目录里确实没有这份", not (flows.DIR / f"{seeded}.json").exists())
+        check("但按名字读得到", flows.load(seeded) is not None)
+        check("读出来真的是那份", (flows.load(seeded) or {}).get("name") == seeded)
+        check("列表里不出现", all(f["name"] != seeded for f in flows.list_flows()))
+        check("瞎编的名字仍然读不到", flows.load("根本没有这个流程") is None)
+        # live 目录里的同名文件优先：用户自己存过一份，就该用他那份
+        flows.save(seeded, [{"do": "wait", "seconds": 0.1}], "用户自己那份")
+        check("同名时 live 优先", (flows.load(seeded) or {}).get("note") == "用户自己那份",
+              (flows.load(seeded) or {}).get("note"))
+        flows.delete(seeded)
+        check("删掉自己那份又退回示例", (flows.load(seeded) or {}).get("note") != "用户自己那份")
+
         print("== 2. 变量替换 ==")
         check("单个变量", flows.render("写{{字}}", {"字": "你好"}) == "写你好")
         check("多次出现都换", flows.render("{{a}}-{{a}}", {"a": "x"}) == "x-x")

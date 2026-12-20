@@ -19,7 +19,8 @@ from pathlib import Path
 from . import attach, desktop, logging as logmod
 
 ROOT = Path(__file__).resolve().parents[1]
-DIR = ROOT / "data" / "flows"
+DIR = ROOT / "data" / "flows"           # live：用户自己录的，面板上只列这里
+SEED = ROOT / "tests" / "fixtures" / "flows"   # 出厂示例：只在被点名时读，不进列表
 
 MAX_STEPS = 80
 DEFAULT_WAIT = 0.18
@@ -68,7 +69,12 @@ def save(name: str, steps: list, note: str = "") -> Path:
 def load(name: str) -> dict | None:
     p = _path(name)
     if not p.exists():
-        return None
+        # 出厂的示例流程不放 live 目录（否则面板上永远挂着 8 条不是用户录的东西）。
+        # 它们躺在 tests/fixtures/flows 里，只有被点名时才读得到——既不当噪音，
+        # 也不让 scripts/ 里那些长跑脚本因为「示例没了」跑不起来。
+        p = SEED / _path(name).name
+        if not p.exists():
+            return None
     try:
         data = json.loads(p.read_text(encoding="utf-8"))
     except Exception:                                   # noqa: BLE001

@@ -31,7 +31,6 @@ from ui.panels.info import InfoPanel
 from ui.panels.jobs import JobsPanel
 from ui.panels.plan import PlanPanel
 from ui.sidebar import Sidebar
-from ui.srv_worker import SrvWorker
 from ui.widgets import chat_view
 from ui.widgets.chat_view import ChatView
 from ui.widgets.panel import Panel
@@ -469,7 +468,7 @@ class MainWindow(QMainWindow):
         self.topbar.set_model(
             f"{name} · {'本地' if local else '云端'}",
             f"{act['label']}\n{act['model'] or '（没配模型）'}\n{act['base_url']}\n"
-            "点一下换模型 / 换本机档位")
+            "点一下换端点 / 换模型")
         state, tip = self._lamp_for(act)
         self.topbar.set_lamp(state, tip)
 
@@ -479,9 +478,10 @@ class MainWindow(QMainWindow):
         本地：真探端口（`engine.health`），绿/黄/灰/红都是实测。
         云端：探活要花钱，而且云端没有「启动中」这个过程，所以只报**上一次调用**的
               结果，并在 tooltip 里写明是上次的——不装作实时。
+
+        本地灯不亮时只报事实（连不上 / 在加载），不承诺"我能帮你起"：
+        启停不归这个程序管，灯只管说实话。
         """
-        if getattr(self, "_srv_busy", False):
-            return "loading", "正在换档：停旧引擎、起新引擎。8B 十几秒，35B 一两分钟"
         if not self._is_local(act):
             # 没填 Key 的云端不是「不知道通不通」，是「根本发不出去」。
             # 以前这里只报上一次调用的结果，从没调过就说"不知道通不通"——
@@ -838,18 +838,13 @@ class MainWindow(QMainWindow):
 
     # ---------- 控制条 ----------
 
-    # ---------- 本地服务：换档 ----------
-    # 换档是「停旧的 → 起新的 → 等真就绪」，8B 十几秒、35B 一两分钟。
-    # 所以走后台线程（ui/srv_worker.py），进度写到右边提示条，界面不冻。
-
     # ---------- 换模型：全窗口只有一个入口 ----------
-    # 换档位 = 停旧引擎起新引擎，几秒到一两分钟；换模型名 = 立刻生效。
-    # 这两件事以前分在「模型下拉」和「⚡ 本地服务」两个控件里，看着像两件事，
-    # 结果长出了「我只是换个模型，怎么电脑开始跑东西了」这种误会。
-    # 现在合成一个菜单，各自把代价写在脸上。
+    # 这个程序只管「连谁」，不管「谁被拉起来」：引擎启停全交给插头和桌面启动器。
+    # 于是菜单里只剩两类动作——换到哪个端点（立刻就生效）、在这家名下换哪个模型名
+    # （也立刻生效）。没有哪一项会动进程，也就不需要"等一两分钟"这种提示了。
 
     def _model_menu(self) -> None:
-        """点顶栏那个模型名：本机档位 / 别的本机端点 / 这一家配过的模型，都在这一个菜单里。"""
+        """点顶栏那个模型名：别的本机端点 / 这一家配过的模型，都在这一个菜单里。"""
         m = self._build_model_menu()
         w = self.topbar.model
         m.exec(w.mapToGlobal(w.rect().bottomLeft()))
@@ -857,9 +852,6 @@ class MainWindow(QMainWindow):
     def _build_model_menu(self) -> QMenu:
         """造菜单，不弹。弹的时机归调用方，测试也只造不弹。"""
         act = self._active()
-        is_llama = engine.managed(self.cfg, act["name"])
-        pf = engine.flat_profiles(self.cfg)          # 不管现在用谁，llama 档位都列出来
-        cur = (engine.status(self.cfg, deep=False).get("profile") or "") if is_llama else ""
         ext = engine.external_names(self.cfg)
 
         m = QMenu(self)
@@ -871,17 +863,6 @@ class MainWindow(QMainWindow):
             fill = m.addAction("还没填 API Key · 发消息会 401（点这里去填）")
             fill.triggered.connect(self._settings)
         m.addSeparator()
-
-        if pf:
-            m.addAction("llama.cpp 档位 · 换档要重启引擎").setEnabled(False)
-            for name, p in pf.items():
-                hit = is_llama and name == (cur or act["model"])
-                label = ("✓ " if hit else "　　") + config.short_model(name)
-                if p.get("note"):
-                    label += f"  ·  {p['note']}"
-                a = m.addAction(label)
-                a.triggered.connect(lambda _=False, n=name: self._pick_profile(n))
-            m.addSeparator()
 
         if ext:
             m.addAction("其他本机端点 · 点一下就切，不启停进程").setEnabled(False)
@@ -909,34 +890,11 @@ class MainWindow(QMainWindow):
         m.addAction("去设置里改…").triggered.connect(self._settings)
         return m
 
-    def _pick_profile(self, name: str) -> None:
-        """选了一个本机档位：先把代价说清，再动手。
-
-        这一步不是为了多一次点击，是为了让「换模型」和「重启引擎」分开。
-        原来点一下就直接停旧起新，用户看到的是"我只是换个模型，怎么电脑
-        开始跑东西了"——动作是隐形的，账就糊涂了。现在点下去之前就知道
-        要等多久，也可以选择先不切。
-        """
-        cur = engine.status(self.cfg, deep=False).get("profile") or ""
-        if name == cur and self.cfg.get("provider") == "local":
-            self._note(f"{name} 已经在跑了")
-            return
-        ok = QMessageBox.question(
-            self, "换档位",
-            f"切到「{name}」要停掉当前引擎再起新的。\n"
-            f"8B 约十几秒，35B 约一两分钟，这期间发消息会失败。\n\n现在就切吗？",
-            QMessageBox.Yes | QMessageBox.No, QMessageBox.Yes)
-        if ok == QMessageBox.Yes:
-            self.cfg["provider"] = "local"      # 从外部端点切回来：先认回本地这一家
-            self._srv_switch(name)
-        else:
-            self._note("没切，还是原来那一档")
-
     def _pick_external(self, name: str) -> None:
-        """切到外部自己拉起的本机端点：只换地址，不碰进程。
+        """切到另一个本机端点：只换地址，不碰进程。
 
-        和换档不同，这里没有「等一两分钟」——服务活着没，一问就知道。
-        没活就直说它没在跑，别切过去让人发一句才撞墙。
+        服务活着没，一问就知道——没活就直说它没在跑，别切过去让人发一句才撞墙。
+        启动它不归这个程序：那是启动器或插头的事。
         """
         if name == (self.cfg.get("provider") or ""):
             self._note(f"已经在用 {name} 了")
@@ -946,7 +904,7 @@ class MainWindow(QMainWindow):
         base = str(e.get("base_url") or "")
         h = engine.health(base)
         if h.get("state") == "down":
-            self._note(f"{label} 没在跑（{base} 连不上），先把它启动起来")
+            self._note(f"{label} 没在跑（{base} 连不上），先用启动器把它起起来")
             return
         if h.get("state") == "loading":
             self._note(f"{label} 正在加载模型，等它就绪再切")
@@ -958,40 +916,7 @@ class MainWindow(QMainWindow):
         self._refresh_status()
         ctx_k = int((self.cfg.get("context") or {}).get("max_tokens", 0)) // 1000
         tail = f" · 窗口 {ctx_k}K" if applied else ""
-        self._note(f"已切到 {label} · 不启停进程，立刻生效{tail}")
-
-    def _srv_switch(self, name: str, action: str = "switch") -> None:
-        if getattr(self, "_srv_busy", False):
-            self._note("服务正在切换，等这一轮完")
-            return
-        self._srv_busy = True
-        self._sync_topbar()                 # 灯立刻转黄，不等线程回报
-        self.topbar.model.setEnabled(False)
-        self._note("正在停本地服务…" if action == "stop"
-                   else f"正在切到 {name}…（35B 要一两分钟，别急着发消息）", hold=0)
-
-        w = SrvWorker(self.cfg, name, action, self)
-        w.note.connect(lambda t: self._note(t, hold=0))
-        w.done.connect(self._on_srv_done)
-        w.finished.connect(w.deleteLater)
-        self._srv_worker = w            # 留住引用，别让线程被回收
-        w.start()
-
-    def _on_srv_done(self, r: dict) -> None:
-        self._srv_busy = False
-        self.topbar.model.setEnabled(True)
-        if r.get("ok"):
-            self.agent.cfg = self.cfg       # 换档改的是同一个 dict，这里只是明说
-            self._sync_bar()                # 模型名、窗口、思考下拉一起对齐
-            self._served.clear()            # 换档了，上一份"实跑"作废，重新问一次
-            QTimer.singleShot(300, self._probe_served)
-            QTimer.singleShot(300, self._probe_health)
-            self._note(r.get("detail") or "好了")
-        else:
-            self._note("本地服务：失败", hold=0)
-            QMessageBox.warning(self, "本地服务",
-                                (r.get("detail") or "原因不明")[:1500])
-        self._sync_topbar()
+        self._note(f"已切到 {label} · 立刻生效{tail}")
 
     def _note(self, text: str, hold: int = 6000) -> None:
         """控制条右边那个提示位：说一句话，亮一个黄点，到点自己收。

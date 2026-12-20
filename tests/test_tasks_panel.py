@@ -80,7 +80,11 @@ def run() -> int:
         ok(btn(panel, "run", TMP_FLOW) is None, "流程行不再有「跑一次」（第七十五刀砍的）")
         ok(btn(panel, "del", TMP_FLOW) is not None, "流程行还有「删」")
         head = flow_head(panel)
-        ok(head is not None and head.text().startswith("流程 9 条"), f"流程折成一行总账：{head.text() if head else None}")
+        # 条数按现场算，别写死：以前这里写「流程 9 条」，靠的是 data/flows 里恰好
+        # 躺着 8 条开发期示例——那 8 条被归档之后，这条断言就替别人的数据背了锅。
+        want = f"流程 {len(flows.list_flows())} 条"
+        ok(head is not None and head.text().startswith(want),
+           f"流程折成一行总账：{head.text() if head else None}（要 {want}）")
         ok(head is not None and "AI 自己会用" in head.text(), "总账上说清谁在用")
         ok(not any(r.isVisibleTo(panel) for r in panel._flow_rows), "明细默认收着")
         ok("步" not in texts(panel) or "跑一次" not in texts(panel),

@@ -1,19 +1,19 @@
 """推理端点：界面不该知道是谁在监听那个 URL。
 
-只认两件事：
+只认一件事：**一个端点 = base_url + model**，说的是 OpenAI 兼容协议
+（`/v1/chat/completions`）。真正的稳定接口是这个协议，不是 llama.cpp ——
+vLLM、SGLang、Ollama、LM Studio、llama.cpp 全讲这一套。所以代码依赖协议，
+不依赖框架。换框架 = 往 providers 里加一条配置，界面一行不改。
 
-  1. **一个端点 = base_url + model**，说的是 OpenAI 兼容协议（`/v1/chat/completions`）。
-     真正的稳定接口是这个协议，不是 llama.cpp —— vLLM、SGLang、Ollama、LM Studio、
-     llama.cpp 全讲这一套。所以代码依赖协议，不依赖框架。
-  2. **这个端点归不归本机管** = `providers.<name>.managed`。
-     归本机管的才允许界面启停；远端的只连、不启、不杀。
+**这里只连，不起，也不杀。** 引擎生命周期（谁把 llama-server 拉起来、换档、
+停旧起新）不归这个程序管：那是插头（MCP）的事，或者你自己桌面上那些启动器。
+这一层剩下的只有两件事——探活（`health`）和分组（谁算本机端点）。第八十四刀
+以前这里还有 `switch/stop/status/profiles`，全是托管引擎用的，一起拆了。
 
-于是 UI 永远不需要问「是不是 llama」。换框架 = 往 providers 里加一条配置，
-界面一行不改。**这是整套东西里唯一一个真正重要的边界。**
-
-为什么不是一个 Engine 抽象基类：现在只有一个实现。造一层基类 + 注册表，
-等于为了"以后不被绑住"先把自己绑在基类上。等真有第二个 launcher 再加，
-那时也知道该抽什么方法。
+`managed` 这个字段名留着（历史遗留，配置里已经写了），但它现在**不再表示
+"界面能动它的进程"**，只剩两个用处：思考开关的参数形状（llama.cpp 认
+chat_template_kwargs，别往它发 thinking）、以及菜单分组（本机这一家不列进
+「其他本机端点」）。真按协议该走哪条路，还得看服务端认什么。
 """
 from __future__ import annotations
 
@@ -31,24 +31,15 @@ def _entry(cfg: dict, name: str = "") -> dict:
 
 
 def managed(cfg: dict, name: str = "") -> bool:
-    """这个端点归不归本机管。
+    """这一家是不是「本机自己拉起的那一个」（历史字段名，别再当"能动进程"读）。
 
-    规矩：`managed` 字段说了算；没写就按名字猜——叫 local 的算本机，
-    其余一律当远端。远端只连不启，绝不替它杀进程。
+    规矩没变：`managed` 字段说了算；没写就按名字猜——叫 local 的算本机，
+    其余一律当远端。现在只用它决定两件小事：思考开关发什么参数、菜单里怎么分组。
     """
     e = _entry(cfg, name)
     if "managed" in e:
         return bool(e["managed"])
     return (name or (cfg.get("provider") or "local")) == "local"
-
-
-def engine_name(cfg: dict, name: str = "") -> str:
-    """用哪个 launcher 启停它。默认 llama，历史配置都不用改。"""
-    return str(_entry(cfg, name).get("engine") or "llama")
-
-
-def managed_names(cfg: dict) -> list[str]:
-    return [n for n in ((cfg.get("providers") or {}) or {}) if managed(cfg, n)]
 
 
 LOCAL_HOSTS = ("127.0.0.1", "localhost", "::1", "0.0.0.0")
@@ -61,36 +52,15 @@ def is_local_url(base_url: str) -> bool:
 
 
 def external_names(cfg: dict) -> list[str]:
-    """不归本机管、但地址在本机的端点：能切过去用，不能替它启停。
+    """不归本机这一家、但地址在本机的端点：能切过去用。
 
     典型是外部自己拉起的服务（Strata 的 8080、LM Studio、vLLM）。
-    它和 `managed` 不是一回事：managed 管「谁能动进程」，
+    它和 `managed` 不是一回事：managed 管「这是不是本机那一家」，
     这里管「界面上要不要让它出现在切换菜单里」。
     """
     provs = cfg.get("providers") or {}
     return [n for n in provs
             if not managed(cfg, n) and is_local_url((provs[n] or {}).get("base_url") or "")]
-
-
-# ---------- 档位 ----------
-
-def profiles(cfg: dict) -> dict:
-    """{服务商名: {档位名: 参数}}，只列归本机管的。
-
-    参数形状由 launcher 自己定，界面不解释，只拿来显示名字和备注。
-    """
-    return {n: _profiles_of(cfg, n) for n in managed_names(cfg)}
-
-
-def flat_profiles(cfg: dict, provider: str = "") -> dict:
-    """{档位名: 参数}。只有一个本机服务商时用这个，界面不需要多层菜单。"""
-    name = provider or (managed_names(cfg) or [""])[0]
-    return dict(_profiles_of(cfg, name)) if name else {}
-
-
-def _profiles_of(cfg: dict, name: str) -> dict:
-    # 档位就是配置里的一个 dict，读它不需要认识任何框架。
-    return dict((_entry(cfg, name).get("profiles") or {}))
 
 
 # ---------- 它还活着吗 ----------
@@ -149,41 +119,3 @@ def health(base_url: str, timeout: float = 2.0) -> dict:
         if st2 == "error":
             return {"state": "error", "detail": detail2, "code": code2}
     return {"state": "down", "detail": "连不上", "code": 0}
-
-
-# ---------- 启停（只有归本机管的才走这里） ----------
-
-def switch(cfg: dict, name: str = "", on_progress=None) -> dict:
-    """启/换档。远端端点一律拒绝——远端不是我们的进程，碰它是越界。"""
-    name = name or (cfg.get("provider") or "local")
-    if not managed(cfg, name):
-        return {"ok": False, "detail": f"{name} 是远端端点，本机不管它启停"}
-    eng = engine_name(cfg, name)
-    if eng == "llama" and name != "local":
-        # 只标了 managed 没写 engine 的端点：默认的 llama launcher 只认
-        # providers.local 那一份档位，拿别的名字去起会读错配置。
-        # 宁可报错让人补一句 engine，也别自作主张起一个错的。
-        return {"ok": False,
-                "detail": f"{name} 标了归本机管，但没写用哪个引擎（engine 字段）"}
-    if eng != "llama":
-        return {"ok": False, "detail": f"没有叫 {eng} 的引擎实现"}
-    from core import llamasrv        # 延迟导入：只有真要启停时才需要它
-    return llamasrv.switch(cfg, name, on_progress=on_progress)
-
-
-def stop(cfg: dict) -> dict:
-    """停掉所有归本机管的引擎。"""
-    for name in managed_names(cfg):
-        if engine_name(cfg, name) == "llama":
-            from core import llamasrv
-            return llamasrv.stop(cfg)
-    return {"ok": False, "detail": "没有归本机管的引擎"}
-
-
-def status(cfg: dict, deep: bool = True) -> dict:
-    """本机引擎的进程视角（跑着没、哪一档、端口）。只有 launcher 知道这些。"""
-    for name in managed_names(cfg):
-        if engine_name(cfg, name) == "llama":
-            from core import llamasrv
-            return llamasrv.status(cfg, deep=deep)
-    return {"procs": [], "profile": "", "port": 0}
