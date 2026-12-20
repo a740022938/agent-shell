@@ -96,15 +96,19 @@ def main() -> int:
        "旧定时器到点不许清掉新消息")
 
     print("— 灯的数据源 —")
+    # 造一个本地档喂进去，别用 w._active()：那个读的是用户当前选中的服务商，
+    # 用户切到云端之后这几条就全走云端分支了，测的也就不是本地灯。
+    local = {"name": "local", "label": "本地 llama.cpp", "managed": True,
+             "base_url": "http://127.0.0.1:8686/v1", "model": "m"}
     w._srv_busy = False
     w._health = {}
-    st, _tip = w._lamp_for(w._active())
+    st, _tip = w._lamp_for(local)
     ok(st in ("down", "ok", "loading", "error"), "本地没探过也给个合法状态")
     w._health = {"state": "loading", "detail": "模型在加载"}
-    st, _tip = w._lamp_for(w._active())
+    st, _tip = w._lamp_for(local)
     ok(st == "loading", "503 是黄灯（在准备），不是红灯（坏了）")
     w._health = {"state": "error", "detail": "连不上"}
-    st, tip = w._lamp_for(w._active())
+    st, tip = w._lamp_for(local)
     ok(st == "error", "真连不上才红")
     ok("连不上" in (tip or ""), "红灯必须说清为什么")
 

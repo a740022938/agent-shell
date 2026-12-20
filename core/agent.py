@@ -559,9 +559,19 @@ class Agent:
             # 上面一串工具流水、下面一行计费，中间什么都没有，看着像两行叠在一起。
             # 这里补一句说清楚：为什么停、停在哪、下一步能怎么办。
             if not said.strip():
-                self.emit({"type": events.DELTA, "text": (
-                    f"\n\n> 跑满 {max_steps} 步还没收尾，停在这里了。"
-                    f"说一句「继续」我就接着跑；这件事太大，也可以拆成两件。")})
+                # 但先看这一轮有没有真落盘的东西。有就别说"还没收尾"——
+                # 产物卡已经躺在下面了，再听一句"没做完"，用户只会以为它失败了。
+                # 只认带 path 的产物：run_shell 跑成功也是 opaque，拿它当"做完了"
+                # 就是拿删目录当成产出，骗人。
+                files = [a["path"] for a in self._artifacts if a.get("path")]
+                if files:
+                    tail = (f"\n\n> 跑满 {max_steps} 步。该做的做完了——"
+                            f"{len(files)} 个文件已经落盘，只是没来得及总结。"
+                            f"说句「继续」我给你收个尾。")
+                else:
+                    tail = (f"\n\n> 跑满 {max_steps} 步还没收尾，停在这里了。"
+                            f"说一句「继续」我就接着跑；这件事太大，也可以拆成两件。")
+                self.emit({"type": events.DELTA, "text": tail})
             self._finish(f"已达步数上限 {max_steps}，停在这里")
         finally:
             treg.ASK_HANDLER = None         # 线程收工，别留悬挂的回调
