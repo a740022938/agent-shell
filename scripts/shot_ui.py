@@ -5,11 +5,12 @@
     venv\\Scripts\\python.exe scripts\\shot_ui.py --light    # 强制浅色
 
 想拍成"有活儿在跑"的样子，就造一轮完整的回答：思考块 + 内联时间线 + 正文 +
-计量行，右边「进度」摆三步计划、「工具流水」摆三张卡。
+计量行，右边「进度」摆三步计划。时间线里**点开一步**，连「完整入参 + 返回」
+一起拍进去——那是第七十四刀从右侧流水搬过来的本事，不拍出来等于没验。
 **只改内存，不写盘**——会话、任务、流程都还是你自己的。
 
 注意：右栏的高度是**按内容收的**（见 Panel.set_fit / _fit_plan_view），
-所以这张图同时也在验「空的地方不占地方」：流水只有三张卡时不该长到半屏。
+所以这张图同时也在验「空的地方不占地方」。
 """
 import os
 import sys
@@ -22,7 +23,7 @@ if "--offscreen" in sys.argv:
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from PySide6.QtCore import QTimer  # noqa: E402
+from PySide6.QtCore import QPoint, QTimer  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
 from ui import theme  # noqa: E402
@@ -38,7 +39,6 @@ if forced:
     theme.force(forced)
     app.setStyleSheet(theme.qss())
     w.chat.restyle()
-    w.flow.restyle()
     w._update_info()
 
 # ---------- 对话：一轮完整的活 ----------
@@ -48,15 +48,21 @@ w.chat.append_reasoning(
     "如果都在根目录，就不用递归了——这个目录不长草。")
 
 STEPS = [
-    ("list_dir", {"path": "."}, 0.02, True),
-    ("find_big", {"min_mb": 1}, 0.31, True),
-    ("read_file", {"path": "日志.txt", "limit": 3}, 0.06, True),
+    ("list_dir", {"path": "D:\\agent-work"}, 0.02, True,
+     "12 个条目\n  模型.bin   3.2 GB\n  日志.txt   2.1 MB\n  备份.zip   1.4 GB\n  …"),
+    ("find_big", {"min_mb": 1}, 0.31, True,
+     "3 个超过 1MB：模型.bin、日志.txt、备份.zip"),
+    ("read_file", {"path": "日志.txt", "limit": 3}, 0.06, True,
+     "2026-12-20 21:04 启动\n2026-12-20 21:06 加载模型\n2026-12-20 21:07 就绪"),
 ]
-for i, (name, args, _secs, _ok) in enumerate(STEPS):
+for i, (name, args, _secs, _ok, _out) in enumerate(STEPS):
     w.chat.append_step(name, args, f"c{i}")
-for i, (_n, _a, secs, ok) in enumerate(STEPS):
-    w.chat.finish_step(f"c{i}", ok, secs)
+for i, (_n, _a, secs, ok, out) in enumerate(STEPS):
+    w.chat.finish_step(f"c{i}", ok, secs, out)
 
+# 点开第一步：图里要看得见「展开之后长什么样」。
+# 必须放在 close_message() 之后——收工那一刻时间线会按「超过两条就收起」折叠，
+# 先点开等于白点（第一次拍出来就是折叠头一行，什么细节都没看见）。
 # 折叠头写的是「这一轮从第一次调工具到现在」的真实墙钟时间。脚本里这几步是
 # 瞬间跑完的，不摆一下就会写成「用过 3 个工具 · 0.0s」，看着像没测到。
 if w.chat._bot is not None:
@@ -83,7 +89,15 @@ w.chat.append_metrics({"ttft": 1.8, "tps": 27.4, "completion": 312,
                        "elapsed": 13.2, "estimated": False})
 w.chat.close_message()
 
-# ---------- 右栏：进度 + 流水 ----------
+# 收工之后再把时间线摊开、点开第一步：这张图要拍的是「展开能看见入参和返回」。
+# 注意取 _round_bot：close_message() 之后 _bot 已经交棒成 None，
+# 只认 _bot 的话这段是空转（第二版图还是折叠头，就是这么来的）。
+row = w.chat._round_bot or w.chat._bot
+if row is not None:
+    row.timeline.set_open(True)
+    row.timeline._lines["c0"].set_open(True)
+
+# ---------- 右栏：只剩进度 ----------
 w.plan.set_steps([
     {"text": "列出三个大文件并核对大小", "state": "done"},
     {"text": "按 A 方案打包成 归档.zip", "state": "doing"},
@@ -91,14 +105,26 @@ w.plan.set_steps([
 ], "1/3", "选了 A：先打包再删")
 w.progress_panel.set_badge("1/3")
 
-for i, (name, args, secs, _ok) in enumerate(STEPS):
-    w.flow.add_call(name, args, f"c{i}")
-    w.flow.finish(f"c{i}", True, f"#{i} 的返回", secs)
-w.flow_panel.set_badge(str(len(STEPS)))
-
 w.show()
 
 out = ROOT / (f"shot-{forced}.png" if forced else "shot.png")
-QTimer.singleShot(620, lambda: (w.grab().save(str(out)), app.quit()))
+def snap() -> None:
+    """对准这一轮的顶：思考块 + 整条时间线（含展开的入参和返回）+ 正文。
+
+    不滚的话拍下来的是「贴底」那一屏——时间线正好被顶出去，图上一行都看不见；
+    滚到最顶又会拍到那条欢迎语（91 个工具那张表），同样看不见这一轮的活。
+    所以对准「这一轮那条回复」的 y 坐标。_want_bottom 先关掉，免得排完版又弹回底部。
+    """
+    w.chat._want_bottom = False
+    row = w.chat._round_bot or w.chat._bot
+    bar = w.chat.verticalScrollBar()
+    if row is not None:
+        y = row.mapTo(w.chat.widget(), QPoint(0, 0)).y()
+        bar.setValue(max(0, y - 10))
+    w.grab().save(str(out))
+    app.quit()
+
+
+QTimer.singleShot(620, snap)
 app.exec()
 print("saved", out, "配色:", theme.scheme())

@@ -81,13 +81,13 @@ def main() -> int:
     print("— 时间线 —")
 
     line = StepLine("read_file", {"path": r"D:\a\b.txt"})
-    ok(toolnames.zh("read_file") in line.text(), "中文名打头")
-    ok("read_file" in line.text(), "英文 id 留着，排错要对得上")
+    ok(toolnames.zh("read_file") in line.head.text(), "中文名打头")
+    ok("read_file" in line.head.text(), "英文 id 留着，排错要对得上")
     ok(line._state == "run", "刚建出来是「在跑」")
     line.finish(True, 1.234)
-    ok(line._state == "ok" and "1.2s" in line.text(), "成了：转绿并写耗时")
+    ok(line._state == "ok" and "1.2s" in line.head.text(), "成了：转绿并写耗时")
     line.finish(False, 0.5)
-    ok(line._state == "err" and theme.colors()["err"] in line.text(),
+    ok(line._state == "err" and theme.colors()["err"] in line.head.text(),
        "败了：转红")
 
     tl = Timeline()

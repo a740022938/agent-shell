@@ -1,12 +1,14 @@
-"""右栏「按内容呼吸」：空的不占地方，有内容的不切行。
+"""右栏「按内容呼吸」+ 时间线「一步能点开」：空的不占地方，有内容的不切行。
 
-第七十三刀改的就是这一件事：右栏两个面板原来各拿一半高度，
-一个是空的（一行灰字摆在大黑框正中），另一个内容多到从底部硬切半行。
-这里不靠眼睛，直接把三个数盯住：
+第七十三刀改的是右栏：两个面板原来各拿一半高度，一个是空的（一行灰字摆在
+大黑框正中），另一个内容多到从底部硬切半行。
+第七十四刀把「工具流水」整块并进对话里的时间线，右栏只剩「进度」一块。
+
+这里不靠眼睛，直接把数字和控件状态盯住：
 
 - `Panel.set_fit(h)`：整块高度必须精确等于「标题 + h」，折叠/展开都守住
-- `ToolPanel.body_height()`：空=一行，有卡按张数长，封顶 MAX_BODY_H
-- 主窗口接线：加一张卡 → 流水面板变高；`reset()` → 回到一行
+- `StepLine`：默认一行，点开才出详情；失败那一步收工就自动摊开
+- 主窗口：右栏只剩「进度」；工具调用进的是对话里的时间线，不是右边的面板
 
 跑法：venv\\Scripts\\python.exe tests\\test_panel_fit.py
 """
@@ -25,8 +27,7 @@ from PySide6.QtWidgets import (QApplication, QLabel, QSizePolicy,   # noqa: E402
                                QWidget)
 
 from ui.widgets.panel import HEADER_H, Panel                  # noqa: E402
-from ui.widgets.tool_panel import (EMPTY_BODY_H, MAX_BODY_H,   # noqa: E402
-                                   ToolPanel)
+from ui.widgets.timeline import Timeline                      # noqa: E402
 
 app = QApplication.instance() or QApplication([])
 
@@ -63,27 +64,38 @@ ok(p.sizePolicy().verticalPolicy() == QSizePolicy.Expanding, "重新允许纵向
 ok(p.maximumHeight() > HEADER_H + 1000, f"上限放开到 {p.maximumHeight()}")
 ok(p.minimumHeight() == HEADER_H + 110, f"下限回到 {HEADER_H + 110}")
 
-print("\n[4] ToolPanel.body_height：空的一行，有卡按张数长")
-tp = ToolPanel()
-ok(tp.body_height() == EMPTY_BODY_H, f"空 → {tp.body_height()}（一行）")
+print("\n[4] 时间线一步：默认一行，点开才出详情")
+tl = Timeline()
+tl.add_call("read_file", {"path": "a.txt"}, "c1")
+step = tl._lines["c1"]
+ok(step.height() > 0 and not step._open, "刚起步是收起的")
+ok(step.detail.isHidden(), "详情默认不摊开（正文不该被一串小字顶下去）")
+step.set_open(True)
+ok(not step.detail.isHidden(), "点一下就摊开")
+step.set_open(False)
+ok(step.detail.isHidden(), "再点一下收起")
 
-seen: list = []
-tp.content_changed.connect(seen.append)
-tp.add_call("list_dir", {"path": "."}, "c1")
-ok(seen == [True], f"加卡会喊一声「有内容了」，实际 {seen}")
-one = tp.body_height()
-ok(EMPTY_BODY_H < one <= MAX_BODY_H, f"一张卡 → {one}，介于一行和封顶之间")
+print("\n[5] 收工：成功不自动摊开，失败自动摊开并把回执带进去")
+tl.add_call("write_file", {"path": "b.txt"}, "c2")
+tl.finish("c2", True, 0.3, "已写入 b.txt")
+ok(tl._lines["c2"].detail.isHidden(), "成功的那步保持收起")
+ok(tl._lines["c2"].detail._state[1] == "已写入 b.txt", "回执真的存在详情里，不是只留个「成了」")
 
-for i in range(2, 22):
-    tp.add_call(f"t{i}", {}, f"c{i}")
-ok(tp.body_height() == MAX_BODY_H, f"二十一张卡封顶在 {MAX_BODY_H}，实际 {tp.body_height()}")
+tl.add_call("read_file", {"path": "没有这个文件"}, "c3")
+tl.finish("c3", False, 0.2, "找不到这个文件")
+ok(not tl._lines["c3"].detail.isHidden(), "失败那步自动摊开——出事了原因不该等人去点")
+ok("找不到" in (tl._lines["c3"].detail.body.text() or ""), "摊开的是真实原因")
 
-print("\n[5] 清空：回到一行，并且喊「没内容了」")
-tp.reset()
-ok(tp.body_height() == EMPTY_BODY_H, f"reset 后 → {tp.body_height()}")
-ok(seen[-1] is False, f"最后一声是 False，实际 {seen[-1]}")
+print("\n[6] 历史回放：只存了「调了什么」，详情老实说返回没存")
+tl2 = Timeline()
+tl2.restore([{"name": "read_file", "args": {"path": "x"}, "ok": True, "secs": 0.4}],
+            span=0.4)
+h = tl2._lines["h0"]
+ok(h.detail.isHidden(), "历史一律收起，不自己摊开")
+h.set_open(True)
+ok("旧会话" in (h.detail.body.text() or ""), "摊开只说「只存了调了什么」，不假装无输出")
 
-print("\n[6] 主窗口接线：流水面板真的跟着长 / 跟着收")
+print("\n[7] 主窗口接线：右栏只剩「进度」，工具调用进对话")
 from ui.main_window import MainWindow                          # noqa: E402
 
 w = MainWindow()
@@ -91,18 +103,19 @@ w.resize(1280, 900)
 w.show()
 app.processEvents()
 
-empty_h = w.flow_panel.height()
-ok(empty_h == HEADER_H + EMPTY_BODY_H, f"空的流水面板 = 标题 + 一行（{empty_h}）")
+ok(not hasattr(w, "flow_panel"), "「工具流水」面板已经不在了")
+ok(not hasattr(w, "flow"), "连它的数据对象一起撤了，没留半截")
+# 窗口里没被显式藏起来的 Panel 只该有一个：进度（运行信息那个是 hide() 的）
+shown = [p for p in w.findChildren(Panel) if not p.isHidden()]
+ok(len(shown) == 1 and shown[0] is w.progress_panel,
+   f"右栏只剩「进度」一块（实为 {[p.title.text() for p in shown]}）")
 
-w.flow.add_call("read_file", {"path": "a.txt"}, "x1")
-w.flow.finish("x1", True, "内容", 0.12)
+w.chat.append_step("read_file", {"path": "a.txt"}, "x1")
+w.chat.finish_step("x1", True, 0.12, "内容")
 app.processEvents()
-grew = w.flow_panel.height()
-ok(grew > empty_h, f"加一张卡后面板变高：{empty_h} → {grew}")
-ok(grew <= HEADER_H + MAX_BODY_H, "不超过封顶")
-
-print("\n[7] 进度拿剩下的高度：流水不让位，计划就会被挤")
-ok(w.progress_panel.height() > grew, f"进度 {w.progress_panel.height()} 仍比流水 {grew} 高")
+row = w.chat._bot
+ok(row is not None and row.timeline._order == ["x1"], "这一步落在对话里的时间线，不在别处")
+ok(row.timeline._lines["x1"].detail._state[1] == "内容", "回执跟着到了那一步")
 
 print("\n[8] 计划区收放：三步的计划不该留一屏空白")
 w.plan.set_steps([{"text": "第一步", "state": "done"},
@@ -116,11 +129,6 @@ app.processEvents()
 big = w.plan_view.height()
 ok(big > small, f"步骤变多，计划区变高：{small} → {big}")
 ok(big <= 150, f"最多 150，多了自己滚（实际 {big}）")
-
-w.flow.reset()
-app.processEvents()
-ok(w.flow_panel.height() == HEADER_H + EMPTY_BODY_H,
-   f"清空后回到一行（{w.flow_panel.height()}）")
 
 print(f"\n{'=' * 46}\n通过 {PASS} / 失败 {FAIL}\n{'=' * 46}")
 sys.exit(1 if FAIL else 0)

@@ -34,7 +34,6 @@ from ui.sidebar import Sidebar
 from ui.srv_worker import SrvWorker
 from ui.widgets.chat_view import ChatView
 from ui.widgets.panel import Panel
-from ui.widgets.tool_panel import ToolPanel
 from ui.widgets.top_bar import TopBar
 from ui.worker import AgentWorker
 
@@ -174,7 +173,6 @@ class MainWindow(QMainWindow):
 
         self.cfg = config.load()
         self.load_errors = {}
-        self._call_count = 0
         self._ctx = {}
         # 服务端实跑模型：_build_ui 里就会渲染模型名，所以这两样必须先生好
         self._served = {}               # base_url → "IQ2_XS · 32K · 纯文本"
@@ -542,9 +540,7 @@ class MainWindow(QMainWindow):
         theme.apply(app)
         theme.dark_titlebar(self, theme.scheme() == "dark")
         self.chat.restyle()
-        self.flow.restyle()
         for w in (getattr(self, "topbar", None),
-                  getattr(self, "tool_panel", None),
                   getattr(self, "tools_list", None)):
             if w is not None and hasattr(w, "restyle"):
                 w.restyle()
@@ -1055,42 +1051,19 @@ class MainWindow(QMainWindow):
         pv.addWidget(self.task_view, 1)
         self.progress_panel = Panel("进度", self.progress_box, expanded=True)
 
-        # ② 工具流水。对话里已经有一份内联的，这里留着当"全局账本"，
-        #    跨轮对账时还有用；观察一段时间再决定要不要撤。
-        #    它不跟「进度」平分高度：没调用过工具就只占一行，有卡才长（封顶 260）。
-        self.flow = ToolPanel()
-        self.flow.content_changed.connect(lambda _has: self._fit_flow_panel())
-        self.flow_panel = Panel("工具流水", self.flow, expanded=True)
-        self.flow_panel.set_fit(self.flow.body_height())
+        # 右栏只剩一块：进度。工具流水并回对话里那条时间线了（第七十四刀）——
+        # 同一件事在两个地方说，除了多一处会看漏，没有好处。
+        rv.addWidget(self.progress_panel, 1)
 
-        # ③ 运行信息：退休。Token / 上下文 / 工具数属于「要查才查」的东西，
+        # ② 运行信息：退休。Token / 上下文 / 工具数属于「要查才查」的东西，
         #    不值得常驻一列——真正随时要看的（模型、能不能用）已经在顶栏了。
         #    对象留着不删：`_update_info` 照常写，将来想恢复一行 show() 就行。
         self.info = InfoPanel()
         self.info_panel = Panel("运行信息", self.info, expanded=False)
         self.info_panel.hide()
 
-        rv.addWidget(self.progress_panel, 1)
-        rv.addWidget(self.flow_panel, 0)
         self._fit_plan_view()
         return right
-
-    def _fit_flow_panel(self) -> None:
-        """流水面板按内容定高：空一行，有卡按张数长。剩下的高度全给「进度」。
-
-        量两次：加卡的那一刻卡片还没排版，只能拿到估价；等这一轮事件循环走完
-        （卡片真正长出高度）再量一次，否则最后一张会卡在面板底下切一半。
-        """
-        self.flow_panel.set_fit(self.flow.body_height())
-        QTimer.singleShot(0, self._refit_flow_panel)
-
-    def _refit_flow_panel(self) -> None:
-        try:
-            h = self.flow.body_height()
-        except RuntimeError:          # 窗口已经关了
-            return
-        if self.flow_panel.height() != self.flow_panel.header.height() + h:
-            self.flow_panel.set_fit(h)
 
     def _fit_plan_view(self) -> None:
         """计划这块收到刚好放得下：短计划不留一屏空白，长计划封顶 150 自己滚。
@@ -1319,12 +1292,9 @@ class MainWindow(QMainWindow):
 
     def _reset_view(self) -> None:
         self.chat.reset()
-        self.flow.reset()
         self.plan.clear()
         self.progress_panel.set_badge("")
-        self.flow_panel.set_badge("")
         self._ctx = {}
-        self._call_count = 0
 
     def _save_session(self) -> None:
         s = self.agent.session
@@ -1375,12 +1345,9 @@ class MainWindow(QMainWindow):
             return
         self.agent.use_session(s)
         self.chat.render_history(s.messages)
-        self.flow.reset()
         self.plan.clear()
         self.progress_panel.set_badge("")
-        self.flow_panel.set_badge("")
         self._ctx = {}
-        self._call_count = 0
         self._refresh_sidebar()
         self._refresh_status()
 
@@ -1458,9 +1425,6 @@ class MainWindow(QMainWindow):
 
     def _send_text(self, text: str, images: list = None) -> None:
         self.chat.append_user(text, images)
-        self.flow.reset()
-        self.flow_panel.set_badge("")
-        self._call_count = 0
 
         self.agent.add_user(text, images)
         self._save_session()        # 先落盘，模型那边挂了提问也不丢
@@ -1516,9 +1480,6 @@ class MainWindow(QMainWindow):
         log(f"开机接上断点：{journal.summary(rec)}")
         # 提示由 agent 那边发（NOTE 事件），它还会同时记进会话；
         # 这里不再自己加一条，免得屏幕上出现两行一模一样的话
-        self.flow.reset()
-        self.flow_panel.set_badge("")
-        self._call_count = 0
         self._spawn_worker()
 
     def _cut_from_user(self, text: str):
@@ -1731,9 +1692,6 @@ class MainWindow(QMainWindow):
         elif t == events.DELTA:
             self.chat.append_delta(ev["text"])
         elif t == events.TOOL_CALL:
-            self._call_count += 1
-            self.flow_panel.set_badge(str(self._call_count))
-            self.flow.add_call(ev["name"], ev.get("args") or {}, ev["call_id"])
             self.chat.append_step(ev["name"], ev.get("args") or {}, ev["call_id"])
         elif t == events.PROGRESS:
             # 工具中途的进度（下载百分比、传了多少）。只占状态栏，不进对话：
@@ -1742,10 +1700,9 @@ class MainWindow(QMainWindow):
             self.status.setText(txt)
             self._show_step(txt)
         elif t == events.TOOL_RESULT:
-            self.flow.finish(ev["call_id"], ev.get("ok", False),
-                             ev.get("output", ""), ev.get("elapsed", 0.0))
+            # 回执直接交给时间线那一步：点开它就该看见真返回，不再有第二个面板
             self.chat.finish_step(ev["call_id"], ev.get("ok", False),
-                                  ev.get("elapsed", 0.0))
+                                  ev.get("elapsed", 0.0), ev.get("output", ""))
         elif t == events.ARTIFACT:
             # 文件真的落盘了：对话流里出一张能点的卡，别让人去文件夹里翻
             self.chat.append_artifact(ev.get("path", ""), ev.get("name", ""),

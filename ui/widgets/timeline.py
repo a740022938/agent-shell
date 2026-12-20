@@ -4,8 +4,11 @@
 搬进对话之后，看回答时顺手就能看见它调了什么、哪一步失败了，不用去右边对账。
 
 默认收成一行（「用过 3 个工具 · 4.2s」），正在执行时自动摊开，跑完自动收起。
+**每一步自己还能再点开**：完整入参 + 返回（搜索结果条目、写盘回执、报错原文）。
+第七十四刀把右侧「工具流水」整块撤掉之后，原来那张卡的本事全落在这一层，
+不再有两处各说一遍。
 
-颜色只表示状态：黄=正在跑、绿=成了、红=失败。和右侧流水、顶部状态灯同一套语义。
+颜色只表示状态：黄=正在跑、绿=成了、红=失败。和顶部状态灯同一套语义。
 没有图标、没有 emoji——一个圆点足够，眼睛扫一下就知道，不用先认图案。
 """
 import html
@@ -19,7 +22,7 @@ from PySide6.QtWidgets import (QLabel, QPushButton, QStyle, QStyleOptionButton,
 
 from core import toolnames
 from ui import theme
-from ui.widgets.tool_card import brief
+from ui.widgets.tool_detail import ToolDetail, brief
 
 
 def _esc(s) -> str:
@@ -131,27 +134,45 @@ class ShimmerHead(QPushButton):
         self.update()
 
 
-class StepLine(QLabel):
-    """一行：圆点 + 中文名 + 英文 id + 参数 + 耗时。
+class StepLine(QWidget):
+    """一步：一行摘要（圆点 + 中文名 + 英文 id + 参数 + 耗时），点开是完整入参与返回。
 
     英文 id 不删——模型和日志里认的是它，排错得对得上。
     但人第一眼该看见的是「读取网页」，所以中文粗体打头，英文退成灰字。
+
+    为什么要能点开：右侧「工具流水」撤掉之后，这里得接得住原来那张卡的全部本事
+    （完整入参、搜索结果条目、写盘回执、失败原因）。行本身保持一行——
+    台账可以展开，但正文不该被一串默认摊开的小字顶下去。
     """
 
     def __init__(self, name: str, args: dict = None, parent=None):
         super().__init__(parent)
-        self.setObjectName("stepLine")
-        self.setTextFormat(Qt.RichText)
-        self.setWordWrap(False)
-        self.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        self.setCursor(Qt.PointingHandCursor)
         self._name = name
         self._cn = toolnames.zh(name) or name
         self._brief = brief(args or {})
         self._state = "run"                  # run / ok / err
         self._t0 = time.monotonic()
         self._cost = 0.0
+        self._open = False
+
+        v = QVBoxLayout(self)
+        v.setContentsMargins(0, 0, 0, 0)
+        v.setSpacing(1)
+
+        self.head = QLabel("")
+        self.head.setObjectName("stepLine")
+        self.head.setTextFormat(Qt.RichText)
+        self.head.setWordWrap(False)
+        self.head.setTextInteractionFlags(Qt.TextSelectableByMouse)
         if self._brief:
-            self.setToolTip(f"{name}\n{self._brief}")
+            self.head.setToolTip(f"{name}\n{self._brief}")
+        v.addWidget(self.head)
+
+        self.detail = ToolDetail(name, args or {})
+        self.detail.setVisible(False)
+        v.addWidget(self.detail)
+
         self._paint()
 
     def _paint(self) -> None:
@@ -168,14 +189,33 @@ class StepLine(QLabel):
                     f'font-size:11px">{_esc(self._brief)}</span>')
         out += (f'<span style="color:{c.get("muted")};font-size:11px">'
                 f'&nbsp;&nbsp;{cost}</span>')
-        self.setText(out)
+        # 收起的箭头放行尾：扫一眼就知道这一行还能点
+        out += (f'<span style="color:{c.get("muted")};font-size:10px">'
+                f'&nbsp;&nbsp;{"▾" if self._open else "▸"}</span>')
+        self.head.setText(out)
 
-    def finish(self, ok: bool, elapsed: float = 0.0) -> None:
+    def mousePressEvent(self, event) -> None:
+        self.set_open(not self._open)
+        super().mousePressEvent(event)
+
+    def set_open(self, on: bool) -> None:
+        self._open = bool(on)
+        self.detail.setVisible(self._open)
+        self._paint()
+
+    def finish(self, ok: bool, elapsed: float = 0.0, output: str = "") -> None:
+        """收工。`output=None` 是一个特殊取值 = 这条返回没存（历史回放），详情会直说。"""
         self._state = "ok" if ok else "err"
         self._cost = float(elapsed or (time.monotonic() - self._t0))
+        self.detail.set_result(ok, output, self._cost)
+        # 失败的那一步自动摊开：出事了，原因不该等人去点一下才看见
+        if not ok:
+            self._open = True
+            self.detail.setVisible(True)
         self._paint()
 
     def restyle(self) -> None:
+        self.detail.restyle()
         self._paint()
 
 
@@ -230,10 +270,10 @@ class Timeline(QWidget):
         self._done = False
         self.set_open(True)              # 跑的时候摊开，让人看见它在动
 
-    def finish(self, call_id: str, ok: bool, elapsed: float = 0.0) -> None:
+    def finish(self, call_id: str, ok: bool, elapsed: float = 0.0, output: str = "") -> None:
         line = self._lines.get(call_id)
         if line is not None:
-            line.finish(ok, elapsed)
+            line.finish(ok, elapsed, output)
         self._head_text()
 
     def close_run(self) -> None:
@@ -261,7 +301,10 @@ class Timeline(QWidget):
         for i, s in enumerate(steps or []):
             cid = f"h{i}"
             self.add_call(s.get("name") or "?", s.get("args") or {}, cid)
-            self.finish(cid, bool(s.get("ok", True)), float(s.get("secs") or 0.0))
+            # output 传 None：会话里只存了「调了什么」，返回没存。
+            # 详情会老实说这一句，不画一个「（无输出）」假装它真的什么都没返回。
+            self.finish(cid, bool(s.get("ok", True)), float(s.get("secs") or 0.0), None)
+            self._lines[cid].set_open(False)   # 历史一律收起：旧账不该自己摊开占正文
         if not self._order:
             return
         self._done = True

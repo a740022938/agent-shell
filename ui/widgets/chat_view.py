@@ -1003,10 +1003,12 @@ class ChatView(QScrollArea):
         self._bot.timeline.add_call(name, args or {}, call_id)
         self.stick_bottom()
 
-    def finish_step(self, call_id: str, ok: bool, elapsed: float = 0.0) -> None:
+    def finish_step(self, call_id: str, ok: bool, elapsed: float = 0.0,
+                    output: str = "") -> None:
+        """一步收工。带上 `output`：点开这一行时要能看见真回执，不是只有"成了/败了"。"""
         row = self._bot if self._bot is not None else self._round_bot
         if row is not None:
-            row.timeline.finish(call_id, ok, elapsed)
+            row.timeline.finish(call_id, ok, elapsed, output)
 
     def append_metrics(self, data: dict) -> None:
         """这一轮的账。流式里会一直来，就地覆盖同一行，不会堆成一片。
