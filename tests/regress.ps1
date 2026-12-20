@@ -55,6 +55,14 @@ if (-not (Test-Path $py)) {
     exit 2
 }
 
+# 日志也得改道（这条是 2026-12-21 补的）：测试会**故意**造错误——模型返 500、
+# 命令失败、收尾落盘失败——这些句子以前原样写进 data\logs\agent-YYYYMMDD.log，
+# 跟真运行混在一起。真出问题时翻日志，半屏是 mock 的账。
+# 这一趟的日志、任务账（jobs.json）、跑批产物全落到临时目录，跑完连目录一起删。
+$logTmp = Join-Path $tmpRoot ("agent-logs-test-" + [guid]::NewGuid().ToString("N").Substring(0, 8))
+New-Item -ItemType Directory -Path $logTmp -Force | Out-Null
+$env:AGENT_LOG_DIR = $logTmp
+
 # 会连云端、会烧 token 的，默认一律不碰
 $cloudScripts = @(
     "test_deepseek.py",

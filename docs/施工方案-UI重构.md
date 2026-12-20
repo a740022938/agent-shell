@@ -302,6 +302,7 @@
 | 2026-12-21 | 第二十五刀（第九十二刀）：附件库加改道开关，堵住测试漏图 | `core\attach.py` 加模块级 `DIR`，`root()` 优先认（同 `flows.DIR` 套路），生产路径不变；9 个碰截图/存图的测试顶上改道到 `tempfile.mkdtemp`；`regress.ps1` 记附件库名单、跑完只删新冒的 | 无 | 全量 **87 脚本 / 134s 全绿**，清掉 39 项；`data\attachments` **1716 → 1716，净增 0**（改前跑一次净增 2）；顺带核对 strata@8080 实测 200 | 用户「继续吧」（自主巡查收口） |
 | 2026-12-21 | 第二十六刀（第九十三刀）：写盘失败要吭声，常驻提示不许被顶掉 | `MainWindow._save_cfg(quiet=False)` 收掉 9 处裸 `config.save`；`OSError` 时在控制条挂常驻提示「配置没写进去…这次改动只在本次运行有效」；`_note()` 加 `_note_sticky`，常驻那句不被随后的好消息覆盖，`_clear_note` / `_note("")` 复位；宽度那次走 `quiet=True` | 9 处各写各的 save 收成一个入口 | `test_composer` 14 → **22/22**；全量 **87 脚本 / 169s 全绿**，清掉 39 项 | 用户「继续吧」（自主巡查界面层静默失败） |
 | 2026-12-21 | 第二十七刀（第九十四刀）：测试连接挪到后台线程，按钮自报进度 | `ui\dialogs\settings.py`（`_Probe` / `_PROBING` / `_test_probe` / `_on_tested`） | 界面线程不再陪跑 10 秒；连点不叠请求 | `test_plug` 36/36；全量 87 脚本 175s 全绿 |
+| 2026-12-21 | 第二十八刀（第九十五刀）：日志改道，测试别往真日志里记账 | `core\logging.py`（`log_dir()`）、`core\batch.py`、`core\fsbatch.py`、`core\jobs.py`、`tests\regress.ps1`、`tests\test_logdir.py` | 砍掉四处各说各话的 LOG_DIR；回归日志/任务账/跑批产物全进临时目录 | 真日志跑前后均 3404 行（增 0）；`test_logdir` 15/15；全量 88 脚本 133s 全绿 |
 
 ---
 

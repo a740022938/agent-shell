@@ -20,10 +20,11 @@ import time
 from datetime import datetime
 from pathlib import Path
 
+from .logging import log_dir
 from .tools import registry
 
 MAX_ITEMS = 500                 # 一次最多动这么多，防手滑
-LOG_DIR = Path(__file__).resolve().parents[1] / "data" / "logs"
+# 日志/撤销账不再写死 data/logs：走 logging.log_dir()，测试期间指到临时目录
 BAD_CHARS = set('\\/:*?"<>|')   # Windows 文件名非法字符
 
 PLACEHOLDERS = "name stem ext parent i i0 n total mtime size rel_parent dir file".split()
@@ -210,12 +211,13 @@ def plan(op: str, from_dir: str = ".", pattern: str = "*", recursive: bool = Fal
 # ------------------------------------------------------------------ 真动
 
 def _undo_path() -> Path:
-    LOG_DIR.mkdir(parents=True, exist_ok=True)
+    d = log_dir()
+    d.mkdir(parents=True, exist_ok=True)
     ts = time.strftime("%Y%m%d-%H%M%S")
-    p = LOG_DIR / f"fsbatch-{ts}.json"
+    p = d / f"fsbatch-{ts}.json"
     k = 2
     while p.exists():
-        p = LOG_DIR / f"fsbatch-{ts}-{k}.json"
+        p = d / f"fsbatch-{ts}-{k}.json"
         k += 1
     return p
 
@@ -282,10 +284,11 @@ def undo(path: str) -> dict:
     连自己刚动过的账都退不了。单条路径仍然过沙箱，越界的那条记下来不硬动。
     """
     lp = Path(str(path or "")).expanduser()
+    d = log_dir()
     if not lp.is_absolute():
-        lp = LOG_DIR / lp
+        lp = d / lp
     lp = lp.resolve()
-    if LOG_DIR.resolve() not in lp.parents:
+    if d.resolve() not in lp.parents:
         lp = registry.resolve(str(path))                  # 不在这本账里，就得老实过闸
     if not lp.exists():
         raise ValueError(f"没有这份清单：{lp}")

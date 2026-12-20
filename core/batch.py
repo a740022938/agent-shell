@@ -15,11 +15,12 @@ import time
 from pathlib import Path
 
 from . import flows
+from .logging import log_dir
 
 MAX_ITEMS = 500                 # 防呆：一次最多跑这么多条
 MIN_GAP = 0.0
 DEFAULT_GAP = 0.3               # 每条之间喘口气，给上一条的窗口/对话框留时间关掉
-LOG_DIR = Path(__file__).resolve().parents[1] / "data" / "logs"
+# 日志目录不再写死成 data/logs：走 logging.log_dir()，测试期间它会被指到临时目录
 
 
 # ------------------------------------------------------------------ 参数从哪来
@@ -206,9 +207,10 @@ def _short(out: str, ok: bool) -> str:
 
 
 def _write_log(res: dict) -> Path:
-    LOG_DIR.mkdir(parents=True, exist_ok=True)
+    d = log_dir()
+    d.mkdir(parents=True, exist_ok=True)
     ts = time.strftime("%Y%m%d-%H%M%S")
-    p = LOG_DIR / f"batch-{ts}.log"
+    p = d / f"batch-{ts}.log"
     lines = [f"# 批量跑「{res['flow']}」 {time.strftime('%Y-%m-%d %H:%M:%S')}",
              f"# 共 {res['total']} 条，成 {res['ok']}，败 {res['fail']}，跳过 {res['skipped']}"
              + ("（中途按 on_fail=stop 停了）" if res.get("stopped") else ""),

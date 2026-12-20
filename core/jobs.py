@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import re
 import threading
@@ -25,8 +26,12 @@ from pathlib import Path
 from . import desktop, flows, logging as logmod
 
 ROOT = Path(__file__).resolve().parents[1]
-FILE = ROOT / "data" / "jobs.json"
-LOG_DIR = ROOT / "data" / "jobs"     # run 类任务的输出日志落这里
+# 测试期间（回归脚本设了 AGENT_LOG_DIR）任务账和跑批产物也一起改道，
+# 不然跑一趟回归，用户的 data\jobs 里多出几个假任务日志、jobs.json 被重写成空表。
+_ENV_DIR = (os.environ.get("AGENT_LOG_DIR") or "").strip()
+_STATE = Path(_ENV_DIR) if _ENV_DIR else None
+FILE = (_STATE / "jobs.json") if _STATE else (ROOT / "data" / "jobs.json")
+LOG_DIR = (_STATE / "jobs") if _STATE else (ROOT / "data" / "jobs")
 
 TICK = 1.0                 # 每秒看一次表
 MIN_GAP = 5                # 再急也别快过 5 秒，不然截图都来不及
