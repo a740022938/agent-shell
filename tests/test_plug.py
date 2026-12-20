@@ -135,6 +135,45 @@ _warned.clear()
 sd._ok()
 chk("插头配错时不许关窗", sd.result() != 1 and _warned, (_warned, sd.result()))
 
+print("— 测试连接不许冻界面 —")
+# 以前 _test() 是在界面线程里直接 urlopen(timeout=10)：地址不通就僵满 10 秒。
+# 现在请求扔进 _Probe 线程，按钮先变「正在测试…」，回来再还原。
+import time as _time  # noqa: E402
+import urllib.error as _uerr  # noqa: E402
+
+
+def _slow_then_fail(*a, **k):
+    _time.sleep(0.4)                       # 假装一个卡住的端点
+    raise _uerr.URLError("连不上（测试用）")
+
+
+_real = sd.test_btn.text()
+# 上面那个 cfg6 没配服务商（combo 是空的），这条要的是「有地址、地址不理人」，
+# 另起一个配好本机服务商的窗口来测，别去动前面的断言。
+cfg7 = {"mcp": {"servers": {}}, "provider": "local", "ui": {}, "providers": {
+    "local": {"label": "本机", "base_url": "http://127.0.0.1:8686/v1",
+              "api_key": "", "model": "qwen-test"}}}
+sd2 = SettingsDialog(cfg7, None)
+_real = sd2.test_btn.text()
+with mock.patch("urllib.request.urlopen", _slow_then_fail):
+    _warned.clear()
+    t0 = _time.monotonic()
+    sd2._test()                            # 这一下必须立刻返回
+    spent = _time.monotonic() - t0
+    chk("调用立刻返回（<0.2 秒）", spent < 0.2, f"{spent:.3f}s")
+    chk("按钮变成正在测试…", sd2.test_btn.text() == "正在测试…", sd2.test_btn.text())
+    chk("按钮这期间是灰的", sd2.test_btn.isEnabled() is False)
+    chk("后台线程真的在跑",
+        getattr(sd2, "_test_probe", None) is not None and sd2._test_probe.isRunning())
+
+    deadline = _time.monotonic() + 5
+    while _time.monotonic() < deadline and not _warned:
+        app.processEvents()
+        _time.sleep(0.02)
+    chk("结果回来照实报失败", bool(_warned) and "连不上" in _warned[0], _warned)
+chk("按钮还原成「测试连接」", sd2.test_btn.text() == _real, sd2.test_btn.text())
+chk("按钮也重新可点", sd2.test_btn.isEnabled() is True)
+
 print()
 print(f"插头页测试 {ok}/{ok + fail}" + ("" if not fail else f"，失败：{fails}"))
 sys.exit(0 if not fail else 1)

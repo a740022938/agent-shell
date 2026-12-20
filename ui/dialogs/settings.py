@@ -8,7 +8,7 @@ import json
 import urllib.request
 from pathlib import Path
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QThread, Signal
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox,
     QDoubleSpinBox, QFileDialog, QFormLayout, QHBoxLayout, QLabel, QLineEdit,
@@ -31,6 +31,36 @@ def _is_download_dir(p) -> bool:
         return Path(str(p)).resolve() == (config.DATA_DIR / "downloads").resolve()
     except (OSError, ValueError):
         return False
+
+
+# 正在跑的探针。QThread 还活着的时候对象被回收，进程会直接崩，
+# 所以拿一个模块级集合钉住，跑完（finished）再放手。
+_PROBING = set()
+
+
+class _Probe(QThread):
+    """后台敲一下 /models。
+
+    放主线程的话，地址不可达（防火墙丢包、模型还在加载）时整个窗口要僵到超时（10 秒），
+    Windows 上直接显示「未响应」——只是问一句通不通，不该把界面钉住。
+    """
+
+    done = Signal(bool, object)          # (连通?, 模型名列表 或 错误话)
+
+    def __init__(self, url: str, key: str, parent=None):
+        super().__init__(parent)
+        self._url = url
+        self._key = key
+
+    def run(self) -> None:                                  # noqa: D401
+        try:
+            req = urllib.request.Request(
+                self._url, headers={"Authorization": f"Bearer {self._key}"})
+            with urllib.request.urlopen(req, timeout=10) as r:
+                data = json.loads(r.read().decode("utf-8", "replace"))
+            self.done.emit(True, [m.get("id", "?") for m in (data.get("data") or [])])
+        except Exception as e:                              # noqa: BLE001
+            self.done.emit(False, str(e) or type(e).__name__)
 
 
 def _collect_models(combo: QComboBox, current: str) -> list:
@@ -261,10 +291,10 @@ class SettingsDialog(QDialog):
         self.probe_btn.clicked.connect(self._probe)
         acts.addWidget(self.probe_btn)
 
-        test = QPushButton("测试连接")
-        test.setObjectName("ghost")
-        test.clicked.connect(self._test)
-        acts.addWidget(test)
+        self.test_btn = QPushButton("测试连接")
+        self.test_btn.setObjectName("ghost")
+        self.test_btn.clicked.connect(self._test)
+        acts.addWidget(self.test_btn)
         acts.addStretch(1)
         actwrap = QWidget()
         actwrap.setLayout(acts)
@@ -644,35 +674,54 @@ class SettingsDialog(QDialog):
             "不会再假装读了文件或跑了命令。")
 
     def _test(self) -> None:
+        """问一句通不通。**请求在后台跑**，按钮在这期间换成「正在测试…」——
+        以前是在界面线程里直接 urlopen，地址不通就僵满 10 秒，窗口显示「未响应」。"""
         self._store_provider()
         name = self.combo.currentData()
         p = config.active({**self.cfg, "provider": name})
         url = p["base_url"].rstrip("/") + "/models"
+
+        # 注意：属性名别叫 _probe——那是「会不会调工具」那个按钮的槽，重名会把方法顶掉
+        if getattr(self, "_test_probe", None) is not None and self._test_probe.isRunning():
+            return                                    # 上一次还在跑，别叠第二个
+        self.test_btn.setEnabled(False)
+        self.test_btn.setText("正在测试…")
+
+        probe = _Probe(url, p["api_key"] or "sk-local")
+        _PROBING.add(probe)
+        probe.done.connect(
+            lambda ok, payload, p=p, url=url: self._on_tested(ok, payload, p, url))
+        probe.finished.connect(lambda pr=probe: _PROBING.discard(pr))
+        self._test_probe = probe
+        probe.start()
+
+    def _on_tested(self, ok: bool, payload, p: dict, url: str) -> None:
+        """后台回来了：先把按钮还原，再照实说结果。"""
         try:
-            req = urllib.request.Request(
-                url,
-                headers={"Authorization": f"Bearer {p['api_key'] or 'sk-local'}"},
-            )
-            with urllib.request.urlopen(req, timeout=10) as r:
-                data = json.loads(r.read().decode("utf-8", "replace"))
-            names = [m.get("id", "?") for m in (data.get("data") or [])]
-            # 官方返回的模型名直接进候选，省得手敲（显示短名，存的还是全名）
-            have = {self.model.itemData(i) or self.model.itemText(i)
-                    for i in range(self.model.count())}
-            added = 0
-            for n in names[:40]:
-                if n and n not in have:
-                    self.model.addItem(config.short_model(n), n)
-                    have.add(n)
-                    added += 1
-            more = f"\n\n已加入候选 {added} 个模型，点「保存」记住。" if added else ""
-            QMessageBox.information(
-                self, "连接正常",
-                f"{p['label']} 可用。\n\n模型列表：\n"
-                + ("\n".join(config.short_model(n) for n in names[:12]) or "（空）") + more,
-            )
-        except Exception as e:
-            QMessageBox.warning(self, "连接失败", f"{p['label']}\n{url}\n\n{e}")
+            self.test_btn.setEnabled(True)
+            self.test_btn.setText("测试连接")
+        except RuntimeError:                   # 对话框已经被关了（C++ 对象没了）
+            return
+        if not ok:
+            QMessageBox.warning(self, "连接失败", f"{p['label']}\n{url}\n\n{payload}")
+            return
+
+        names = list(payload or [])
+        # 官方返回的模型名直接进候选，省得手敲（显示短名，存的还是全名）
+        have = {self.model.itemData(i) or self.model.itemText(i)
+                for i in range(self.model.count())}
+        added = 0
+        for n in names[:40]:
+            if n and n not in have:
+                self.model.addItem(config.short_model(n), n)
+                have.add(n)
+                added += 1
+        more = f"\n\n已加入候选 {added} 个模型，点「保存」记住。" if added else ""
+        QMessageBox.information(
+            self, "连接正常",
+            f"{p['label']} 可用。\n\n模型列表：\n"
+            + ("\n".join(config.short_model(n) for n in names[:12]) or "（空）") + more,
+        )
 
     # ---------- 结果 ----------
 
