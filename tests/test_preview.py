@@ -147,7 +147,7 @@ w.resize(1280, 900)
 w.show()
 app.processEvents()
 
-ok(w.right_stack.currentWidget() is w.progress_panel, "开机时右栏是进度")
+ok(w.right_stack.currentWidget() is w.progress_page, "开机时右栏是进度")
 ok(w.plan_badge.isHidden(), "进度页自己摆着的时候，角标是多余的装饰")
 
 # 没排计划就出产物：进度页里还有定时任务/流程，这颗门必须照样出现
@@ -182,19 +182,19 @@ ok(w.split.sizes()[2] >= 200, "右栏有宽度（默认/自动补宽都算）")
 print("\n[8] 点角标 / ✕ → 回进度；这一轮不再被抢")
 QTest.mouseClick(w.plan_badge, Qt.LeftButton)
 app.processEvents()
-ok(w.right_stack.currentWidget() is w.progress_panel, "点角标回到进度")
+ok(w.right_stack.currentWidget() is w.progress_page, "点角标回到进度")
 ok(w._preview_pinned, "记住了：这一轮他自己选的进度")
 
 w._on_event({"type": events.ARTIFACT, "path": str(md), "name": "说明.md",
              "size": md.stat().st_size, "kind": ""})
 app.processEvents()
-ok(w.right_stack.currentWidget() is w.progress_panel,
+ok(w.right_stack.currentWidget() is w.progress_page,
    "同一轮又来一件：画面不抢，只当没发生（进度还在这儿）")
 
 w._preview_pinned = False        # 等同下一条消息开始（_send_text 里就干这个）
 w.preview.closed.emit()
 app.processEvents()
-ok(w.right_stack.currentWidget() is w.progress_panel, "✕ 也回进度")
+ok(w.right_stack.currentWidget() is w.progress_page, "✕ 也回进度")
 ok(w._preview_pinned, "✕ 同样算「这一轮别再抢」")
 
 print("\n[9] 右栏被拖成 0 时，产物来了要能自己长回来")
@@ -211,8 +211,30 @@ print("\n[10] 换会话：预览清干净，右栏回进度")
 w._reset_preview()
 app.processEvents()
 ok(w.preview.path == "" and w.preview.info.text() == "", "上一场的文件不留在右栏")
-ok(w.right_stack.currentWidget() is w.progress_panel, "右栏回默认态")
+ok(w.right_stack.currentWidget() is w.progress_page, "右栏回默认态")
 ok(not w._preview_pinned, "让位记录也归零")
+ok(w.last_seen.isHidden(), "没看过东西时，「上次看的」不出现")
+
+print("\n[11] 回看：产物卡滚出屏幕后，还能从进度页回到那一件")
+w._preview_artifact(str(md), "说明.md", md.stat().st_size, "", auto=True)
+app.processEvents()
+ok(w.last_seen.isHidden(), "正在看预览时，那行不占地方（眼前就是它）")
+
+w._show_progress(manual=True)
+app.processEvents()
+ok(not w.last_seen.isHidden(), "回到进度后，那行出现了")
+ok("说明.md" in w.last_seen.text(), f"写的正是刚才那件：{w.last_seen.text()}")
+
+QTest.mouseClick(w.last_seen, Qt.LeftButton)
+app.processEvents()
+ok(w.right_stack.currentWidget() is w.preview, "点一下回到预览")
+ok(w.preview.path == str(md), "还是刚才那件，没被重装的空壳")
+ok(w.last_seen.isHidden(), "回来了它就收起来（同一件事不说两遍）")
+ok(not w.plan_badge.isHidden(), "底栏角标随之接手")
+
+w._reset_preview()
+app.processEvents()
+ok(w.last_seen.isHidden(), "换会话后那行也得消失（上一场的文件已经不在右栏）")
 
 print(f"\n{'=' * 46}\n通过 {PASS} / 失败 {FAIL}\n{'=' * 46}")
 sys.exit(1 if FAIL else 0)

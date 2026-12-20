@@ -253,6 +253,10 @@ QPushButton#planBadge {{ background:{c['ghost_bg']}; border:1px solid {c['border
                          border-radius:5px; color:{c['muted']}; font-size:11px;
                          padding:0 8px; }}
 QPushButton#planBadge:hover {{ color:{c['accent']}; border-color:{c['accent']}; }}
+/* 进度页顶上那行「上次看的」：低调，但点得动——它是一条门，不是一句话 */
+QPushButton#lastSeen {{ background:transparent; border:none; color:{c['muted']};
+                        font-size:11px; text-align:left; padding:2px 2px 0 4px; }}
+QPushButton#lastSeen:hover {{ color:{c['accent']}; }}
 QLabel#notice {{ color:{c['err']}; font-size:13px; padding:2px; }}
 QLabel#noticeOk {{ color:{c['fg']}; font-size:13px; padding:2px;
                    border-left:2px solid {c['accent']}; padding-left:8px; }}

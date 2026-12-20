@@ -1088,8 +1088,25 @@ class MainWindow(QMainWindow):
         self.preview = PreviewPanel()
         self.preview.closed.connect(self._show_progress)
 
+        # 回到看过的那一件（第七十九刀）：产物卡一滚出屏幕，就再没有入口回预览了。
+        # 这行只在「进度的页面上、而且右栏确实记得一件」时出现——
+        # 它回答的是「你刚才在看什么」，所以摆在进度页的题头上，不占底栏。
+        self.last_seen = QPushButton("")
+        self.last_seen.setObjectName("lastSeen")
+        self.last_seen.setCursor(Qt.PointingHandCursor)
+        self.last_seen.setToolTip("回到刚才那件的预览")
+        self.last_seen.clicked.connect(lambda: self._back_to_preview())
+        self.last_seen.hide()
+
+        self.progress_page = QWidget()
+        pg = QVBoxLayout(self.progress_page)
+        pg.setContentsMargins(0, 0, 0, 0)
+        pg.setSpacing(4)
+        pg.addWidget(self.last_seen, 0)
+        pg.addWidget(self.progress_panel, 1)
+
         self.right_stack = QStackedWidget()
-        self.right_stack.addWidget(self.progress_panel)
+        self.right_stack.addWidget(self.progress_page)
         self.right_stack.addWidget(self.preview)
         rv.addWidget(self.right_stack, 1)
 
@@ -1106,25 +1123,41 @@ class MainWindow(QMainWindow):
     # ---------- 右栏：一场两用（进度 ⇄ 预览） ----------
 
     def _sync_plan_badge(self) -> None:
-        """角标 = 「进度被预览挤走了，点这儿回去」。
+        """底栏角标 + 进度页那行「上次看的」，一起按当前页刷。
 
-        带数的时候写 `▤ 1/3`：预览占着右栏，人只想知道「活儿没停吧」。
-        **没排计划也得有这颗门**——进度页里还有定时任务和流程，
-        藏着它等于预览一开就回不去（真机第一次试就撞上了：那轮模型没排计划）。
-        进度页正显示时不需要它，那会儿它就是多余的装饰。
+        角标 = 「进度被预览挤走了，点这儿回去」；带数写 `▤ 1/3`，没计划写 `▤ 进度`
+        （进度页里还有定时任务和流程，门不能因为没计划就不存在）。
+        「上次看的」= 反方向的门：产物卡滚出屏幕之后，就靠它回预览。
         """
-        p = self.plan.progress_text()
-        self.plan_badge.setText(f"▤ {p}" if p else "▤ 进度")
-        self.plan_badge.setVisible(
-            self.right_stack.currentWidget() is self.preview)
+        # 收尾阶段排到队的这一枪（定时器/信号）会碰上「控件已随窗口拆掉」，
+        # 那时不出声地跳过就行——它不是错误，是窗口关了。
+        try:
+            on_preview = self.right_stack.currentWidget() is self.preview
+            p = self.plan.progress_text()
+            self.plan_badge.setText(f"▤ {p}" if p else "▤ 进度")
+            self.plan_badge.setVisible(on_preview)
+
+            name = self.preview.title.text() if self.preview.path else ""
+            self.last_seen.setText(f"上次看的：{name} ›")
+            self.last_seen.setVisible(bool(name) and not on_preview)
+        except RuntimeError:
+            return
 
     def _show_progress(self, manual: bool = True) -> None:
         """右栏切回进度。manual=用户自己点的（角标 / ✕）。"""
-        self.right_stack.setCurrentWidget(self.progress_panel)
+        self.right_stack.setCurrentWidget(self.progress_page)
         self._sync_plan_badge()
         if manual:
             # 他明说了要看进度，这一轮后面的产物就别再把画面抢走
             self._preview_pinned = True
+
+    def _back_to_preview(self) -> None:
+        """「上次看的」那行：回到还记着的那一件，不重新加载。"""
+        if not self.preview.path:
+            return
+        self.right_stack.setCurrentWidget(self.preview)
+        self._sync_plan_badge()
+        self.preview.setFocus()
 
     def _preview_artifact(self, path: str, name: str = "", size: int = 0,
                           kind: str = "", auto: bool = False) -> None:
