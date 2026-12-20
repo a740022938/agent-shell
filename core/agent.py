@@ -14,7 +14,7 @@ import threading
 import time
 
 from . import (artifacts, attach, config, context, events, handoff, journal, memory,
-               ocr, store, toolnames, tools, verify)
+               ocr, store, toolnames, tools, verify, watchdog)
 from .client import LLMClient
 from .logging import log
 from .session import Session
@@ -264,6 +264,11 @@ class Agent:
         # 通了就清账；到 handoff.HARD_AT 次不再只给建议，把话说死。
         self._fails = {}
 
+        # 看门狗：按"工具名"计数，参数怎么变都算在同一把刀上。
+        # 上面那份 _fails 按参数计数，参数一变就清零——真机上 35B 就是靠
+        # 换编号、换路径写法把这个账一直清零，HARD_AT 永远够不着，绕满 20 步。
+        self._dog = watchdog.Watchdog()
+
         # 收尾自检：这轮落了盘的东西 + 已经被叫回来补过几次
         self._artifacts = []
         self._verifies = 0
@@ -366,6 +371,7 @@ class Agent:
     def run(self) -> None:
         self._stop = False
         self._fails = {}                    # 撞墙计数按"这一次任务"重算
+        self._dog.reset()                   # 看门狗同理：新任务不带旧账
         self._wall = None                   # 撞到第三面墙的那一组，等这批工具跑完就停
         self._said = ""                     # 这一轮最后那段正文
         self._turn_saved = False            # 这一轮落过 assistant 没有，收尾别重复记
@@ -450,6 +456,7 @@ class Agent:
         if pick:
             self._artifacts = list(pick.get("artifacts") or [])
             self._fails = dict(pick.get("fails") or {})
+            self._dog.seed(self._fails)         # 旧账折成"每个工具失败过几次"
             self._verifies = int(pick.get("verifies") or 0)
             if step0 >= max_steps:              # 上次卡在上限边上，给它两步收尾
                 max_steps = step0 + 2
@@ -673,6 +680,26 @@ class Agent:
         self.emit({"type": events.TOOL_CALL, "name": name, "args": args,
                    "call_id": call["id"]})
 
+        # 看门狗：这个工具这一轮已经失败太多次（参数怎么变都算），不再执行。
+        # 挡在审批之前——拦下来的活本来就不该拿去问用户放不放行。
+        dog = getattr(self, "_dog", None)
+        if dog is None:                  # 测试壳用 __new__ 造的，没走过 __init__
+            dog = self._dog = watchdog.Watchdog()
+        gate = dog.allow(name)
+        if not gate["ok"]:
+            out = gate["why"]
+            log(f"看门狗拦截 {name}：本轮已失败 {gate['n']} 次")
+            self.emit({"type": events.TOOL_RESULT, "name": name,
+                       "call_id": call["id"], "ok": False, "output": out,
+                       "elapsed": 0.0, "args": args})
+            self._ui_tool(name, args, False, 0.0)
+            # 拦到第二次就别再喂步数了：这条道它转不出来，收工把话说清楚
+            if gate.get("hard") and not self._wall:
+                self._wall = {"name": name, "args": _ui_args(args),
+                              "out": out[:400], "n": gate["n"], "src": "dog"}
+                log(f"看门狗硬停：{name} 已被拦 {self._dog.blocks} 次")
+            return out, []
+
         if self._need_confirm(name):
             if not self._ask(name, args, call["id"]):
                 out = ("用户拒绝了这次操作，命令没有执行。"
@@ -692,6 +719,7 @@ class Agent:
             out = f"{type(e).__name__}: {e}"
             ok = False
         elapsed = time.time() - t0
+        self._dog.feed(name, ok)             # 成功清零，失败加一（参数不参与）
 
         if ok:
             out = self._unwrap_plan(out)
@@ -976,7 +1004,16 @@ class Agent:
             brief = brief[:160] + "…"
         lines = (w.get("out") or "").splitlines()
         err = lines[0][:160] if lines else "（工具没给出错因）"
-        text = (f"> 停在这里：`{name}` 连续 {n} 次栽在同一个错上，"
+        # 两种墙的说法不一样：handoff 记的是「同一组参数栽同一个错」，
+        # 看门狗记的是「参数换了一路，错的是同一类」。对用户来说都很具体，
+        # 混着说会让人以为是同一个参数被敲了 N 遍。
+        if w.get("src") == "dog":
+            what = f"这一轮连着失败 {n} 次，参数换了、路没换"
+            why = f"看门狗硬停 · {name} 失败 {n} 次"
+        else:
+            what = f"连续 {n} 次栽在同一个错上"
+            why = f"撞墙硬停 · {name} 连续 {n} 次失败"
+        text = (f"> 停在这里：`{name}` {what}，"
                 f"再往下跑只是原地打转。\n>\n"
                 f"> 卡在哪：`{name}({brief})`\n>\n"
                 f"> {err}\n>\n"
@@ -984,7 +1021,7 @@ class Agent:
         self.emit({"type": events.DELTA, "text": "\n\n" + text})
         self.session.add_assistant(text, ui=self._ui_brief_data())
         self._turn_saved = True                  # 这条已经是那一轮的收尾了
-        self._finish(f"撞墙硬停 · {name} 连续 {n} 次失败")
+        self._finish(why)
 
     def _close_turn(self, reason: str) -> None:
         """这一轮不管怎么收场，历史里都得留一条。

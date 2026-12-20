@@ -141,12 +141,14 @@ def main() -> int:
         ok("没走到结论" in rows[0]["text"] and "已停止" in rows[0]["text"],
            "并且写明是哪一种断法")
 
-        print("— 参数不同的失败不累计 —")
+        print("— 参数不同的失败不累计（handoff 只管同一组参数） —")
         ag = make_agent()
         with mock.patch("core.agent.tools.call", boom):
-            for i in range(4):
+            for i in range(3):
                 ag._exec_one(call(args={"path": f"D:\\x{i}.txt"}), [])
         ok(ag._wall is None, "换了参数的失败是新的一堵墙，不该凑成三次")
+        ok(ag._dog.fails.get("read_file") == 3,
+           "但看门狗按工具名另有账（到 4 次才拦，那一层由 test_watchdog 验）")
 
         print("— 成功一次就把账清掉 —")
         ag = make_agent()
