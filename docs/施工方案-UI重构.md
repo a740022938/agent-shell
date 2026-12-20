@@ -290,6 +290,7 @@
 | 2026-12-21 | 第十三刀（第八十刀） | 会话私有产物目录 `data\artifacts\<会话id>\`：提示词直接报给模型；删会话报「N 个产物（共 x）」再整块清掉；只认目录不认路径表，目录外文件一个不动；`config` 额外目录补上 `data\artifacts`（否则 `resolve` 拦住 write_file） | 新增 `test_artsession` 31/31；全量 83 脚本 / 156s，除 `test_llamasrv` 全绿 | 用户：「不删除对话的话，文件就让他存在……删除那就真删除了，除非提前保存」 |
 | 2026-12-21 | 第十四刀（第八十一刀） | 右栏宽度记进 `ui.right_width`（拖完 400ms 落盘 + 关窗补落，0 也记，钳 0…900）；对话区显式 `MIN_CENTER_W=320`，拆掉按内容浮动的隐形下限——原来 `minimumSizeHint` 能顶到 900，右栏拖到约 200 就撞墙 | 新增 `test_rightwidth` 19/19；全量 84 脚本 / 163s，除 `test_llamasrv` 全绿 | 用户：「右边可以默认宽度也可以鼠标自由大小」 |
 | 2026-12-21 | 第十五刀（第八十二刀） | 双击对话/右栏之间的把手 → 右栏回默认 380（收着时拉出来），双击算他的动作所以落盘；把手 tooltip 写明 | `test_rightwidth` 24/24；全量 84 脚本 / 172s，除 `test_llamasrv` 全绿 | 用户：「那好，开工」 |
+| 2026-12-21 | 第十六刀（第八十三刀）：右栏内嵌播放 | 新增 `ui/widgets/player.py`：`QMediaPlayer`+`QAudioOutput`+`QVideoSink`，视频自己收帧塞 `FitLabel`（`QVideoWidget` 是独立合成层，grab 全黑）；控制行全中文「播放/暂停」「静音/开声」+ 进度条 + 时钟；音频是居中 120×120「音」牌；`ui/widgets/fit.py` 提出共用缩放；`chat_view.set_hush_hook` 换会话/换位自动收声；回进度页收声、回预览重装源但不自动播；放完再点播放先回零 | 新增 `test_media_play` 31/31；`test_preview` 54/54；全量 85 脚本 / 166s，除 `test_llamasrv` 全绿 | 用户实测稿后：「干得漂亮👍开工」；能力边界问「是开源的么？」→ QtMultimedia（LGPLv3，venv 自带，零新装） |
 
 ---
 
