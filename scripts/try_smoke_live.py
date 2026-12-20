@@ -83,6 +83,15 @@ def child() -> int:
     data.setdefault("ui", {})
     data["ui"]["thinking"] = False          # 冒烟要快，不需要想
     data["max_steps"] = 6
+    # SMOKE_PROVIDER=deepseek 这种写法可以把冒烟指到指定服务商（验云端链路时用）
+    want = (os.environ.get("SMOKE_PROVIDER") or "").strip()
+    if want:
+        if want not in (data.get("providers") or {}):
+            print(f"冒烟跳过：配置里没有服务商 {want!r}（有：{list((data.get('providers') or {}))}）")
+            shutil.rmtree(tmp, ignore_errors=True)
+            return 0
+        data["provider"] = want
+        print(f"（冒烟指定服务商：{want}）", flush=True)
     io.open(cfg_copy, "w", encoding="utf-8", newline="").write(
         json.dumps(data, ensure_ascii=False, indent=2))
 
@@ -181,6 +190,14 @@ def child() -> int:
     w.close()
     app.processEvents()
 
+    # 产物可能落在真工作区（模型会挑地方）：临时目录外的那个得自己收掉，
+    # 不然冒烟跑一次就在你的工作区里留一个 smoke-*.txt
+    if landed is not None:
+        try:
+            if tmp not in landed.parents:
+                landed.unlink()
+        except OSError:
+            pass
     shutil.rmtree(tmp, ignore_errors=True)
 
     if fails:

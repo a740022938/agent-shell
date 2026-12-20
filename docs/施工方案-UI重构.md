@@ -305,6 +305,7 @@
 | 2026-12-21 | 第二十八刀（第九十五刀）：日志改道，测试别往真日志里记账 | `core\logging.py`（`log_dir()`）、`core\batch.py`、`core\fsbatch.py`、`core\jobs.py`、`tests\regress.ps1`、`tests\test_logdir.py` | 砍掉四处各说各话的 LOG_DIR；回归日志/任务账/跑批产物全进临时目录 | 真日志跑前后均 3404 行（增 0）；`test_logdir` 15/15；全量 88 脚本 133s 全绿 |
 | 2026-12-21 | 第二十九刀（第九十六刀）：存储页别把宽限期说成「都在用」 | `core\attach.py`（`young` / `young_bytes`）、`ui\panels\storage.py`（三种说法） | 无 | `test_attach_gc` 44/44；真数据上写「674 张最近 24 小时内生成的」；全量 88 脚本 133s 全绿 |
 | 2026-12-21 | 第三十刀（第九十七刀）：真机冒烟进回归，看退出码 | `scripts\try_smoke_live.py`、`tests\regress.ps1`（`-Smoke`） | 无 | 单跑 17.4s 退出码 0；`-Smoke` 全量 89 脚本 206s 全绿 |
+| 2026-12-21 | 第三十一刀（第九十八刀）：云端链路巡测（冒烟可指服务商 + 三轮真对话） | `scripts\try_deepseek_tour.py`、`scripts\try_smoke_live.py`（`SMOKE_PROVIDER`） | 无 | 云端 5 脚本 5/5；冒烟 DeepSeek 2.7s 退出码 0；三轮 user3/asst3；全量 89 脚本 186s 全绿 |
 
 ---
 
