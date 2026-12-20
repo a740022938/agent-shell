@@ -105,18 +105,29 @@ import ui.panels.storage as st  # noqa: E402
 
 fake = {"total": 4, "total_bytes": 8192, "orphans": 2,
         "orphan_bytes": 4096, "files": []}
+fake_prof = {"exists": True, "total_bytes": 600 * 1024 * 1024,
+             "clear_bytes": 220 * 1024 * 1024, "clear_dirs": 9,
+             "keep_bytes": 380 * 1024 * 1024,
+             "keeps": [("ProvenanceData", 176 * 1024 * 1024)],
+             "state": ["Local State", "Login Data"]}
 with mock.patch.object(st.config, "data_dir", return_value=tmp), \
         mock.patch.object(st.store, "list_meta", return_value=[{}] * 3), \
-        mock.patch.object(st.attach, "inventory", side_effect=lambda *a, **k: dict(fake)):
+        mock.patch.object(st.attach, "inventory", side_effect=lambda *a, **k: dict(fake)), \
+        mock.patch.object(st.profile, "stats",
+                          side_effect=lambda *a, **k: dict(fake_prof)):
     panel = st.StoragePanel()
     chk("切到这一页之前不算（不预扫）", panel._loaded is False)
     panel.show()
     chk("露脸才开算", panel._loaded is True)
-    panel.refresh()
+    panel.refresh_now()
     chk("位置那行写出来了", "数据都在这里" in panel.where.text())
     chk("大字行有会话数", "会话 3 个" in panel.big.text(), panel.big.text())
     chk("孤儿行报了张数", "2 张" in panel.dead.text(), panel.dead.text())
     chk("有孤儿时按钮可点", panel.clean.isEnabled())
+    chk("档案那块报了总量", "600.0 MB" in panel.pbig.text(), panel.pbig.text())
+    chk("能清的报了数", "220.0 MB" in panel.pclear.text(), panel.pclear.text())
+    chk("不敢动的点了名", "ProvenanceData" in panel.pkeep.text(), panel.pkeep.text())
+    chk("登录态写了还在", "Login Data" in panel.pstate.text(), panel.pstate.text())
 
     with mock.patch.object(QMessageBox, "question", return_value=QMessageBox.No):
         panel._clean()
@@ -126,14 +137,26 @@ with mock.patch.object(st.config, "data_dir", return_value=tmp), \
         panel._clean()
     chk("删完给一句交代", "清掉 2 张" in panel.verdict.text(), panel.verdict.text())
 
+    with mock.patch.object(QMessageBox, "question", return_value=QMessageBox.Yes), \
+            mock.patch.object(st.profile, "clear",
+                              return_value={"freed": 220 * 1024 * 1024,
+                                            "state": ["Login Data"]}):
+        panel._clean_profile()
+    chk("清缓存后报释放量", "220.0 MB" in panel.pverdict.text(), panel.pverdict.text())
+    chk("清完也报一句登录态还在", "登录态还在" in panel.pverdict.text(), panel.pverdict.text())
+
 fake0 = dict(fake, orphans=0, orphan_bytes=0)
+prof0 = dict(fake_prof, clear_bytes=0, clear_dirs=0)
 with mock.patch.object(st.config, "data_dir", return_value=tmp), \
         mock.patch.object(st.store, "list_meta", return_value=[]), \
-        mock.patch.object(st.attach, "inventory", side_effect=lambda *a, **k: dict(fake0)):
+        mock.patch.object(st.attach, "inventory", side_effect=lambda *a, **k: dict(fake0)), \
+        mock.patch.object(st.profile, "stats",
+                          side_effect=lambda *a, **k: dict(prof0)):
     panel0 = st.StoragePanel()
-    panel0.refresh()
+    panel0.refresh_now()
     chk("没东西可清时按钮灰掉", not panel0.clean.isEnabled())
     chk("没东西可清时说清楚", "没有可以清的" in panel0.dead.text(), panel0.dead.text())
+    chk("缓存空时那颗按钮也灰掉", not panel0.pclean.isEnabled())
 
 print("— 设置页第四页 —")
 from core import config as cfg_mod  # noqa: E402
