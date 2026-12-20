@@ -560,9 +560,8 @@ class Agent:
             # 这里补一句说清楚：为什么停、停在哪、下一步能怎么办。
             if not said.strip():
                 self.emit({"type": events.DELTA, "text": (
-                    f"\n\n> 已经跑满 {max_steps} 步，还没到收尾，这一轮停在这里。\n"
-                    f"> 可以让我接着跑（说一句「继续」就行），"
-                    f"或者把这件事拆成两件小事，一件一件来。")})
+                    f"\n\n> 跑满 {max_steps} 步还没收尾，停在这里了。"
+                    f"说一句「继续」我就接着跑；这件事太大，也可以拆成两件。")})
             self._finish(f"已达步数上限 {max_steps}，停在这里")
         finally:
             treg.ASK_HANDLER = None         # 线程收工，别留悬挂的回调
