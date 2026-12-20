@@ -11,8 +11,11 @@
 import html
 import time
 
-from PySide6.QtCore import Qt
-from PySide6.QtWidgets import (QLabel, QPushButton, QVBoxLayout, QWidget)
+from PySide6.QtCore import Qt, QTimer
+from PySide6.QtGui import (QBrush, QColor, QLinearGradient, QPainter,
+                           QPainterPath, QPen)
+from PySide6.QtWidgets import (QLabel, QPushButton, QStyle, QStyleOptionButton,
+                               QVBoxLayout, QWidget)
 
 from core import toolnames
 from ui import theme
@@ -21,6 +24,111 @@ from ui.widgets.tool_card import brief
 
 def _esc(s) -> str:
     return html.escape(str(s or ""))
+
+
+class ShimmerHead(QPushButton):
+    """折叠头：跑着的时候，文字上有一道亮光从左往右扫。
+
+    QSS 画不了动画，而 QSS 的 `text-align` 是 QStyleSheetStyle 内部的事，
+    外面既读不到也复制不准——**让样式表画一遍、我再叠一遍，必然两个字错位**。
+    所以这里把文字从样式表手里拿回来：`opt.text=""` 只让样式表画背景，
+    文字由我们自己按「同一个 rect + 同一个 font + 同一个对齐」画两遍——
+    第一遍是本色，第二遍是渐变笔刷（只有光带那一段不透明）。
+    两遍坐标完全一致，一个字都不会挪，只有那一截被点亮。
+
+    为什么不用 QPropertyAnimation 动 opacity：那只能整块明暗呼吸，
+    是从左往右扫不过去的。
+    """
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._phase = -0.15              # 起点在文字左边外面一点，不空等
+        self._running = False
+        self._anim = QTimer(self)
+        self._anim.setInterval(33)       # 30fps：再高看不出差别，还白烧 CPU
+        self._anim.timeout.connect(self._advance)
+
+    def set_running(self, on: bool) -> None:
+        on = bool(on)
+        if on == self._running:
+            return
+        self._running = on
+        if on:
+            self._anim.start()
+        else:
+            self._anim.stop()
+            self._phase = -0.15
+        self.update()
+
+    def _advance(self) -> None:
+        # 一步 0.028、30fps，扫完一趟约 1.5 秒。
+        # 慢于 2 秒会显得拖沓、像卡住；快于 1 秒又像在闪，看不清是"扫"过去的。
+        self._phase += 0.028
+        if self._phase > 1.15:           # 扫出文字右边界就从左边重来
+            self._phase = -0.15
+        self.update()
+
+    def paintEvent(self, event) -> None:
+        # 背景是 transparent + 无边框（见 #stepHead 的 QSS），样式表那边
+        # 没有东西要画。不调 drawControl：它内部设的裁剪不会还原，
+        # 后面 fillPath 画出来会被裁掉——踩过一次，症状是"代码全对但屏幕没反应"。
+        p = QPainter(self)
+        self._draw_text(p)
+        p.end()
+
+    def _base_color(self) -> QColor:
+        """本色字：必须和 QSS 的规则完全一样，否则自绘这一遍颜色不对。
+
+        不能用 palette(ButtonText) —— QSS 的 `color:` 不进调色板，
+        那儿拿到的是系统默认的黑色，深色界面下等于什么都没画（踩过）。
+        """
+        c = theme.colors()
+        if self.underMouse():
+            return QColor(c.get("accent") or "#3b82f6")
+        st = self.property("state") or "run"
+        key = {"run": "warn", "done": "ok", "fail": "err"}.get(st, "muted")
+        return QColor(c.get(key) or c.get("muted") or "#888888")
+
+    def _draw_text(self, p: QPainter) -> None:
+        text = self.text()
+        if not text:
+            return
+        p.setFont(self.font())
+        rect = self.contentsRect()
+        flags = int(Qt.AlignLeft | Qt.AlignVCenter)
+
+        p.setPen(QPen(self._base_color()))
+        p.drawText(rect, flags, text)
+        if not self._running:
+            return
+
+        w = max(1, self.width())
+        # 扫描范围按**文字宽度**算，不是按钮宽度：
+        # 按钮是整行宽（七百多像素），文字只有一百多，
+        # 按按钮宽扫的话，光带五分之四的时间在右边空白里跑，人只看见闪一下就没了。
+        tw = max(1, self.fontMetrics().horizontalAdvance(text))
+        band = max(26.0, tw * 0.32)
+        cx = self._phase * (tw + 2 * band) - band
+        if theme.scheme() == "dark":
+            hot = QColor(255, 255, 255, 255)      # 深底上就是要一眼看见"这儿亮了"
+        else:
+            hot = QColor(theme.colors().get("accent") or "#3b82f6")
+        clear = QColor(hot)
+        clear.setAlpha(0)
+        grad = QLinearGradient(cx - band, 0.0, cx + band, 0.0)
+        grad.setColorAt(0.0, clear)
+        grad.setColorAt(0.5, hot)
+        grad.setColorAt(1.0, clear)
+        # 渐变不能塞进 QPen 让 drawText 用——实测一个像素都不变。
+        # 走字形路径 + fillPath，这是渐变真正能作用到字上的那条路。
+        fm = self.fontMetrics()
+        y = (self.height() + fm.ascent() - fm.descent()) // 2.0
+        path = QPainterPath()
+        path.addText(float(rect.left()), float(y), self.font(), text)
+        p.fillPath(path, QBrush(grad))
+
+    def restyle(self) -> None:
+        self.update()
 
 
 class StepLine(QLabel):
@@ -87,12 +195,19 @@ class Timeline(QWidget):
         v.setContentsMargins(0, 0, 0, 2)
         v.setSpacing(1)
 
-        self.head = QPushButton("")
+        self.head = ShimmerHead("")
         self.head.setObjectName("stepHead")
         self.head.setCursor(Qt.PointingHandCursor)
         self.head.setProperty("state", "run")
         self.head.clicked.connect(self.toggle)
         v.addWidget(self.head)
+
+        # 秒表：跑着的时候每 0.2s 刷一次耗时。
+        # 之前只在调工具的瞬间更新，两次调用之间那串秒数是不动的，
+        # 看着像卡死了——而它其实一直在跑。
+        self._clock = QTimer(self)
+        self._clock.setInterval(200)
+        self._clock.timeout.connect(self._head_text)
 
         self.body = QWidget()
         self._v = QVBoxLayout(self.body)
@@ -129,6 +244,8 @@ class Timeline(QWidget):
         # 耗时在这里钉住。不钉的话每重绘（换主题、窗口缩放）都重算，
         # 五分钟后再看会写「跑了两百秒」，人还以为它卡住了。
         self._span = time.monotonic() - self._t0 if self._t0 else 0.0
+        self._clock.stop()               # 秒表停：定稿的数字不再跳
+        self.head.set_running(False)     # 扫光也停：跑完了还闪就是在骗人
         self.set_open(len(self._order) <= 2)
 
     def toggle(self) -> None:
@@ -160,6 +277,12 @@ class Timeline(QWidget):
         tail = f" · {bad} 步失败" if bad else ""
         self.head.setText(f"{word} {n} 个工具 · {span:.1f}s{tail}"
                           f"　{'▾' if self._open else '▸'}")
+        if self._done:
+            self._clock.stop()
+        elif not self._clock.isActive():
+            self._clock.start()
+        # 扫光只在"真的在跑"时开：收工了、或者整块被折叠看不见，都不该烧帧。
+        self.head.set_running(not self._done and self.isVisible() and self._open)
 
     def restyle(self) -> None:
         for k in self._order:
