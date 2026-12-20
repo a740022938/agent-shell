@@ -921,7 +921,7 @@ class MainWindow(QMainWindow):
     def _note(self, text: str, hold: int = 6000) -> None:
         """控制条右边那个提示位：说一句话，亮一个黄点，到点自己收。
 
-        `hold=0` 表示常驻（正在换档这种，得一直挂到有结果）。
+        `hold=0` 表示常驻（要等到有结果的那种话，得一直挂着）。
         """
         if not text:
             self.composer_hint.clear()
