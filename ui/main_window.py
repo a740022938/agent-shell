@@ -9,7 +9,8 @@ import sys
 import threading
 import time
 
-from PySide6.QtCore import QBuffer, QIODevice, Qt, QTimer, Signal
+from PySide6.QtCore import (QBuffer, QEvent, QIODevice, Qt, QTimer,
+                            Signal)
 from PySide6.QtGui import (QImage, QKeySequence, QPixmap, QShortcut,
                            QTextCursor)
 from PySide6.QtWidgets import (
@@ -513,6 +514,16 @@ class MainWindow(QMainWindow):
         # 标题栏是系统画的，QSS 管不着。深色界面配一根白标题栏太跳，
         # 交给 DWM 自己刷（非 Windows 静默跳过）。
         theme.dark_titlebar(self, theme.scheme() == "dark")
+        # 映射完成前设的那次会被窗口管理器覆盖掉，落定后再补一拍。
+        QTimer.singleShot(0, lambda: theme.dark_titlebar(
+            self, theme.scheme() == "dark"))
+
+    def changeEvent(self, event) -> None:
+        super().changeEvent(event)
+        # 最大化 / 还原会重画非客户区，Win10 上暗色跟着丢。
+        # 这是真机截图上验出来的：属性读回是 1，标题栏照样白。
+        if event.type() == QEvent.WindowStateChange:
+            theme.dark_titlebar(self, theme.scheme() == "dark")
 
     # ---------- 布局 ----------
 

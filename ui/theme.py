@@ -71,11 +71,20 @@ def dark_titlebar(win, dark: bool) -> None:
             return
         hwnd = int(win.winId())
         val = ctypes.c_int(1 if dark else 0)
+        dwm = ctypes.windll.dwmapi
+        # 参数必须显式声明：不声明时 HWND 按 c_int 传，64 位下会被截断。
+        # 低地址的句柄碰巧没事，崩在别人机器上就没法查了。
+        dwm.DwmSetWindowAttribute.argtypes = [
+            ctypes.c_void_p, ctypes.c_uint, ctypes.c_void_p, ctypes.c_uint]
+        # 两个编号都设一遍，不能"成功就 return"：
+        # Win10 22H2 上 20 返回 S_OK 但值不落地（最大化后尤其），
+        # 只认返回码会把"设了"当成"生效了"。
         for attr in (20, 19):
-            r = ctypes.windll.dwmapi.DwmSetWindowAttribute(
-                hwnd, attr, ctypes.byref(val), ctypes.sizeof(val))
-            if r == 0:
-                return
+            try:
+                dwm.DwmSetWindowAttribute(
+                    ctypes.c_void_p(hwnd), attr, ctypes.byref(val), 4)
+            except Exception:            # noqa: BLE001  单个编号失败不影响另一个
+                pass
     except Exception:                    # noqa: BLE001  刷不上就算了，不能因为标题栏启动不了
         return
 
