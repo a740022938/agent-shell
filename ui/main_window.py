@@ -71,6 +71,19 @@ def _tiny(name: str) -> str:
     return s or prev or name
 
 
+class _ColBox(QWidget):
+    """跟着正文列同宽的容器。
+
+    自己一变宽就通知外面重算一次。不能只靠窗口的 resizeEvent：
+    左右栏拖拽、面板收起都不会改变窗口尺寸，但都会改变这条的可用宽度。
+    """
+    resized = Signal()
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self.resized.emit()
+
+
 class _Composer(QPlainTextEdit):
     """输入框：Enter 发送，Shift+Enter 换行。
 
@@ -490,9 +503,16 @@ class MainWindow(QMainWindow):
         if not app:
             return
         theme.apply(app)
+        theme.dark_titlebar(self, theme.scheme() == "dark")
         self.chat.restyle()
         self.flow.restyle()
         self._update_info()
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        # 标题栏是系统画的，QSS 管不着。深色界面配一根白标题栏太跳，
+        # 交给 DWM 自己刷（非 Windows 静默跳过）。
+        theme.dark_titlebar(self, theme.scheme() == "dark")
 
     # ---------- 布局 ----------
 
@@ -584,10 +604,39 @@ class MainWindow(QMainWindow):
         self.run_btn.setCursor(Qt.PointingHandCursor)
         self.run_btn.clicked.connect(self._on_run_btn)
         row.addWidget(self.run_btn)
-        cv.addWidget(self.att_bar)
-        cv.addLayout(row)
-        cv.addWidget(self._build_bar())
+
+        # 输入框这一条必须和正文同宽、同位置。上面居中、下面拉满整屏，
+        # 看着就是排版错版——"书页"得从顶到底都是同一条边。
+        self._bottom = _ColBox()
+        self._bottom.resized.connect(self._sync_bottom_col)
+        bh = QHBoxLayout(self._bottom)
+        bh.setContentsMargins(0, 0, 0, 0)
+        bh.setSpacing(0)
+        self._bcol = QWidget()
+        bc = QVBoxLayout(self._bcol)
+        bc.setContentsMargins(20, 0, 20, 0)   # 和 ChatView 的列内边距对齐
+        bc.setSpacing(8)
+        bc.addWidget(self.att_bar)
+        bc.addLayout(row)
+        bc.addWidget(self._build_bar())
+        bh.addStretch(1)
+        bh.addWidget(self._bcol)
+        bh.addStretch(1)
+        cv.addWidget(self._bottom)
         return center
+
+    def _sync_bottom_col(self) -> None:
+        """把输入区收到和正文一样宽，两处用同一个上限。"""
+        if not hasattr(self, "_bcol"):
+            return
+        avail = max(360, self._bottom.width() - 8)
+        want = min(avail, ChatView.MAX_COL)
+        if self._bcol.width() != want:
+            self._bcol.setFixedWidth(want)
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self._sync_bottom_col()
 
     def _build_bar(self) -> QWidget:
         """输入框下面那一行。整条只有两个文字下拉和一个提示位，没有彩色开关。

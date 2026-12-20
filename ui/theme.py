@@ -57,6 +57,29 @@ def colors() -> dict:
     return palette.get(_scheme)
 
 
+def dark_titlebar(win, dark: bool) -> None:
+    """把 Windows 那根标题栏也刷成暗的。
+
+    标题栏是系统画的，QSS 够不着，于是深色界面顶着一根白条——比任何
+    配色问题都跳。直接叫 DWM 画：属性 20 是新编号，19 是 1809~1903 的老编号，
+    两个都试一次，谁先认就用谁。非 Windows / 老系统静默跳过，不影响启动。
+    """
+    try:
+        import ctypes
+        import sys
+        if sys.platform != "win32":
+            return
+        hwnd = int(win.winId())
+        val = ctypes.c_int(1 if dark else 0)
+        for attr in (20, 19):
+            r = ctypes.windll.dwmapi.DwmSetWindowAttribute(
+                hwnd, attr, ctypes.byref(val), ctypes.sizeof(val))
+            if r == 0:
+                return
+    except Exception:                    # noqa: BLE001  刷不上就算了，不能因为标题栏启动不了
+        return
+
+
 def qss() -> str:
     c = colors()
     arrow = (_ASSETS / f"arrow-down-{_scheme}.svg").as_posix()

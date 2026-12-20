@@ -572,6 +572,10 @@ class ChatView(QScrollArea):
     files_dropped = Signal(list)      # 拖进来的本地路径
     answer_ready = Signal(str, list)  # 用户在提问卡片上选完了：call_id, picks
 
+    # 正文列的最大宽度。900 换算下来一行中文四十来字，
+    # 正好是"眼睛一跳到行尾、不用回头找"的长度。窗口再宽也不拉长。
+    MAX_COL = 900
+
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setObjectName("chatArea")
@@ -581,7 +585,19 @@ class ChatView(QScrollArea):
 
         self._host = QWidget()
         self._host.setObjectName("chatHost")
-        self._v = QVBoxLayout(self._host)
+        # 内容列：所有消息限制在一条"书页"宽度里、水平居中。
+        # 最大化之后如果不管，长段落会横跨 1900px——一行上百个字，
+        # 眼珠要来回扫，读完上一行找不回下一行。这不是审美，是读不下去。
+        # 窄窗口时列宽自动收到可用宽度，不会出横向滚动。
+        outer = QHBoxLayout(self._host)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+        self._col = QWidget()
+        outer.addStretch(1)
+        outer.addWidget(self._col)
+        outer.addStretch(1)
+
+        self._v = QVBoxLayout(self._col)
         self._v.setContentsMargins(20, 16, 20, 18)
         self._v.setSpacing(16)
         self._v.addStretch(1)            # 末尾留伸缩，消息往上堆
@@ -621,6 +637,7 @@ class ChatView(QScrollArea):
         self.viewport().setAcceptDrops(True)
         self.viewport().installEventFilter(self)
 
+        self._sync_col()                 # 先定列宽，再往里放东西
         self.reset()
 
     # ---------- 拖文件进来 ----------
@@ -946,7 +963,7 @@ class ChatView(QScrollArea):
                         vp.height() - self._jump.height() - 14)
 
     def _relayout(self) -> None:
-        avail = max(320, self.viewport().width() - 44)
+        avail = max(320, self._col.width() - 40)
         maxw = int(avail * 0.74)
         for i in range(self._v.count()):
             w = self._v.itemAt(i).widget()
@@ -966,5 +983,13 @@ class ChatView(QScrollArea):
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
-        self._relayout()
+        self._sync_col()
         self._sync_jump()
+
+    def _sync_col(self) -> None:
+        """内容列宽 = min(可用宽度, MAX_COL)。窄窗口跟着收，宽窗口不再拉长。"""
+        avail = max(320, self.viewport().width() - 8)
+        want = min(avail, self.MAX_COL)
+        if self._col.width() != want:
+            self._col.setFixedWidth(want)
+            self._relayout()
