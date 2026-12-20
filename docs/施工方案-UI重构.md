@@ -291,6 +291,7 @@
 | 2026-12-21 | 第十四刀（第八十一刀） | 右栏宽度记进 `ui.right_width`（拖完 400ms 落盘 + 关窗补落，0 也记，钳 0…900）；对话区显式 `MIN_CENTER_W=320`，拆掉按内容浮动的隐形下限——原来 `minimumSizeHint` 能顶到 900，右栏拖到约 200 就撞墙 | 新增 `test_rightwidth` 19/19；全量 84 脚本 / 163s，除 `test_llamasrv` 全绿 | 用户：「右边可以默认宽度也可以鼠标自由大小」 |
 | 2026-12-21 | 第十五刀（第八十二刀） | 双击对话/右栏之间的把手 → 右栏回默认 380（收着时拉出来），双击算他的动作所以落盘；把手 tooltip 写明 | `test_rightwidth` 24/24；全量 84 脚本 / 172s，除 `test_llamasrv` 全绿 | 用户：「那好，开工」 |
 | 2026-12-21 | 第十六刀（第八十三刀）：右栏内嵌播放 | 新增 `ui/widgets/player.py`：`QMediaPlayer`+`QAudioOutput`+`QVideoSink`，视频自己收帧塞 `FitLabel`（`QVideoWidget` 是独立合成层，grab 全黑）；控制行全中文「播放/暂停」「静音/开声」+ 进度条 + 时钟；音频是居中 120×120「音」牌；`ui/widgets/fit.py` 提出共用缩放；`chat_view.set_hush_hook` 换会话/换位自动收声；回进度页收声、回预览重装源但不自动播；放完再点播放先回零 | 新增 `test_media_play` 31/31；`test_preview` 54/54；全量 85 脚本 / 166s，除 `test_llamasrv` 全绿 | 用户实测稿后：「干得漂亮👍开工」；能力边界问「是开源的么？」→ QtMultimedia（LGPLv3，venv 自带，零新装） |
+| 2026-12-21 | 第十七刀（第八十四刀，方案外）：请走引擎启停 | 删 `core/llamasrv.py` / `ui/srv_worker.py` / `scripts/switch_profile.py` / `tests/test_llamasrv.py`；`core/engine.py` 只剩探活+分组；模型菜单拿掉「llama.cpp 档位」整组与 `_pick_profile`/`_srv_switch`/`_on_srv_done`；`PRESETS.local` 去 `server_exe`/`profiles`；8 条示例流程挪去 `tests/fixtures/flows` 并加 `SEED` 回落 | `test_engine` 27、`test_external` 17、`test_menu_external` 7、`test_flows` 41；全量 **84 脚本 / 165s 全绿**（首次无常红） | 用户：「这个功能先从 agnet 代码里去除，以后全都走插头那里入口，好管理」；老账一句「老账修吧」 |
 
 ---
 
