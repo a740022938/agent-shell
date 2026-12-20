@@ -1,0 +1,74 @@
+"""模型菜单：外部本机端点要出现在切换列表里，没跑的不许切过去。
+
+跑法：& .\\venv\\Scripts\\python.exe tests\\test_menu_external.py
+"""
+import os
+import sys
+from pathlib import Path
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+from PySide6.QtWidgets import QApplication, QMenu   # noqa: E402
+
+from core import config                              # noqa: E402
+from ui.main_window import MainWindow                # noqa: E402
+
+ok = 0
+bad = []
+
+
+def chk(name, cond, got=""):
+    global ok
+    if cond:
+        ok += 1
+        print(f"  ok  {name}")
+    else:
+        bad.append(name)
+        print(f"  BAD {name}  {got}")
+
+
+def make_cfg():
+    cfg = config.load()
+    cfg.setdefault("providers", {})["strata"] = {
+        "label": "Strata（本机 8080）", "managed": False, "engine": "external",
+        "base_url": "http://127.0.0.1:8080/v1",
+        "model": "qwen4-35b-a3b-compact",
+        "models": ["qwen4-35b-a3b-compact"],
+        "model_ctx": {"qwen4-35b-a3b-compact": {"max_tokens": 131072, "reserve": 16384}},
+        "model_caps": {"qwen4-35b-a3b-compact": {"tools": True, "json": True, "vision": True}},
+        "api_key": "", "temperature": 0.6, "request_timeout": 600, "thinking": True,
+    }
+    cfg["provider"] = "local"
+    return cfg
+
+
+app = QApplication.instance() or QApplication([])
+
+try:
+    w = MainWindow()
+    cfg = make_cfg()
+    w.apply_config(cfg)
+
+    print("— 菜单条目 —")
+    m = w._build_model_menu()
+    joined = "\n".join(x.text() for x in m.actions())
+    print(joined)
+    chk("有「llama.cpp 档位」分组", "llama.cpp 档位" in joined)
+    chk("有「其他本机端点」分组", "其他本机端点" in joined)
+    chk("Strata 出现在菜单里", "Strata" in joined)
+    chk("外部端点写明了不启停", "不启停进程" in joined)
+
+    print("— 没跑就不许切 —")
+    w.cfg["provider"] = "local"
+    w.cfg["providers"]["strata"]["base_url"] = "http://127.0.0.1:9/v1"
+    w._pick_external("strata")
+    chk("没监听时没切过去", w.cfg.get("provider") == "local", w.cfg.get("provider"))
+finally:
+    pass
+
+print()
+print(f"全部 {ok} 项通过" if not bad else f"失败 {len(bad)} 项：{bad}")
+sys.exit(1 if bad else 0)

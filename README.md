@@ -394,6 +394,30 @@ token 也按**固定 1024 一张**记，不看 base64 有多长——否则一�
 `stream()` 每次请求都重新读配置，切完下一句就生效。
 这家只配了一个模型时该下拉是灰的，提示去设置里加。
 
+### 再挂一个本机端点：llama.cpp 和 Strata 随便切
+
+llama.cpp 之外还有别的推理引擎（Strata、LM Studio、vLLM），它们各自把
+OpenAI 兼容接口开在某个端口上。这种「别人自己拉起的服务」，配置里写
+`"managed": false` 就接进来了——界面只连、不启、不杀，进程归它自己管。
+
+```json
+"strata": {
+  "label": "Strata（本机 8080）",
+  "managed": false,
+  "base_url": "http://127.0.0.1:8080/v1",
+  "model": "qwen4-35b-a3b-compact",
+  "model_ctx": { "qwen4-35b-a3b-compact": { "max_tokens": 131072, "reserve": 16384 } },
+  "model_caps": { "qwen4-35b-a3b-compact": { "tools": true, "json": true, "vision": true } }
+}
+```
+
+点顶栏模型名，菜单里就多一组「其他本机端点」，和 llama.cpp 档位并排。
+点下去只换地址，不重启引擎——服务活着没，一问就知道；没在跑就直说没跑，
+不切过去让人发一句才撞墙。
+
+判定只认两件事：**地址在不在本机**（`127.0.0.1` / `localhost` / `::1`）、
+**`managed` 是不是 false**。局域网里别人机器上的端口不会混进来。
+
 ## 通用配置项
 
 | 键 | 说明 |

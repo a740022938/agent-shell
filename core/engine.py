@@ -51,6 +51,27 @@ def managed_names(cfg: dict) -> list[str]:
     return [n for n in ((cfg.get("providers") or {}) or {}) if managed(cfg, n)]
 
 
+LOCAL_HOSTS = ("127.0.0.1", "localhost", "::1", "0.0.0.0")
+
+
+def is_local_url(base_url: str) -> bool:
+    """这个地址在本机吗。和界面那句判定同一条口径，别让两边各说一套。"""
+    b = str(base_url or "").lower()
+    return any(h in b for h in LOCAL_HOSTS)
+
+
+def external_names(cfg: dict) -> list[str]:
+    """不归本机管、但地址在本机的端点：能切过去用，不能替它启停。
+
+    典型是外部自己拉起的服务（Strata 的 8080、LM Studio、vLLM）。
+    它和 `managed` 不是一回事：managed 管「谁能动进程」，
+    这里管「界面上要不要让它出现在切换菜单里」。
+    """
+    provs = cfg.get("providers") or {}
+    return [n for n in provs
+            if not managed(cfg, n) and is_local_url((provs[n] or {}).get("base_url") or "")]
+
+
 # ---------- 档位 ----------
 
 def profiles(cfg: dict) -> dict:

@@ -766,12 +766,18 @@ class MainWindow(QMainWindow):
     # 现在合成一个菜单，各自把代价写在脸上。
 
     def _model_menu(self) -> None:
-        """点顶栏那个模型名：本机档位 / 这一家配过的模型，都在这一个菜单里。"""
-        act = self._active()
+        """点顶栏那个模型名：本机档位 / 别的本机端点 / 这一家配过的模型，都在这一个菜单里。"""
+        m = self._build_model_menu()
         w = self.topbar.model
-        local = engine.managed(self.cfg, act["name"])
-        pf = engine.flat_profiles(self.cfg) if local else {}
-        cur = (engine.status(self.cfg, deep=False).get("profile") or "") if pf else ""
+        m.exec(w.mapToGlobal(w.rect().bottomLeft()))
+
+    def _build_model_menu(self) -> QMenu:
+        """造菜单，不弹。弹的时机归调用方，测试也只造不弹。"""
+        act = self._active()
+        is_llama = engine.managed(self.cfg, act["name"])
+        pf = engine.flat_profiles(self.cfg)          # 不管现在用谁，llama 档位都列出来
+        cur = (engine.status(self.cfg, deep=False).get("profile") or "") if is_llama else ""
+        ext = engine.external_names(self.cfg)
 
         m = QMenu(self)
         m.addAction(f"现在：{act['label']} · {config.short_model(act['model'])}"
@@ -784,14 +790,26 @@ class MainWindow(QMainWindow):
         m.addSeparator()
 
         if pf:
-            m.addAction("本机档位 · 换档要重启引擎").setEnabled(False)
+            m.addAction("llama.cpp 档位 · 换档要重启引擎").setEnabled(False)
             for name, p in pf.items():
-                label = ("✓ " if name == (cur or act["model"]) else "　　") \
-                    + config.short_model(name)
+                hit = is_llama and name == (cur or act["model"])
+                label = ("✓ " if hit else "　　") + config.short_model(name)
                 if p.get("note"):
                     label += f"  ·  {p['note']}"
                 a = m.addAction(label)
                 a.triggered.connect(lambda _=False, n=name: self._pick_profile(n))
+            m.addSeparator()
+
+        if ext:
+            m.addAction("其他本机端点 · 点一下就切，不启停进程").setEnabled(False)
+            for name in ext:
+                e = (self.cfg.get("providers") or {}).get(name) or {}
+                hit = name == (self.cfg.get("provider") or "")
+                label = ("✓ " if hit else "　　") + str(e.get("label") or name)
+                if e.get("model"):
+                    label += "  ·  " + config.short_model(str(e["model"]))
+                a = m.addAction(label)
+                a.triggered.connect(lambda _=False, n=name: self._pick_external(n))
             m.addSeparator()
 
         m.addAction("这一家配过的模型 · 立刻生效").setEnabled(False)
@@ -806,7 +824,7 @@ class MainWindow(QMainWindow):
         m.addSeparator()
         self._theme_menu(m)
         m.addAction("去设置里改…").triggered.connect(self._settings)
-        m.exec(w.mapToGlobal(w.rect().bottomLeft()))
+        return m
 
     def _pick_profile(self, name: str) -> None:
         """选了一个本机档位：先把代价说清，再动手。
@@ -817,7 +835,7 @@ class MainWindow(QMainWindow):
         要等多久，也可以选择先不切。
         """
         cur = engine.status(self.cfg, deep=False).get("profile") or ""
-        if name == cur:
+        if name == cur and self.cfg.get("provider") == "local":
             self._note(f"{name} 已经在跑了")
             return
         ok = QMessageBox.question(
@@ -826,9 +844,38 @@ class MainWindow(QMainWindow):
             f"8B 约十几秒，35B 约一两分钟，这期间发消息会失败。\n\n现在就切吗？",
             QMessageBox.Yes | QMessageBox.No, QMessageBox.Yes)
         if ok == QMessageBox.Yes:
+            self.cfg["provider"] = "local"      # 从外部端点切回来：先认回本地这一家
             self._srv_switch(name)
         else:
             self._note("没切，还是原来那一档")
+
+    def _pick_external(self, name: str) -> None:
+        """切到外部自己拉起的本机端点：只换地址，不碰进程。
+
+        和换档不同，这里没有「等一两分钟」——服务活着没，一问就知道。
+        没活就直说它没在跑，别切过去让人发一句才撞墙。
+        """
+        if name == (self.cfg.get("provider") or ""):
+            self._note(f"已经在用 {name} 了")
+            return
+        e = (self.cfg.get("providers") or {}).get(name) or {}
+        label = str(e.get("label") or name)
+        base = str(e.get("base_url") or "")
+        h = engine.health(base)
+        if h.get("state") == "down":
+            self._note(f"{label} 没在跑（{base} 连不上），先把它启动起来")
+            return
+        if h.get("state") == "loading":
+            self._note(f"{label} 正在加载模型，等它就绪再切")
+            return
+        self.cfg["provider"] = name
+        applied = self._after_switch()
+        config.save(self.cfg)
+        self._sync_bar()
+        self._refresh_status()
+        ctx_k = int((self.cfg.get("context") or {}).get("max_tokens", 0)) // 1000
+        tail = f" · 窗口 {ctx_k}K" if applied else ""
+        self._note(f"已切到 {label} · 不启停进程，立刻生效{tail}")
 
     def _srv_switch(self, name: str, action: str = "switch") -> None:
         if getattr(self, "_srv_busy", False):
