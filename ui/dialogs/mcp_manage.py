@@ -117,7 +117,7 @@ class ProbeWorker(QThread):
 
 
 class McpDialog(QDialog):
-    def __init__(self, cfg: dict, parent=None, embed: bool = False):
+    def __init__(self, cfg: dict, parent=None, embed: bool = False, on_switch=None):
         super().__init__(parent)
         self.embed = embed
         self.setWindowTitle("插头")
@@ -144,7 +144,7 @@ class McpDialog(QDialog):
         # 和「插头」同页是有意的：插头是给 Agent 加手，启动器是把外面那个服务叫起来，
         # 两者都归「这个程序之外的进程」——用户要管只记一个入口，别散在设置各处。
         # 点「启动」只负责交出去，起没起来看探活的点或顶栏那盏灯（第八十四刀定的边界）。
-        self.launch = LauncherBar(self.cfg, self)
+        self.launch = LauncherBar(self.cfg, self, on_switch=on_switch)
         root.addWidget(self.launch)
         tip = QLabel("插头 = 一个外挂进程 = 一组工具。插上一个，Agent 就多一双手。\n"
                      "改完点保存会写回 config.json；真改动了会自动重连，没改就不重连。")

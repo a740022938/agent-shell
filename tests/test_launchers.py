@@ -11,6 +11,7 @@ import os
 import sys
 import tempfile
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
@@ -199,7 +200,8 @@ bar = LauncherBar(c)
 chk("两条都画出来了", bar.rows.count() == 2, bar.rows.count())
 row0 = bar.rows.itemAt(0).widget()
 btns = [w.text() for w in row0.findChildren(QPushButton)]
-chk("每行有启动和移除", btns == ["启动", "移除"], btns)
+chk("每行四颗按钮", btns == ["启动", "切过去", "探活", "移除"], btns)
+chk("「切过去」平时藏着", not row0.findChildren(QPushButton)[1].isVisible())
 chk("点灯初始是空心", bar._dots[0].text() == "○", bar._dots[0].text())
 _lbl = bar.rows.itemAt(1).widget().findChildren(QLabel)[2]
 chk("长路径整条留在提示里", _lbl.toolTip() == c["launchers"][1]["path"], _lbl.toolTip())
@@ -211,25 +213,29 @@ chk("窄了就在中间掐掉", "…" in _lbl.text() and len(_lbl.text()) < len(
 bar.hide()
 
 # 点「启动」：换成假的 fire，别真起东西
+def btn(row, text):
+    return next(b for b in row.findChildren(QPushButton) if b.text() == text)
+
+
 _real_fire = launchers.fire
 launchers.fire = lambda p: (True, "已交给它自己起（不等它、也不杀它）")
 try:
-    row0.findChildren(QPushButton)[0].click()
+    btn(row0, "启动").click()
     chk("点了会说交出去了", "交给" in bar.status.text(), bar.status.text())
-    chk("顺手提了顶栏那盏灯", "顶栏" in bar.status.text(), bar.status.text())
+    chk("没配探活就直说看顶栏", "顶栏" in bar.status.text(), bar.status.text())
 finally:
     launchers.fire = _real_fire
 
 launchers.fire = lambda p: (False, "找不到：x")
 try:
-    row0.findChildren(QPushButton)[0].click()
+    btn(row0, "启动").click()
     chk("起不来用红字说", bar.status.objectName() == "notice", bar.status.objectName())
     chk("红字里带原因", "找不到" in bar.status.text(), bar.status.text())
 finally:
     launchers.fire = _real_fire
 
 # 移除
-row0.findChildren(QPushButton)[1].click()
+btn(row0, "移除").click()
 chk("移除后清单少一条", len(c["launchers"]) == 1, c["launchers"])
 chk("移除后重画成一行", bar.rows.count() == 1, bar.rows.count())
 chk("只说拿掉，不删文件", "没删" in bar.status.text(), bar.status.text())
@@ -249,6 +255,170 @@ chk("点带上了状态属性", bar._dots[0].property("state") == "ok",
 bar._paint_dot(bar._dots[0], "", "")
 chk("没探过退回空心", bar._dots[0].text() == "○", bar._dots[0].text())
 
+# ---------------- 等它就绪 ----------------
+
+print("— 等就绪 —")
+chk("没地址就不等", launchers.wait_ready("")[0] is False, launchers.wait_ready(""))
+
+_seq = [("loading", "正在加载"), ("loading", "正在加载"), ("ok", "在线")]
+_slept = []
+
+
+def fake_look(_u):
+    return _seq.pop(0)
+
+
+def fake_sleep(sec):
+    _slept.append(sec)
+
+
+okflag, secs, text = launchers.wait_ready("http://x", step=0.01,
+                                         sleep=fake_sleep, check=fake_look)
+chk("加载两次后起来了", okflag is True and text == "在线", (okflag, text))
+chk("中间真等了两轮", len(_slept) == 2, _slept)
+chk("等了多久有数", secs >= 0, secs)
+
+okflag, secs, text = launchers.wait_ready("http://x", timeout=0.05, step=0.01,
+                                         sleep=fake_sleep,
+                                         check=lambda _u: ("loading", "正在加载"))
+chk("一直加载就算没等到", okflag is False and "加载" in text, (okflag, text))
+chk("超时也说等了多久", secs >= 0, secs)
+
+okflag, _, text = launchers.wait_ready("http://x", timeout=5, step=0.01,
+                                       sleep=fake_sleep,
+                                       check=lambda _u: ("down", "没起"),
+                                       stop=lambda: True)
+chk("叫停就立刻回", okflag is False and text == "不等了", (okflag, text))
+
+# 真服务也走一遍：刚起来时 503、第二轮 200
+_hit = {"n": 0}
+
+
+def serve_loading_then_ok():
+    class H(BaseHTTPRequestHandler):
+        def do_GET(self):                                     # noqa: N802
+            _hit["n"] += 1
+            code = 503 if _hit["n"] <= 2 else 200
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(b"{}")
+
+        def log_message(self, *a):
+            pass
+
+    srv = HTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    return srv
+
+
+s = serve_loading_then_ok()
+okflag, secs, text = launchers.wait_ready(url_of(s), timeout=20, step=0.01)
+s.shutdown()
+chk("真 503 → 真 200 也能等到", okflag is True and text == "在线", (okflag, text))
+
+# ---------------- 条目上的新字段 ----------------
+
+print("— provider / 探活地址 —")
+c2 = {}
+it2 = launchers.add(c2, "甲", r"D:\a\x.vbs", "http://127.0.0.1:1/v1", "strata")
+chk("加的时候能带 provider", it2["provider"] == "strata", it2)
+chk("读出来还在", launchers.entries(c2)[0]["provider"] == "strata")
+chk("改探活地址", launchers.set_fields(c2, r"D:\a\x.vbs", probe="http://127.0.0.1:2/v1") is True
+    and launchers.entries(c2)[0]["probe"] == "http://127.0.0.1:2/v1")
+chk("传空串等于清掉", launchers.set_fields(c2, r"D:\a\x.vbs", probe="") is True
+    and launchers.entries(c2)[0]["probe"] == "", launchers.entries(c2)[0])
+chk("改不存在的条目返回假", launchers.set_fields(c2, r"D:\nope.lnk", probe="x") is False)
+
+# ---------------- 切过去 ----------------
+
+print("— 切过去 —")
+picked = []
+c3 = {"launchers": [{"label": "Strata 启动器", "path": r"C:\AI-Models\strata\launcher\启动.vbs",
+                     "probe": "http://127.0.0.1:9/v1", "provider": "strata"}]}
+bar3 = LauncherBar(c3, None, on_switch=lambda n: picked.append(n) or True)
+row = bar3.rows.itemAt(0).widget()
+sw = next(b for b in row.findChildren(QPushButton) if b.text() == "切过去")
+chk("没就绪前不露切换", not sw.isVisible())
+bar3._show_switch(0)
+bar3.show()                              # 可见性要真显示过才算数
+chk("就绪后露出来", sw.isVisible(), sw.isVisible())
+sw.click()
+chk("点了把 provider 交出去", picked == ["strata"], picked)
+chk("说清「点保存才生效」", "保存" in bar3.status.text(), bar3.status.text())
+
+bar4 = LauncherBar(c3, None, on_switch=lambda n: False)
+bar4._show_switch(0)
+bar4._switch("strata")
+chk("服务商不存在时红字说清", bar4.status.objectName() == "notice", bar4.status.text())
+
+# 没给 on_switch（独立对话框那种挂法）就不该露按钮
+bar5 = LauncherBar(c3, None)
+bar5._show_switch(0)
+chk("没有回调就不露切换", not bar5._switches[0].isVisible())
+
+# 点「启动」→ 走等就绪（把 wait_ready 换成假的，别真等 90 秒）
+print("— 启动后等就绪 —")
+_real_wait = launchers.wait_ready
+launchers.wait_ready = lambda url, **kw: (True, 1.2, "在线")
+_real_fire = launchers.fire
+launchers.fire = lambda p: (True, "已交给它自己起")
+try:
+    bar3._start(0)
+    for _ in range(60):                   # 等后台线程把信号送回来
+        app.processEvents()
+        time.sleep(0.01)
+    chk("就绪后点变绿", bar3._dots[0].text() == "●", bar3._dots[0].text())
+    chk("说清等了多久", "1.2" in bar3.status.text() and "起来" in bar3.status.text(),
+        bar3.status.text())
+    chk("这时露「切过去」", bar3._switches[0].isVisible())
+finally:
+    launchers.wait_ready = _real_wait
+    launchers.fire = _real_fire
+
+# 起不来的那条路
+launchers.wait_ready = lambda url, **kw: (False, 90.0, "没起（连不上）")
+launchers.fire = lambda p: (True, "已交给它自己起")
+try:
+    bar3._start(0)
+    for _ in range(60):
+        app.processEvents()
+        time.sleep(0.01)
+    chk("等不到用红字说", bar3.status.objectName() == "notice", bar3.status.text())
+    chk("顺带说「加载慢就再等等」", "90" in bar3.status.text(), bar3.status.text())
+finally:
+    launchers.wait_ready = _real_wait
+    launchers.fire = _real_fire
+
+# 叫停：等就绪那个线程不能硬等到 90 秒
+launchers.wait_ready = lambda url, stop=None: (
+    time.sleep(0.02) or (False, 0.0, "不等了")) if not (stop and stop()) else (False, 0.0, "不等了")
+launchers.fire = lambda p: (True, "已交给它自己起")
+try:
+    bar3._start(0)
+    t0 = time.monotonic()
+    bar3.shutdown()
+    chk("shutdown 能立刻叫停等就绪", time.monotonic() - t0 < 3.0,
+        round(time.monotonic() - t0, 2))
+finally:
+    launchers.wait_ready = _real_wait
+    launchers.fire = _real_fire
+
+# 设置页那边：切的是那个下拉，不是直接改配置
+print("— 设置页的「切过去」 —")
+from ui.dialogs.settings import SettingsDialog                   # noqa: E402
+
+scfg = {"provider": "local",
+        "providers": {"local": {"label": "本地", "base_url": "http://127.0.0.1:8686/v1"},
+                      "strata": {"label": "Strata", "base_url": "http://127.0.0.1:8080/v1"}},
+        "context": {}, "mcp": {"servers": {}}}
+sd = SettingsDialog(scfg, None)
+chk("认得 strata", sd._launch_switch("strata") is True, sd.combo.currentData())
+chk("下拉真换了", sd.combo.currentData() == "strata", sd.combo.currentData())
+chk("保存时带的是新选的", sd.values().get("provider") == "strata", sd.values().get("provider"))
+chk("不认识的返回假", sd._launch_switch("nope") is False)
+chk("那一枪不该改掉已选的", sd.combo.currentData() == "strata", sd.combo.currentData())
+
 # 挂进插头页：必须在最上面（用户一进这页先看见它）
 print("— 挂进插头页 —")
 dlg = McpDialog({"mcp": {"servers": {}}})
@@ -259,10 +429,13 @@ dlg2 = McpDialog({"mcp": {"servers": {}}, "launchers": [
     {"label": "Strata 启动器", "path": r"C:\AI-Models\strata\launcher\启动.vbs"}]})
 chk("配置里有就画出来", dlg2.launch.rows.count() == 1, dlg2.launch.rows.count())
 
-# 收工：探活线程还在跑时进程退出，Qt 会崩——两头都得能叫住它
-chk("能叫停探活线程", hasattr(bar, "shutdown") and hasattr(dlg2.launch, "shutdown"))
+# 收工：线程还在跑时进程退出，Qt 会崩——两头都得能叫住它
+chk("能叫停后台线程", hasattr(bar, "shutdown") and hasattr(dlg2.launch, "shutdown"))
 bar.shutdown()
 bar2.shutdown()
+bar3.shutdown()
+bar4.shutdown()
+bar5.shutdown()
 dlg.launch.shutdown()
 dlg2.launch.shutdown()
 

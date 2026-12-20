@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import os
 import subprocess
+import time
 
 from core import engine
 
@@ -43,7 +44,12 @@ def _stem(path: str) -> str:
 
 
 def entries(cfg: dict) -> list[dict]:
-    """配置里那一串启动器，规整成 [{label, path, probe}]，没路径的丢掉。"""
+    """配置里那一串启动器，规整成 [{label, path, probe, provider}]，没路径的丢掉。
+
+    `provider` 是可省的一项：写上了就表示「它起来以后，端点配置里那一份就是它」，
+    界面因此能给出「切过去」——**只改设置里那个下拉，点保存才生效**，
+    不在这个对话框里偷偷把正在用的端点换掉。
+    """
     raw = (cfg or {}).get("launchers")
     if not isinstance(raw, list):
         return []
@@ -58,16 +64,19 @@ def entries(cfg: dict) -> list[dict]:
             "label": str(it.get("label") or "").strip() or _stem(path),
             "path": path,
             "probe": str(it.get("probe") or "").strip(),
+            "provider": str(it.get("provider") or "").strip(),
         })
     return out
 
 
-def add(cfg: dict, label: str, path: str, probe: str = "") -> dict:
-    """加一个。同一个路径再加一次就是改名字/改探活，不重复记。"""
+def add(cfg: dict, label: str, path: str, probe: str = "",
+        provider: str = "") -> dict:
+    """加一个。同一个路径再加一次就是改名字/改探活/改绑定，不重复记。"""
     p = str(path or "").strip()
     item = {"label": str(label or "").strip() or _stem(p),
             "path": p,
-            "probe": str(probe or "").strip()}
+            "probe": str(probe or "").strip(),
+            "provider": str(provider or "").strip()}
     lst = cfg.setdefault("launchers", [])
     if not isinstance(lst, list):
         lst = cfg["launchers"] = []
@@ -78,6 +87,24 @@ def add(cfg: dict, label: str, path: str, probe: str = "") -> dict:
             return item
     lst.append(dict(item))
     return item
+
+
+def set_fields(cfg: dict, path: str, **kv) -> bool:
+    """改一条的某几个字段（现在只有 probe 在用）。空串等于清掉。"""
+    lst = (cfg or {}).get("launchers")
+    if not isinstance(lst, list):
+        return False
+    low = str(path or "").strip().lower()
+    for it in lst:
+        if isinstance(it, dict) and str(it.get("path") or "").strip().lower() == low:
+            for k, v in kv.items():
+                s = str(v or "").strip()
+                if s:
+                    it[k] = s
+                else:
+                    it.pop(k, None)
+            return True
+    return False
 
 
 def remove(cfg: dict, path: str) -> bool:
@@ -151,3 +178,33 @@ def probe(url: str) -> tuple[str, str]:
     text = _STATE_TEXT.get(kind, "看不出来")
     detail = str(h.get("detail") or "")
     return kind, (f"{text}（{detail}）" if detail and kind != "ok" else text)
+
+
+def wait_ready(url: str, timeout: float = 90.0, step: float = 2.0,
+               sleep=None, check=None, stop=None) -> tuple[bool, float, str]:
+    """等它真的应答为止（点了「启动」以后用）。
+
+    这是全程序唯一会「等」的地方，而且等的是**端点**，不是进程——那个进程我们连句柄
+    都没留，等不了它。所以判定标准只有一个：`/health`（或 `/v1/models`）回 200。
+    模型在加载时是 503，那不算好，继续等。
+
+    返回 (起来了没, 等了多久, 最后一句状态)。`sleep` / `check` / `stop` 只为测试和
+    「关页时别硬等」存在：`stop()` 为真就立刻收摊，返回「不等了」。
+    """
+    u = str(url or "").strip()
+    if not u:
+        return False, 0.0, "没配探活地址"
+    pause = sleep or time.sleep
+    look = check or probe
+    t0 = time.monotonic()
+    last = ""
+    while True:
+        if stop is not None and stop():
+            return False, round(time.monotonic() - t0, 1), "不等了"
+        kind, text = look(u)
+        last = text or last
+        if kind == "ok":
+            return True, round(time.monotonic() - t0, 1), last
+        if time.monotonic() - t0 >= timeout:
+            return False, round(time.monotonic() - t0, 1), last or "没起来"
+        pause(step)

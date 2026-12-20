@@ -275,13 +275,17 @@ Qwen3 系默认先写一大段推理再动手。人聊天无所谓，Agent 是�
 第八十四刀把「起引擎」请出去，这一刀补上入口：**插头页最上面那块「本机启动器」**。
 挂上去的是你桌面上本来就有的东西——`.lnk`、`.vbs`、`.bat`、`.exe`，点「启动」等于双击它。
 
-- 清单落在 config 顶层 `launchers: [{label, path, probe}]`，`probe` 是它该监听的地址（可省）
-- 每行左边一棵灯：绿=在线、黄=加载中、红=应答不对、灰=没配或没起；点完「启动」两秒半后自己再探一次
+- 清单落在 config 顶层 `launchers: [{label, path, probe, provider}]`；`probe` 是它该监听的地址，
+  `provider` 是「它起来以后该切到哪一份端点」，两项都可省
+- 每行左边一棵灯：绿=在线、黄=加载中、红=应答不对、灰=没配或没起；行尾「探活」可以就地填/改/清地址
+- 点「启动」以后**它自己等**：每 2 秒问一次端点，最多 90 秒；起来了把点刷绿、写「✓ 起来了（等了 N 秒）」，
+  并露出「切过去」——那颗按钮只换设置页里「服务商」的下拉，**点「保存」才真换端点**，不在背后替你切
 - `.lnk` 交给资源管理器（快捷方式自带工作目录），`.bat/.cmd` 走 `cmd /c`，`.exe` 直接起，其余按系统关联
 - **它拿不回句柄**：不 wait、不读输出、退出不 kill——所以程序里没有任何东西能替你杀掉它
   （`test_launchers.py` 用负向断言守着这一条）
 
-本机已经挂好一条「Strata 启动器」→ `C:\AI-Models\strata\launcher\启动.vbs`，探 `127.0.0.1:8080/v1`。
+本机已经挂好一条「Strata 启动器」→ `C:\AI-Models\strata\launcher\启动.vbs`，探 `127.0.0.1:8080/v1`，
+绑 `provider: "strata"`（起来之后「切过去」就选它）。
 
 > 当年那套「一键接管、先停后起」的实测与两个坑（`taskkill` 返回 0 不等于进程没了、
 > `/health` 和 `/props` 要一起看）没丢，记在 `docs/架构.md` 与 `docs/封板记录.md`——
@@ -2463,7 +2467,7 @@ venv\Scripts\python.exe tests\test_providers.py    # 服务商预设 / 多模型
 venv\Scripts\python.exe tests\test_model_ctx.py    # 每模型一档窗口 / 切模型自动套 / 比例键，33 项
 venv\Scripts\python.exe tests\test_no_think.py     # 思考软开关：默认不挂 / 按服务商取 / 真值写法 / 追加位置，18 项
 venv\Scripts\python.exe tests\test_engine.py       # 端点抽象：分组 / 探活四态 / 启停口子必须已拆，27 项
-venv\Scripts\python.exe tests\test_launchers.py    # 本机启动器：清单去重 / 四种后缀各走对路 / 拿不回句柄 / 探活四态，53 项
+venv\Scripts\python.exe tests\test_launchers.py    # 本机启动器：清单去重 / 四种后缀各走对路 / 拿不回句柄 / 探活四态 / 等就绪 / 切过去，84 项
 venv\Scripts\python.exe tests\test_handoff.py      # 撞墙换手：认错 / 不乱认 / 计数升级 / 成功清账，28 项
 venv\Scripts\python.exe tests\test_verify.py       # 收尾自检：核对与误判 / 空账本不吹牛 / 叫回来补，34 项
 venv\Scripts\python.exe tests\test_notes.py        # 自检留痕：note 存读 / 不回灌 / 历史重绘 / 贴底，25 项

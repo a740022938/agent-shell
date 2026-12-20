@@ -287,7 +287,10 @@ class SettingsDialog(QDialog):
             on_toggle=on_tool_toggle, on_bulk=on_tool_bulk, provider_label=_label)
         # --- 插头页：一个插头 = 一个外挂进程 = 一组工具 ---
         # 它自己管增删改，保存时机交给下面那排按钮统一管（flush 不过就不许关）
-        self.plug_page = McpDialog(cfg, self, embed=True)
+        # 「启动器」那块也在这一页最上面；它要的「切过去」只动上面那个服务商下拉，
+        # 点「保存」才真换端点——不在对话框里背后替人切。
+        self.plug_page = McpDialog(cfg, self, embed=True,
+                                   on_switch=self._launch_switch)
         self.mcp_changed = False
         self.tabs.addTab(page_model, "模型")
         self.tabs.addTab(self.tools_page, "工具")
@@ -302,6 +305,18 @@ class SettingsDialog(QDialog):
         self._load_provider()
 
     # ---------- 服务商 ----------
+
+    def _launch_switch(self, name: str) -> bool:
+        """启动器那块点「切过去」：只把上面的服务商下拉换过去。
+
+        换完不自动保存——设置页一直的规矩是「点保存才生效」，
+        在这儿偷偷存盘等于绕过了用户那一下确认。
+        """
+        idx = self.combo.findData(name)
+        if idx < 0:
+            return False
+        self.combo.setCurrentIndex(idx)
+        return True
 
     def _ok(self) -> None:
         """保存：先把插头页收摊（校验不过就留在原地），再关窗。"""
