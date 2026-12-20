@@ -19,6 +19,7 @@ from __future__ import annotations
 import os
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")      # 不弹窗
@@ -88,20 +89,28 @@ ok("正文一行" in pv.text.toPlainText(), "内容是原样的")
 ok(pv.image.isHidden() and pv.badge.isHidden(), "图和徽标让位")
 ok(pv.text.isReadOnly(), "只读——预览不是编辑器")
 
-print("\n[3] 视频/音频/压缩包：不装作能预览")
+print("\n[3] 音视频：右栏自己播（第八十三刀）；放不了的编码退回「用系统打开」")
 mp4 = tmp / "成片.mp4"
-mp4.write_bytes(b"\x00" * 2048)
+mp4.write_bytes(b"\x00" * 2048)                  # 假 mp4：必然放不出来
 pv.show_artifact(str(mp4), "成片.mp4", 2048, "")
 app.processEvents()
-ok(pv.badge.text() == "影", f"视频给「影」徽标（实为 {pv.badge.text()}）")
-ok(not pv.hint.isHidden() and "系统程序" in pv.hint.text(),
-   "明说要靠系统程序打开，不假装这里能播")
+ok(not pv.media.isHidden(), "音视频有自己的播放位，不再只是给个徽标")
+ok(pv.badge.isHidden() or pv.badge.text() == "影", "徽标要么收起、要么就是「影」")
+# 报错是异步回来的（解码器要真去开文件），得等它回来，不能当场读
+for _ in range(40):
+    if not pv.hint.isHidden():
+        break
+    app.processEvents()
+    time.sleep(0.05)
+ok(not pv.hint.isHidden() and "系统" in pv.hint.text(),
+   f"放不出来就明说并指路，实际 hint={pv.hint.text()!r}")
 zipf = tmp / "包.zip"
 zipf.write_bytes(b"PK\x03\x04" + b"\x00" * 512)
 pv.show_artifact(str(zipf), "包.zip", zipf.stat().st_size, "")
 app.processEvents()
 ok(pv.badge.text() == "件", "压缩包给「件」")
 ok("不装作能预览" in pv.hint.text(), "话说在前面")
+ok(pv.media.isHidden(), "文件类不占播放位")
 
 print("\n[4] 另存为：真复制一份出去，落点由调用方给")
 target = tmp / "另存-副本.md"

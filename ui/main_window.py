@@ -32,6 +32,7 @@ from ui.panels.jobs import JobsPanel
 from ui.panels.plan import PlanPanel
 from ui.sidebar import Sidebar
 from ui.srv_worker import SrvWorker
+from ui.widgets import chat_view
 from ui.widgets.chat_view import ChatView
 from ui.widgets.panel import Panel
 from ui.widgets.preview import PreviewPanel
@@ -1126,6 +1127,9 @@ class MainWindow(QMainWindow):
         # 而且「正在排队干活」和「这件东西长什么样」从来不是同时要看的两件事。
         self.preview = PreviewPanel()
         self.preview.closed.connect(self._show_progress)
+        # 全场只许一处出声（第八十三刀）：对话里那张卡开始播时，把右栏这台按停。
+        # 反方向不用挂——右栏 load 时自己会 _hush(None)。
+        chat_view.set_hush_hook(self.preview.stop_media)
 
         # 回到看过的那一件（第七十九刀）：产物卡一滚出屏幕，就再没有入口回预览了。
         # 这行只在「进度的页面上、而且右栏确实记得一件」时出现——
@@ -1183,7 +1187,11 @@ class MainWindow(QMainWindow):
             return
 
     def _show_progress(self, manual: bool = True) -> None:
-        """右栏切回进度。manual=用户自己点的（角标 / ✕）。"""
+        """右栏切回进度。manual=用户自己点的（角标 / ✕）。
+
+        顺手收声：预览被换下去了还在响，人第一反应是「关不掉」。
+        """
+        self.preview.stop_media()
         self.right_stack.setCurrentWidget(self.progress_page)
         self._sync_plan_badge()
         if manual:
@@ -1191,9 +1199,13 @@ class MainWindow(QMainWindow):
             self._preview_pinned = True
 
     def _back_to_preview(self) -> None:
-        """「上次看的」那行：回到还记着的那一件，不重新加载。"""
+        """「上次看的」那行：回到还记着的那一件，不重新加载。
+
+        （音视频是例外：回进度页时收了声、断了源，这儿得重新装上。）
+        """
         if not self.preview.path:
             return
+        self.preview.resume_media()
         self.right_stack.setCurrentWidget(self.preview)
         self._sync_plan_badge()
         self.preview.setFocus()

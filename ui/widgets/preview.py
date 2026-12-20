@@ -7,9 +7,9 @@
 一遍，就是第七十四刀刚消灭过的「同一件事两处说」。所以这里永远只有一件：
 点哪张看哪张，✕ 就关。
 
-能内嵌的就内嵌（图片、纯文本/代码）；**视频和音频只给主位 + 「用系统打开」**：
-Windows 上内嵌播放要额外后端，点了没反应比不提供更糟。文件类（zip/docx/pdf）
-同理——不装作能预览，给类型、大小、路径和三个按钮。
+能内嵌的就内嵌（图片、纯文本/代码、**音频/视频**——第八十三刀起右栏自己带播放位）；
+打不开的格式（zip/docx/pdf 这类）不装作能预览，给类型、大小、路径和三个按钮。
+放不了的编码会报一句话就退回「用系统打开」，不静默失败。
 
 三个按钮的分工：
   打开   —— 交给系统默认程序（播放器 / 看图器 / Office），我不重复造
@@ -28,7 +28,9 @@ from PySide6.QtWidgets import (
 )
 
 from core import artifacts
-from ui.widgets.chat_view import _kind_badge, _size_text
+from ui.widgets.chat_view import _hush, _kind_badge, _size_text
+from ui.widgets.fit import FitLabel as _FitLabel
+from ui.widgets.player import MediaPane
 
 # 这些后缀当文本看：内嵌给一眼，不用为了一行字去开记事本
 TEXT_EXT = {
@@ -37,40 +39,6 @@ TEXT_EXT = {
     ".ini", ".cfg", ".yaml", ".yml", ".toml", ".sql", ".sh",
 }
 MAX_TEXT = 256 * 1024          # 再大就别塞进控件了，读起来也费劲
-
-
-class _FitLabel(QLabel):
-    """按宽度等比缩放的一张图。
-
-    直接 scaledToWidth 一次会记死当时的宽度：右栏一拖宽，图还是小的，
-    周围一圈空白。这里留住原图，resize 时重算——代价是每次拖都重采样一遍，
-    真实大小也就几 MB，够快。
-    """
-
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self._src: QPixmap | None = None
-
-    def set_source(self, pm: QPixmap | None) -> None:
-        self._src = pm
-        self._rescale()
-
-    def resizeEvent(self, event) -> None:
-        super().resizeEvent(event)
-        self._rescale()
-
-    def _rescale(self) -> None:
-        if self._src is None or self._src.isNull():
-            return
-        w = max(40, self.width() - 4)
-        pm = self._src
-        if pm.width() > w:
-            pm = pm.scaledToWidth(w, Qt.SmoothTransformation)
-        # 高度也封一口：一张 1:5 的长图不该把右栏撑成一整条
-        h = max(120, self.height() - 4) if self.height() > 120 else pm.height()
-        if pm.height() > h:
-            pm = self._src.scaledToHeight(h, Qt.SmoothTransformation)
-        self.setPixmap(pm)
 
 
 class PreviewPanel(QWidget):
@@ -131,6 +99,12 @@ class PreviewPanel(QWidget):
         self.text.hide()
         v.addWidget(self.text, 1)
 
+        # 播放位（音频/视频）。放不了会 failed，这里退回「用系统打开」那套说法
+        self.media = MediaPane(self)
+        self.media.hide()
+        self.media.failed.connect(self._media_failed)
+        v.addWidget(self.media, 1)
+
         self.hint = QLabel("", self)
         self.hint.setObjectName("muted")
         self.hint.setWordWrap(True)
@@ -184,11 +158,13 @@ class PreviewPanel(QWidget):
                 self._fallback("这张图画不出来（文件坏了，或者不是真图片）", "图")
             else:
                 self.image.set_source(pm)
+                self._only(self.image)   # 图是默认那一面，但换过来时也得真换
                 bits.append(f"{pm.width()}×{pm.height()}")
         elif self.kind in ("audio", "video"):
-            verb = "听" if self.kind == "audio" else "看"
-            self._fallback(f"要点一下才能{verb}：用系统程序打开（双击卡片也算）",
-                           _kind_badge(name))
+            # 第八十三刀：自己放。放不出来的编码会走 failed→_media_failed 退回
+            self._only(self.media)
+            self.media.load(self.path, self.kind)
+            _hush(None)                  # 对话里那张卡要是有声音，先让位
         elif p.suffix.lower() in TEXT_EXT:
             try:
                 if p.stat().st_size <= MAX_TEXT:
@@ -214,9 +190,31 @@ class PreviewPanel(QWidget):
         self.setFocus()
 
     def _only(self, which) -> None:
-        """主位三选一：同时只留一个看得见。"""
-        for w in (self.image, self.badge, self.text):
+        """主位四选一：同时只留一个看得见。离开播放位就顺手收声。"""
+        for w in (self.image, self.badge, self.text, self.media):
             w.setVisible(w is which)
+        if which is not self.media and getattr(self, "media", None):
+            self.media.stop()
+
+    def _media_failed(self, why: str) -> None:
+        """放不出来就明说，并退回「用系统打开」——不静默失败、不留黑屏。"""
+        self.media.stop()
+        self._fallback(f"这台机器放不了（{why}），点「打开」交给系统",
+                       _kind_badge(self.path))
+
+    def stop_media(self) -> None:
+        """外面（回进度页 / 换会话 / 卡片开始响）要收声时调这个。"""
+        self.media.stop()
+
+    def resume_media(self) -> None:
+        """从进度页回到预览：音视频重新装源。
+
+        回进度页时已经 stop 过（连源都断了），不重装的话回来是个黑框、
+        按播放没反应——那比不放更让人糊涂。重装但不自动播：他自己会点。
+        """
+        if self.kind in ("audio", "video") and self.path and not self.media.path:
+            self.media.load(self.path, self.kind)
+            self.media.player.pause()
 
     def _fallback(self, hint: str, badge: str) -> None:
         self.badge.setText(badge)
@@ -268,5 +266,9 @@ class PreviewPanel(QWidget):
     def keyPressEvent(self, event) -> None:
         if event.key() == Qt.Key_Escape:
             self.closed.emit()
+            return
+        # 空格播放/暂停：手在右栏上的时候，为一下暂停去摸鼠标不合理
+        if event.key() == Qt.Key_Space and not self.media.isHidden():
+            self.media.toggle()
             return
         super().keyPressEvent(event)

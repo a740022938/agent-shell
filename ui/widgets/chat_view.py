@@ -538,14 +538,24 @@ def _mmss(ms: int) -> str:
 
 
 # 全场只许一张卡在响。两个播放器同时出声，人第一反应是"界面坏了"。
+# 除了卡片上的小播放器，右栏预览也有一个（第八十三刀），所以两边要互相让：
+# 卡片开始响 → 走 _HUSH_HOOK 把右栏那台按停。
 _PLAYING = {"card": None}
+_HUSH_HOOK = [None]          # 由主窗口挂上：把右栏播放器停掉
 
 
 def _hush(me) -> None:
     cur = _PLAYING.get("card")
-    if cur is not None and cur is not me and cur._player is not None:
+    if cur is not None and cur is not me and getattr(cur, "_player", None) is not None:
         cur._player.pause()
     _PLAYING["card"] = me
+    if me is not None and callable(_HUSH_HOOK[0]):
+        _HUSH_HOOK[0]()
+
+
+def set_hush_hook(fn) -> None:
+    """主窗口挂上来：卡片开始响时，顺手把右栏那台停掉。"""
+    _HUSH_HOOK[0] = fn
 
 
 class ArtifactCard(QWidget):

@@ -248,6 +248,17 @@ QPushButton#previewBtn {{ background:{c['ghost_bg']}; border:1px solid {c['borde
                           border-radius:5px; color:{c['fg']}; font-size:12px;
                           padding:0 10px; }}
 QPushButton#previewBtn:hover {{ border-color:{c['accent']}; color:{c['accent']}; }}
+/* 右栏播放位：音频那张「脸」要小一号（previewBadge 的 40px 是占了整个主位的） */
+QLabel#mediaFace {{ background:{c['card_bg']}; border:1px solid {c['border']};
+                    border-radius:10px; color:{c['ghost_fg']}; font-size:28px;
+                    font-weight:600; }}
+/* 进度条：默认那根又细又暗，右栏里看着像没加载 */
+QSlider#mediaSeek::groove:horizontal {{ height:4px; background:{c['border']};
+                                        border-radius:2px; }}
+QSlider#mediaSeek::sub-page:horizontal {{ background:{c['accent']}; border-radius:2px; }}
+QSlider#mediaSeek::handle:horizontal {{ width:10px; height:10px; margin:-4px 0;
+                                        border-radius:5px; background:{c['accent']}; }}
+QSlider#mediaSeek::handle:horizontal:hover {{ background:{c['fg']}; }}
 /* 底行那颗角标：预览占着右栏时，进度就剩这么一块地儿 */
 QPushButton#planBadge {{ background:{c['ghost_bg']}; border:1px solid {c['border']};
                          border-radius:5px; color:{c['muted']}; font-size:11px;
