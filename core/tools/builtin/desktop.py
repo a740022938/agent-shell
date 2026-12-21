@@ -587,13 +587,16 @@ def _focus_text(hint: str = "") -> str:
         return ""
 
 
-def _typed_back(window: str) -> str:
+def _typed_back(window: str, expect: str = "") -> str:
     """打完字把输入框读回来——回执自己就是证据，模型不必再自己验一遍。
 
     真机实测：desk_step 打完字，模型不信任回执，接着连开 ui_tree / ui_read /
     read_clipboard 三样来核对，一刀活花成五六刀。图的回执解决了"点在哪"，
     这个解决"字进没进"——只要一个 ui_value 的量。
     """
+    import os
+    if os.environ.get("DESK_BACK", "1") == "0":   # 只给真机对照用：关掉读回看模型会不会又去自证
+        return ""
     try:
         direct = _focus_text(window)              # 焦点控件最准，先问它
         if direct:
@@ -605,6 +608,11 @@ def _typed_back(window: str) -> str:
         got, detail = uia.read_value(win)
         if not got:
             return f" · 读不回输入框内容（{detail[:40]}）"
+        if expect and not (detail or "").strip():
+            # 真机复核里撞到的坑：回执只写「」等于判了"没打进去"却不给下一步，
+            # 模型就开始原地重打（有一轮打了 6 遍、20 步）。空的时候就直说原因与出路。
+            return (" · 输入框是空的——一个字都没进去。多半前台不是这个窗口："
+                    "先 list_windows / focus_window 认准窗口再打")
         text = detail if len(detail) <= 120 else detail[:120] + "…"
         return f" · 输入框里现在是：「{text}」"
     except Exception:                             # noqa: BLE001  读不回来不影响动手
@@ -759,7 +767,31 @@ def desk_step(action: str, x: int = 0, y: int = 0, x2: int = 0, y2: int = 0, n: 
     time.sleep(pause)
     back = ""
     if a in ("type", "key"):
-        back = _typed_back(window)
+        back = _typed_back(window, expect=text if a == "type" else "")
+    # 真机复核里最贵的一类浪费：字其实没进（多半前台不是它），回执说了"空的"，
+    # 模型就原地重打六七遍。所以这里自己补一手：补前台 + ctrl+a 清掉可能的半截字 + 重打一次，
+    # 然后再读回。只补一次、只在"读得明明白白是空的"时补，读不回（got=False）不猜。
+    if a == "type" and text and "一个字都没进去" in back:
+        win2 = (window or "").strip() or _front_title()
+        fixed = False
+        try:
+            d = desktop.find_window(win2) if win2 else None
+            if d:
+                fixed = bool(desktop.focus(int(d["hwnd"])))
+                time.sleep(0.2)
+        except Exception:                     # noqa: BLE001
+            fixed = False
+        try:
+            desktop.press("ctrl+a")           # 先全选：万一上一手其实打进去了，重打是替换不是叠加
+            time.sleep(0.05)
+            desktop.type_text(text)
+            time.sleep(max(pause, 0.4))
+            back = (" · 前台没认准，已替你补前台并重打一次（先 ctrl+a 清过，不会重复）"
+                    if fixed else
+                    " · 没认准前台，已重打一次（先 ctrl+a 清过，不会重复）")
+            back += _typed_back(window, expect=text)
+        except Exception as e:                # noqa: BLE001
+            back += f"（自愈重打也失败了：{type(e).__name__}）"
     out = _step_back(done, ax, ay, window, before)
     if back:
         if "\n[[attach:" in out:

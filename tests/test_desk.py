@@ -135,6 +135,9 @@ def main():
         u.SendMessageW(box, 0x000C, 0, "")                     # 先清空输入框
         u.SetFocus(box)
         pump(0.2)
+        empty = dt._typed_back("desk测试窗", expect="写了这么多")
+        check("空输入框不糊弄：直说没进去 + 给出路",
+              "一个字都没进去" in empty and "focus_window" in empty, empty)
         got = {}
 
         def typing():
