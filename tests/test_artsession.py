@@ -110,11 +110,18 @@ ident = _local_identity()
 text = SYSTEM_TMPL.format(work_dir="W", max_steps=8, art_dir="A\\art", access="完全",
                           access_hint="", memory="", pending="",
                           host=ident["host"], user=ident["user"],
-                          home=ident["home"], os=ident["os"])
+                          home=ident["home"], os=ident["os"], engine=ident["engine"])
 ok("这次会话的产物目录：A\\art" in text, "模板里带上了产物目录这一行")
 ok("删掉这个会话" in text, "顺手说清了「删会话会连文件一起删」")
 ok(ident["user"] in text and ident["home"] in text and "当前用户" in text,
    "模板带上了真实主机名 / 用户 / 用户目录，拼路径不用猜")
+if ident["engine"]:
+    ok(ident["engine"] in text and "本机引擎配置/日志目录" in text,
+       "模板带上了本机引擎目录，别凭记忆编别的路径")
+else:
+    ok("本机引擎配置/日志目录" not in text, "没装引擎时不留空路径行")
+ok(any(Path(x).resolve() == config.ROOT for x in roots),
+   f"壳根目录进了额外名单，实际 {[Path(x).name for x in roots]}")
 SYSTEM_CHAT_TMPL.format(work_dir="W", max_steps=8, art_dir="A", access="完全",
                         access_hint="", memory="", pending="")     # 多传不多传都不许炸
 ok(True, "不支持工具的模型那套模板照样能填")

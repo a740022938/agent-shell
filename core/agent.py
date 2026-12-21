@@ -33,11 +33,18 @@ def _local_identity() -> dict:
     真实用户目录兜底，于是一路猜路径。这里把真名实目录直接喂给它。
     """
     home = os.environ.get("USERPROFILE") or str(Path.home())
+    engine = ""
+    local = os.environ.get("LOCALAPPDATA")
+    if local:
+        ep = Path(local) / "Strata"
+        if ep.is_dir():
+            engine = str(ep)
     return {
         "host": os.environ.get("COMPUTERNAME") or socket.gethostname(),
         "user": os.environ.get("USERNAME") or getpass.getuser(),
         "home": home,
         "os": "Windows" if sys.platform.startswith("win") else sys.platform,
+        "engine": engine,
     }
 
 
@@ -94,6 +101,8 @@ SYSTEM_TMPL = """你是一个运行在用户本机的桌面 Agent，靠工具真
 
 本机：{os} · 主机名 {host} · 当前用户 {user} · 用户目录 {home}
    拼本机路径时用户名和目录照这一行写，不要猜；截图 / 文档里的用户名对不上时以这里为准。
+本机引擎配置/日志目录：{engine}
+   引擎相关的配置、预设、日志去这里找；这里没列路径说明本机没装这个引擎，别凭记忆编别的目录。
 
 工作目录：{work_dir}
 这次会话的产物目录：{art_dir}
@@ -457,9 +466,15 @@ class Agent:
                 access=treg.ACCESS_LABELS.get(lvl, lvl),
                 access_hint=treg.ACCESS_HINTS.get(lvl, ""),
                 host=ident["host"], user=ident["user"], home=ident["home"],
-                os=ident["os"],
+                os=ident["os"], engine=ident["engine"],
                 memory=mem_txt,
                 pending=pending_text() if self.has_tools else "")
+            # 本机没装这个引擎时，把引擎目录那两行从提示词里摘掉，不留空路径
+            if not ident["engine"]:
+                text = "\n".join(
+                    ln for ln in text.splitlines()
+                    if "本机引擎配置/日志目录" not in ln
+                    and "引擎相关的配置、预设、日志去这里找" not in ln)
             # Qwen3 系默认先写一大段推理再动手，每一步都要多等好几秒。
             # 这个软开关挂在 system 末尾就整轮生效，只在配置明确要求时加（见 config.no_think）
             if nothink:

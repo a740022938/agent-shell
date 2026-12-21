@@ -256,10 +256,13 @@ def load() -> dict:
 
 
 def _builtin_local_roots() -> list:
-    """本机 AI 引擎 / 配置目录：模型要读自己引擎的配置和日志时，文件工具不该被
-    围栏挡在工作目录外。按环境变量现取，目录不存在就不并进来（换机器 / 卸了引擎
-    都不报错）。这里只放自用引擎的配置/日志目录，不整盘放开 AppData。"""
+    """本机该被文件工具碰的目录：模型排障要读自己壳的代码/工具定义，也要读本机
+    引擎的配置和日志。按环境变量 / 现路径现取，目录不存在就不并进来（换机器 /
+    卸了引擎都不报错）。不整盘放开 AppData。"""
     roots = []
+    # 壳自身代码目录：翻工具定义、默认配置排障时，不该被围栏挡在自己壳外。
+    if ROOT.is_dir():
+        roots.append(str(ROOT))
     local = os.environ.get("LOCALAPPDATA")
     if local:
         for name in ("Strata",):

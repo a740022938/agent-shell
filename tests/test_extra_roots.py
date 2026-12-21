@@ -129,10 +129,12 @@ def main():
     old_local = os.environ.get("LOCALAPPDATA")
     tmp2 = Path(tempfile.mkdtemp(prefix="xlocal-"))
     os.environ["LOCALAPPDATA"] = str(tmp2)
-    chk("目录不存在就不并进来", config._builtin_local_roots() == [])
+    chk("Strata 目录不存在就不并进来",
+        str(tmp2 / "Strata") not in config._builtin_local_roots())
     (tmp2 / "Strata").mkdir()
     chk("存在才并进来",
         str(tmp2 / "Strata") in config._builtin_local_roots())
+    chk("壳根目录始终在内", str(config.ROOT) in config._builtin_local_roots())
     if old_local is None:
         os.environ.pop("LOCALAPPDATA", None)
     else:
