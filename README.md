@@ -2646,6 +2646,7 @@ venv\Scripts\python.exe tests\test_edit.py         # 改片段：CRLF 不改写 
 venv\Scripts\python.exe tests\test_office.py       # 写文档：docx 标题表格 / xlsx 数字与编号 / PDF 中文，29 项
 venv\Scripts\python.exe tests\test_zip.py          # 打包解包：相对路径 / zip-slip 挡下 / 同名跳过 / GBK 名，34 项
 venv\Scripts\python.exe tests\test_patch.py        # 改文档：跨 run 换字保粗体 / 填格子 / 前导零 / 夹心顺序 / 删段删行 / 第N处 / 页眉 / 合并格 / 删行挪合并区 / 补段落抄格式 / 横向合并删行 / 骨架回执 / 占用与只读，93 项
+venv\Scripts\python.exe tests\test_offline.py     # 断网后手：认得出没网/没起/太慢，说清本机那条路通不通，23 项
 venv\Scripts\python.exe tests\test_av.py           # 音视频：探针字段 / 竖拍旋转 / 联系表 / 真语音转文字 / 切点落换气处，51 项
 venv\Scripts\python.exe tests\test_conv.py         # 换格式：判类挡越界 / 抽音轨 / 压小 / gif / EXIF 摆正 / 重名不覆盖，45 项
 venv\Scripts\python.exe tests\test_desk.py         # 动手即回图：真开窗真点 / 真打字读回 / 红圈像素 / 越界拒 / 按字点也回图 / 登记 62，28 项

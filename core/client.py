@@ -210,10 +210,10 @@ class LLMClient:
                             slot["function"]["arguments"] += fn["arguments"]
 
         except urllib.error.URLError as e:
-            where = ("先确认 llama.cpp server 在运行"
-                     if p["name"] == "local" else "检查网络或接口地址")
+            from . import offline
             raise ModelError(
-                f"连不上 {p['label']}（{p['base_url']}）：{e.reason}，{where}") from None
+                offline.hint(self.cfg, p["name"], e.reason,
+                             url=p.get("base_url", ""))) from None
         except TimeoutError:
             raise ModelError(
                 f"请求超时（{p['request_timeout']}s），模型可能还在预填充") from None
