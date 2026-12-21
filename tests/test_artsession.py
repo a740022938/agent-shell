@@ -122,6 +122,8 @@ else:
     ok("本机引擎配置/日志目录" not in text, "没装引擎时不留空路径行")
 ok(any(Path(x).resolve() == config.ROOT for x in roots),
    f"壳根目录进了额外名单，实际 {[Path(x).name for x in roots]}")
+ok("不要去翻引擎脚本、旧面板目录" in text, "提示词要求核对服务优先调接口、不翻旧目录")
+ok("密钥、口令、token 不要全串复述" in text, "提示词要求密钥不全串写进聊天记录")
 SYSTEM_CHAT_TMPL.format(work_dir="W", max_steps=8, art_dir="A", access="完全",
                         access_hint="", memory="", pending="")     # 多传不多传都不许炸
 ok(True, "不支持工具的模型那套模板照样能填")

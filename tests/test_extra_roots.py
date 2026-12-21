@@ -135,6 +135,9 @@ def main():
     chk("存在才并进来",
         str(tmp2 / "Strata") in config._builtin_local_roots())
     chk("壳根目录始终在内", str(config.ROOT) in config._builtin_local_roots())
+    old_panel = Path(r"C:\llama.cpp")
+    chk("旧 llama.cpp 面板存在才并进来",
+        (str(old_panel) in config._builtin_local_roots()) == old_panel.is_dir())
     if old_local is None:
         os.environ.pop("LOCALAPPDATA", None)
     else:

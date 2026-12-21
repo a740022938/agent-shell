@@ -256,19 +256,21 @@ def load() -> dict:
 
 
 def _builtin_local_roots() -> list:
-    """本机该被文件工具碰的目录：模型排障要读自己壳的代码/工具定义，也要读本机
-    引擎的配置和日志。按环境变量 / 现路径现取，目录不存在就不并进来（换机器 /
-    卸了引擎都不报错）。不整盘放开 AppData。"""
+    """本机该被文件工具碰的目录：排障要读自己壳的代码/工具定义，也要读本机各
+    AI 链路的配置和日志。按现路径 / 环境变量现取，目录不存在就不并进来（换机器 /
+    卸了引擎都不报错）。不整盘放开 AppData，权重大盘也不放进名单。"""
     roots = []
     # 壳自身代码目录：翻工具定义、默认配置排障时，不该被围栏挡在自己壳外。
     if ROOT.is_dir():
         roots.append(str(ROOT))
+    candidates = []
     local = os.environ.get("LOCALAPPDATA")
     if local:
-        for name in ("Strata",):
-            p = Path(local) / name
-            if p.is_dir():
-                roots.append(str(p))
+        candidates.append(Path(local) / "Strata")     # 新链路引擎配置/日志
+    candidates.append(Path(r"C:\llama.cpp"))          # 旧 llama.cpp 面板（存在才并）
+    for p in candidates:
+        if p.is_dir():
+            roots.append(str(p))
     return roots
 
 
