@@ -717,4 +717,7 @@ def doc_patch(path: str, edits, sheet: str = "") -> str:
     sk = _skel_line(sk_before, _skeleton_of(f, ext))
     if sk:
         body += "\n" + sk
+    # 这一句是给模型的：改完原文件就到此为止，别再写一个「修改留痕.md」当账本。
+    # 提示词里也写了同样的意思，但回执离当下更近，弱模型更容易听。
+    body += "\n（原文件已改好并回读核对：到此为止，不用再另写一份修改记录 / 留痕文件）"
     return body

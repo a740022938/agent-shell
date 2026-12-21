@@ -153,6 +153,7 @@ def main():
     BOX.mkdir(parents=True, exist_ok=True)
     make_week()
     make_book()
+    before = {f.name for f in BOX.iterdir()}      # 废话文件就靠这一份快照抓
     print(f"样本：{BOX}\n  周报.docx（页眉 / 居中标题 / 宋体小四正文 / 表格）\n"
           f"  月度费用表.xlsx（合并大标题 / 表头 / 合并合计行 / 列宽 / 千分位）")
 
@@ -203,6 +204,12 @@ def main():
     tb = d.tables[0] if d.tables else None
     chk("表格还在、没被改花", tb is not None and tb.rows[0].cells[0].text.strip() == "事项",
         tb and tb.rows[0].cells[0].text)
+
+    print("\n— 第三关：有没有多写废话文件 —")
+    # 用户要的是「文件改好」，不是多一份「修改留痕.md」。真机上这件事发生过两次。
+    after = {f.name for f in BOX.iterdir()}
+    extra = sorted(after - before - {WEEK, BOOK})
+    chk("除了这两件，没多写别的文件", not extra, extra)
 
     print("\n证据：")
     print("  改表回话：", (said1 or "")[:200].replace("\n", " "))
