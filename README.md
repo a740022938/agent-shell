@@ -532,6 +532,10 @@ OpenAI 兼容接口开在某个端口上。这种「别人自己拉起的服务�
 实测（本机 102 件）：一句「点开记事本打个字」挂 **15 件**（ask/desktop/meta/plan/ui），
 「给这个视频抽帧」挂 21 件，含糊的「嗯，继续」用基础组 33 件，全量 53 件（MCP 未连时）。
 
+真机对照 `scripts\try_scene_live.py`：同一个真窗口、同一句话，场景档挂 18 件、**10 步**打完，
+老路挂 37 件却要 **14 步**——它得先 `enable_group` 把 desktop 揽回来，再靠 5 次 `screen_shot` 来回看。
+**省工具的同时步数也少了，这才是这刀真正的账**。
+
 两个开关：`config\config.json` 里 `tools.scene=false` 回到「每轮挂基础十组」，
 `tools.lazy=false` 回到「全量下发」。自己写了 `tools.lazy` 清单的，那是「我要常驻这几组」，
 场景只往上加、不会把它顶掉。
@@ -2619,6 +2623,7 @@ venv\Scripts\python.exe tests\test_restore_live.py    # 真实模型自己回退
 venv\Scripts\python.exe scripts\shot_ui.py         # 生成界面快照 shot.png
 venv\Scripts\python.exe scripts\shot_tasks.py      # 任务面板两张图（shot-tasks.png / -close.png，拍完还原 jobs.json）
 venv\Scripts\python.exe scripts\try_tasks_live.py  # 真机点「跑一次」：真开记事本跑 7 步 → 通知进对话 → 一次性任务自动撤，5 项（22 秒）
+venv\Scripts\python.exe scripts\try_scene_live.py  # 场景档对照：同一句话 vs 老路，比步数与下发件数，8 项（约 3 分钟）
 venv\Scripts\python.exe scripts\try_heal_live.py   # 演示流程自愈：坐标故意写窗口外 → 按文字找回来 → 按钮真被点到
 venv\Scripts\python.exe scripts\try_mcp_manage.py --dark   # 真机走一遍插头管理：加一台 → 探测 → 保存 → 重连出工具，17 项（跑完还原 config）
 venv\Scripts\python.exe scripts\try_media_plug.py          # 真机验收工具箱插头：起加载流程 → mcp:media 10 个工具就位 + 真跑一次裁边框
