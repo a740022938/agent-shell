@@ -92,6 +92,105 @@ def _para_replace(p, old: str, new: str, only: int = 0) -> int:
     return len(hits)
 
 
+def _cell_anchor(ws, cell: str) -> tuple:
+    """这一格落在合并区里的话，值该写在哪一格。
+
+    Excel 的合并区只有**左上角**那一格装值，其余格子是 MergedCell——往里写会直接
+    抛 "attribute 'value' is read-only"，老回执只能写一句"写不了"，用户完全不知道
+    该怎么办。这里把它翻成"值落在左上角 C3"，然后照那儿写，回执里说明白。
+
+    返回 (合并区坐标或 "", 该写的格子坐标)。
+    """
+    up = (cell or "").strip().upper()
+    try:
+        from openpyxl.utils.cell import coordinate_from_string, column_index_from_string
+        letters, row = coordinate_from_string(up)
+        col = column_index_from_string(letters)
+    except Exception:                        # noqa: BLE001  坐标本身不规整就原样试
+        return "", up
+    for mg in ws.merged_cells.ranges:
+        if mg.min_row <= row <= mg.max_row and mg.min_col <= col <= mg.max_col:
+            return str(mg.coord), f"{mg.coord.split(':')[0]}"
+    return "", up
+
+
+def _unmerge_for_delete(ws, rn: int) -> tuple:
+    """删第 rn 行之前，先把会被牵连的合并区**拆下来**，记住它们该落到哪。
+
+    为什么要拆、而且必须在删行**之前**拆：openpyxl 合并时只留左上角那格的值，其余格子
+    直接清空；所以「先删行、后重新合并」会把搬上去的值当场抹掉。反过来「先合并、再删行」
+    也不行——delete_rows 会把框和值错开（实测 A5:A7 的合并块删掉上面一行后值丢了）。
+    只有「先拆 / 删行 / 再按新坐标挂回」三步走，值和框才一起上移。
+
+    整块在上面 → 原样；整块在下面 → 上移一行；跨过这一行 → 缩掉一行；只剩一格 → 就拆开。
+    返回 (计划, 被挪动几处)。计划里是 (列起点, 列终点, 行起点, 行终点)。
+    """
+    plan, moved = [], 0
+    for mg in list(ws.merged_cells.ranges):
+        lo, hi = mg.min_row, mg.max_row
+        if hi < rn:                          # 整块在上面，一动不动，不用拆
+            continue
+        plan.append((mg.min_col, mg.max_col, lo, hi))
+        ws.unmerge_cells(str(mg.coord))
+        moved += 1
+    return plan, moved
+
+
+def _remount_merges(ws, plan, rn: int) -> None:
+    """删完行再按新坐标把合并区挂回去（rn 是刚删掉的那一行）。"""
+    from openpyxl.utils import get_column_letter
+
+    for c1, c2, lo, hi in plan:
+        if lo >= rn:                         # 整块在被删行的下面：整体上移一格
+            lo, hi = lo - 1, hi - 1
+        else:                                # 跨过被删的这行：缩掉一格
+            hi = hi - 1
+        if hi <= lo:                         # 只剩一行，没有合并的必要
+            continue
+        a = f"{get_column_letter(c1)}{lo}"
+        b = f"{get_column_letter(c2)}{hi}"
+        try:
+            ws.merge_cells(f"{a}:{b}")
+        except Exception:                    # noqa: BLE001  挂不上就当没这块，别把整条改动弄挂
+            pass
+
+
+def _add_like_body(d, text: str, style) -> tuple:
+    """段尾补一段，**格式跟着正文走**。
+
+    为什么不能直接 add_paragraph(text)：python-docx 用的是模板里的默认格式（等线 / Calibri、
+    五号），而别人给的文档多半是宋体小四、段首缩进两字、行距 1.5。补上去那一段
+    一眼就看出来是"机器加的"——用户要的是"按我的意思改好发回去"，不是让人看出改过。
+
+    做法：抄最后一段有字的正文的**段落属性**（对齐 / 缩进 / 行距 / 段距）和**第一个字符块的
+    字符属性**（字体 / 字号 / 加粗）。给了 h1/bullet 这类显式样式时不抄——那是用户要"换个样式"。
+    """
+    from copy import deepcopy
+
+    p = d.add_paragraph("", style=style) if style else d.add_paragraph("")
+    if style:
+        p.add_run(text)
+        return p, f"样式 {style}"
+    src = next((q for q in reversed(d.paragraphs) if q is not p and (q.text or "").strip()), None)
+    if src is None:
+        p.add_run(text)
+        return p, "正文样式（文档里没有可抄的段落）"
+    if src._p.pPr is not None:                   # 段落属性住在 w:pPr，且必须是第一个子节点
+        mine = p._p.pPr
+        if mine is not None:
+            p._p.remove(mine)
+        p._p.insert(0, deepcopy(src._p.pPr))
+    run = p.add_run(text)
+    if src.runs and src.runs[0]._r.rPr is not None:
+        run._r.insert(0, deepcopy(src.runs[0]._r.rPr))
+    font = src.runs[0].font if src.runs else None
+    how = "跟着上一段的格式"
+    if font is not None and (font.name or font.size):
+        bit = (font.name or "") + (f" {font.size.pt:g}pt" if font.size else "")
+        how = f"跟着上一段的格式：{bit.strip()}"
+    return p, how
+
+
 def _docx_spots(d):
     """按文档顺序给出每个能改的位置：(名字, 段落, 区域)。
 
@@ -140,12 +239,11 @@ def _patch_docx(f, edits: list) -> list:
         if isinstance(add, str) and add.strip():
             st = _STYLES.get(str(e.get("style") or "").strip().lower(), None)
             try:
-                d.add_paragraph(add, style=st) if st else d.add_paragraph(add)
+                _para, how = _add_like_body(d, add, st)
             except KeyError:                # 这份文档里没有那个样式（中文模板常见）
-                d.add_paragraph(add)
-                st = None
-            out.append(f"✓ 段尾加了一段（{len(add)} 字，"
-                       + (f"样式 {st}" if st else "正文样式") + "）")
+                _para, how = _add_like_body(d, add, None)
+                how += "（这份文档没有那个样式，退回正文格式）"
+            out.append(f"✓ 段尾加了一段（{len(add)} 字，{how}）")
             continue
 
         if (e.get("cell") or "").strip():
@@ -267,14 +365,19 @@ def _patch_xlsx(f, edits: list, sheet: str = "") -> list:
                     continue
                 v = e.get("value")
                 v = _num(v) if isinstance(v, str) else v
+                # 合并区只有左上角那格装值：写别处会抛 read-only，用户也不知道该写哪
+                merged, where = _cell_anchor(ws, cell)
+                note = (f"（{merged} 是合并区，值落在左上角 {where}）" if merged
+                        and where != cell.upper() else "")
                 try:
-                    old = ws[cell].value
-                    ws[cell] = v
+                    old = ws[where].value
+                    ws[where] = v
                 except Exception as ex:     # noqa: BLE001  坐标写错要给回执，不是崩
                     out.append(f"✗ {ws.title} 的 {cell} 写不了：{type(ex).__name__}: {ex}")
                     continue
-                out.append(f"✓ {ws.title}!{cell.upper()}："
-                           f"{_show('' if old is None else str(old), 12) or '空'} → {_show(str(v), 12)}")
+                out.append(f"✓ {ws.title}!{where}："
+                           f"{_show('' if old is None else str(old), 12) or '空'} → "
+                           f"{_show(str(v), 12)}{note}")
                 continue
 
             if (e.get("add") or "").strip():
@@ -301,8 +404,11 @@ def _patch_xlsx(f, edits: list, sheet: str = "") -> list:
                     out.append(f"✗ 表里没有哪一行含「{_show(drow, 20)}」")
                     continue
                 ws, rn, txt = hit
+                plan, moved = _unmerge_for_delete(ws, rn)  # 先拆合并区（合并会吃掉格里的值）
                 ws.delete_rows(rn)              # 下面的整行往上顶，不做空格覆盖
-                out.append(f"✓ 删掉了 {ws.title} 第 {rn} 行（「{_show(txt, 24)}」，下面的往上顶）")
+                _remount_merges(ws, plan, rn)   # 再按新坐标挂回去（delete_rows 不管合并）
+                out.append(f"✓ 删掉了 {ws.title} 第 {rn} 行（「{_show(txt, 24)}」，下面的往上顶"
+                           + (f"；{moved} 处合并单元格跟着挪了" if moved else "") + "）")
                 continue
 
             find = e.get("find")
@@ -391,7 +497,8 @@ def _recheck(f, ext: str, edits: list, sheet: str = "") -> list:
             wb = openpyxl.load_workbook(str(f))
             try:
                 ws = wb[name] if name and name in wb.sheetnames else wb.active
-                got = ws[cell].value
+                _mg, where = _cell_anchor(ws, cell)
+                got = ws[where].value
             except Exception:           # noqa: BLE001
                 got = None
             finally:
@@ -399,7 +506,7 @@ def _recheck(f, ext: str, edits: list, sheet: str = "") -> list:
             want = e.get("value")
             want = _num(want) if isinstance(want, str) else want
             same = (got == want) or (str(got) == str(want))
-            lines.append(("✓" if same else "✗") + f" 第 {i} 条：{cell.upper()} 盘上是 {_show(str(got), 12)}"
+            lines.append(("✓" if same else "✗") + f" 第 {i} 条：{where} 盘上是 {_show(str(got), 12)}"
                          + ("" if same else f"，该是 {_show(str(want), 12)}"))
             continue
         if isinstance(find, str) and find:

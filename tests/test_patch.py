@@ -260,8 +260,94 @@ def main():
     r = call("doc_patch", {"path": "带页眉.docx", "edits": [{"del": "某某集团"}]})
     check("页眉里不给删整段（会把页眉弄空）", "页眉里" in r, r)
 
-    # ---- 14. 收尾自检认这个产物 ----
-    print("14. 自检")
+    # ---- 14. 合并单元格：值落在左上角，别让人对着 read-only 发呆 ----
+    print("14. 合并单元格")
+    from openpyxl import Workbook, load_workbook
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "汇总"
+    ws["B2"] = "季度销售"
+    ws.merge_cells("B2:D2")
+    ws["A1"] = "标题"
+    wb.save(str(work / "合并.xlsx"))
+    r = call("doc_patch", {"path": "合并.xlsx", "edits": [{"cell": "C2", "value": "改成这样"}]})
+    wb2 = load_workbook(str(work / "合并.xlsx"))
+    ws2 = wb2["汇总"]
+    check("值落到合并区左上角", ws2["B2"].value == "改成这样", ws2["B2"].value)
+    check("回执写明是合并区", "合并区" in r and "B2" in r, r)
+    check("回执没有 ✗（重开核对也认得左上角）", "✗" not in r, r)
+    check("合并区没被拆掉", "B2:D2" in {str(x) for x in ws2.merged_cells.ranges},
+          [str(x) for x in ws2.merged_cells.ranges])
+    r = call("doc_patch", {"path": "合并.xlsx", "edits": [{"cell": "B2", "value": 42}]})
+    check("写左上角本来就行，不多嘴", "合并区" not in r, r)
+    wb2.close()
+
+    # ---- 15. 删行：合并区得跟着挪，不能留个空框钉在原地 ----
+    print("15. 删行挪合并区")
+    wb = Workbook()
+    ws = wb.active
+    ws["A1"] = "表头"
+    ws.merge_cells("A1:A2")
+    ws["A3"] = "甲"
+    ws["A4"] = "待删这行"
+    ws["A5"] = "乙"
+    ws["A6"] = "合并块"
+    ws.merge_cells("A6:A8")
+    ws["B3"] = "上跨"
+    ws.merge_cells("B3:B4")
+    wb.save(str(work / "删行合并.xlsx"))
+    r = call("doc_patch", {"path": "删行合并.xlsx", "edits": [{"del_row": "待删这行"}]})
+    wb2 = load_workbook(str(work / "删行合并.xlsx"))
+    ws2 = wb2.active
+    got = {str(x) for x in ws2.merged_cells.ranges}
+    check("下面的合并区整体上移一格", "A5:A7" in got, got)
+    check("跨过被删行的合并区缩掉一行（只剩一格就拆开）", "B3:B4" not in got, got)
+    check("上面的合并区一动不动", "A1:A2" in got, got)
+    # 删的是第 4 行：「甲」还在第 3 行，「乙」从第 5 行顶上来，合并块从第 6 行顶到第 5 行
+    check("下面的数据都往上顶了一格",
+          (ws2["A3"].value, ws2["A4"].value, ws2["A5"].value) == ("甲", "乙", "合并块"),
+          (ws2["A3"].value, ws2["A4"].value, ws2["A5"].value))
+    check("回执报了挪了几处", "合并单元格跟着挪" in r, r)
+    wb2.close()
+
+    # ---- 16. 段尾补一段：格式跟着正文走，别一眼看出是机器加的 ----
+    print("16. 追加段落保格式")
+    from docx.enum.text import WD_ALIGN_PARAGRAPH
+    from docx.shared import Pt
+    d = Document()
+    p1 = d.add_paragraph()
+    p1.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    p1.paragraph_format.first_line_indent = Pt(24)
+    p1.paragraph_format.line_spacing = 1.5
+    r1 = p1.add_run("正文一段")
+    r1.font.name = "宋体"
+    r1.font.size = Pt(12)
+    r1.bold = True
+    d.save(str(work / "格式.docx"))
+    r = call("doc_patch", {"path": "格式.docx", "edits": [{"add": "补的一段"}]})
+    d2 = Document(str(work / "格式.docx"))
+    new = d2.paragraphs[-1]
+    run = new.runs[0] if new.runs else None
+    check("新段落在文末", new.text == "补的一段", new.text)
+    check("字体跟正文一致", run is not None and run.font.name == "宋体",
+          run and run.font.name)
+    check("字号跟正文一致", run is not None and run.font.size == Pt(12),
+          run and run.font.size)
+    check("加粗跟正文一致", run is not None and run.bold is True, run and run.bold)
+    check("对齐跟正文一致", new.alignment == WD_ALIGN_PARAGRAPH.CENTER, new.alignment)
+    check("段首缩进跟正文一致",
+          new.paragraph_format.first_line_indent == Pt(24),
+          new.paragraph_format.first_line_indent)
+    check("行距跟正文一致", new.paragraph_format.line_spacing == 1.5,
+          new.paragraph_format.line_spacing)
+    check("回执说格式是抄的", "跟着上一段" in r or "格式" in r, r)
+    r = call("doc_patch", {"path": "格式.docx", "edits": [{"add": "标题行", "style": "h1"}]})
+    d3 = Document(str(work / "格式.docx"))
+    check("显式给了样式就照样式（不抄正文）", d3.paragraphs[-1].style.name.startswith("Heading"),
+          d3.paragraphs[-1].style.name)
+
+    # ---- 17. 收尾自检认这个产物 ----
+    print("17. 自检")
     ledger = []
     verify.note(ledger, "doc_patch", {"path": "总结.docx"})
     v = verify.check(ledger, str(work), answer="改好了")

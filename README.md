@@ -433,7 +433,7 @@ OpenAI 兼容接口开在某个端口上。这种「别人自己拉起的服务�
 | `write_file` | fs | 写 | 写文本，覆盖前自动备份原文 |
 | `edit_file` | fs | 写 | **按片段改**：只换这一处，别处字节不动，CRLF 不会被改写成 LF；改代码 / 改长文用它，别整篇重写 |
 | `doc_write` | fs | 写 | **生成 .docx / .xlsx / .pdf**：轻标记文本进，Word / Excel / PDF 出；中文字体、页眉页码都处理好 |
-| `doc_patch` | fs | 写 | **改别人给的 .docx / .xlsx**：只换那一处，原字体、表格线、列宽、合并单元格都留着；改完重开核对 |
+| `doc_patch` | fs | 写 | **改别人给的 .docx / .xlsx**：只换那一处，原字体、表格线、列宽、合并单元格都留着；合并区里填值自动落左上角、删行时合并框跟着挪、段尾补一段照抄正文格式；改完重开核对 |
 | `zip_pack` | fs | 写 | 把一批文件 / 目录打成 zip，包内记相对路径 |
 | `zip_extract` | fs | 写 | 解开 zip：条目先查越界（zip-slip），同名默认跳过 |
 | `convert_media` | fs | 写 | **换格式 / 压小 / 抽音轨**：视频↔视频、视频转 gif、音频互转、图片互转；三档质量 + 按长边缩放 |
@@ -2640,7 +2640,7 @@ venv\Scripts\python.exe tests\test_backup.py       # 备份 / 回退 / 越界，
 venv\Scripts\python.exe tests\test_edit.py         # 改片段：CRLF 不改写 / 多处拒绝 / expect 护栏 / 自检核，24 项
 venv\Scripts\python.exe tests\test_office.py       # 写文档：docx 标题表格 / xlsx 数字与编号 / PDF 中文，29 项
 venv\Scripts\python.exe tests\test_zip.py          # 打包解包：相对路径 / zip-slip 挡下 / 同名跳过 / GBK 名，34 项
-venv\Scripts\python.exe tests\test_patch.py        # 改文档：跨 run 换字保粗体 / 填格子 / 前导零 / 夹心顺序 / 删段删行 / 第N处 / 页眉，58 项
+venv\Scripts\python.exe tests\test_patch.py        # 改文档：跨 run 换字保粗体 / 填格子 / 前导零 / 夹心顺序 / 删段删行 / 第N处 / 页眉 / 合并格 / 删行挪合并区 / 补段落抄格式，77 项
 venv\Scripts\python.exe tests\test_av.py           # 音视频：探针字段 / 竖拍旋转 / 联系表 / 真语音转文字 / 切点落换气处，51 项
 venv\Scripts\python.exe tests\test_conv.py         # 换格式：判类挡越界 / 抽音轨 / 压小 / gif / EXIF 摆正 / 重名不覆盖，45 项
 venv\Scripts\python.exe tests\test_desk.py         # 动手即回图：真开窗真点 / 真打字读回 / 红圈像素 / 越界拒 / 按字点也回图 / 登记 62，28 项
