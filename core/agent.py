@@ -122,6 +122,7 @@ SYSTEM_CHAT_TMPL = """你是一个运行在用户本机的桌面助手。注意�
 
 RECENT_N = 3           # system prompt 里带几个最近会话
 RECENT_CHARS = 600     # 这段的总字数预算
+EMPTY_RETRY = 1        # 空回（没出正文也没调工具）最多补几次，避免空转烧额度
 
 
 def recent_digest(sid: str = "") -> str:
@@ -405,6 +406,7 @@ class Agent:
         self._turn_saved = False            # 这一轮落过 assistant 没有，收尾别重复记
         self._artifacts = []                # 收尾自检要核的产物
         self._verifies = 0
+        self._empty_retries = 0             # 空回已补几次（见 EMPTY_RETRY）
         # 这一轮「界面上长什么样」的底账：收工后跟正文一起落进会话，
         # 过一周翻旧会话还能看见调了几个工具、哪个失败、跑了多久。
         self._ui_steps = []
@@ -586,6 +588,25 @@ class Agent:
 
                 said = text or ""
                 self._said = said        # 收尾补记要用：中途停下时它就是最后那段正文
+
+                # 空回：正文一个字没有、也没调工具。多半是生成额度被推理吃光，
+                # 或服务回包为空。不直接落空气泡：限次叫回来补一次；补不出就
+                # 落一句说明，对话里不留空白。
+                if not calls and not said.strip():
+                    if self._empty_retries < EMPTY_RETRY:
+                        self._empty_retries += 1
+                        log("这一轮空回：没出正文也没调工具，叫它再出一次")
+                        self.emit({"type": events.STATUS,
+                                   "text": "模型这一轮没出正文，补一次"})
+                        turn.append({"role": "user",
+                                     "content": "你上一条既没返回正文、也没调用任何工具。"
+                                     "请直接回答用户的问题；如果是思考把生成额度占满了，"
+                                     "把回答压短一些。"})
+                        continue
+                    text = ("（模型这一轮没返回正文：可能是生成额度被推理占满，"
+                            "或服务回包为空。可以重试一次，或把额度调大些。）")
+                    said = text
+                    self._said = text
 
                 if not calls:
                     # 它准备收尾。先核一遍这轮落盘的东西——不核上就不让它收工，

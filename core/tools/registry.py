@@ -10,6 +10,7 @@
 工具声明 mode="exec"（等价老写法 danger=True）时，只有 standard 及以上才可用，
 且 standard 档下每次执行都要人工确认。
 """
+import os
 from pathlib import Path
 
 REGISTRY: dict = {}
@@ -120,7 +121,7 @@ def configure(cfg: dict) -> None:
     roots = []
     for x in cfg.get("extra_roots") or []:
         try:
-            roots.append(Path(str(x)).expanduser().resolve())
+            roots.append(Path(os.path.expandvars(str(x))).expanduser().resolve())
         except Exception:                    # noqa: BLE001
             pass
     EXTRA_ROOTS = roots
@@ -139,7 +140,7 @@ def resolve(path_str: str) -> Path:
     """相对路径按工作目录解析；越界直接拒绝（文件类工具的公共闸门）。
     「越界」以 WORK_DIR 为准，例外目录（EXTRA_ROOTS）同样放行——
     浏览器的下载夹就是这样，否则模型下完文件读不了自己下的东西。"""
-    p = Path(path_str).expanduser()
+    p = Path(os.path.expandvars(str(path_str))).expanduser()
     if not p.is_absolute():
         p = WORK_DIR / p
     p = p.resolve()

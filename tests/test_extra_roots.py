@@ -116,6 +116,28 @@ def main():
         d3.extra_roots())
     chk("第一行也不会莫名变成额外目录", str(work) not in d3.extra_roots(), d3.extra_roots())
 
+    print("— 路径里的环境变量能展开 —")
+    os.environ["TEST_XROOT"] = str(desk)
+    tools.configure(cfg_for(work, ["%TEST_XROOT%"]))
+    chk("额外目录配置里的变量展开",
+        any(str(desk) == str(r) for r in treg.EXTRA_ROOTS),
+        [str(r) for r in treg.EXTRA_ROOTS])
+    chk("传给 resolve 的字面量路径也展开",
+        tools.resolve("%TEST_XROOT%\\note.txt") == (desk / "note.txt").resolve())
+
+    print("— 内置本机引擎目录：存在才并进来 —")
+    old_local = os.environ.get("LOCALAPPDATA")
+    tmp2 = Path(tempfile.mkdtemp(prefix="xlocal-"))
+    os.environ["LOCALAPPDATA"] = str(tmp2)
+    chk("目录不存在就不并进来", config._builtin_local_roots() == [])
+    (tmp2 / "Strata").mkdir()
+    chk("存在才并进来",
+        str(tmp2 / "Strata") in config._builtin_local_roots())
+    if old_local is None:
+        os.environ.pop("LOCALAPPDATA", None)
+    else:
+        os.environ["LOCALAPPDATA"] = old_local
+
     print(f"\n额外目录测试 {sum(checks)}/{len(checks)}:",
           "通过" if all(checks) else "失败")
     return 0 if all(checks) else 1

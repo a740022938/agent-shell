@@ -246,12 +246,27 @@ def load() -> dict:
     # 否则模型下完文件读不了自己刚下的东西、也写不进自己的产物目录（第八十刀）。
     # 用户另配的照样并进来。
     extra = [str((DATA_DIR / "downloads")), str((DATA_DIR / "artifacts"))]
+    extra.extend(_builtin_local_roots())
     for x in cfg.get("extra_roots") or []:
-        s = str(x)
+        s = os.path.expandvars(str(x))
         if s not in extra:
             extra.append(s)
     cfg["extra_roots"] = extra
     return _migrate(cfg)
+
+
+def _builtin_local_roots() -> list:
+    """本机 AI 引擎 / 配置目录：模型要读自己引擎的配置和日志时，文件工具不该被
+    围栏挡在工作目录外。按环境变量现取，目录不存在就不并进来（换机器 / 卸了引擎
+    都不报错）。这里只放自用引擎的配置/日志目录，不整盘放开 AppData。"""
+    roots = []
+    local = os.environ.get("LOCALAPPDATA")
+    if local:
+        for name in ("Strata",):
+            p = Path(local) / name
+            if p.is_dir():
+                roots.append(str(p))
+    return roots
 
 
 def save(cfg: dict) -> None:
