@@ -96,6 +96,62 @@ def usable(rec: dict, session) -> bool:
     return want == have
 
 
+# 走满不销账：这一轮是"跑到步数上限"，不是做完了。用户回一句「继续」才是接着走。
+# 单独认这几个词，是因为"待续"这张账只能配一句话——用户换了话题还往上塞，
+# 比不接更糟（把上一轮的接点硬套到新问题上，等于凭空给它编了个前情）。
+OPEN_WORDS = ("继续", "接着", "往下", "再来", "接上", "续上", "接着做", "继续做",
+              "往下走", "再做", "go on", "continue")
+
+
+def load_open(session_id: str) -> dict:
+    """读"跑满待续"的那张账；没有就回空。"""
+    rec = load(session_id)
+    return rec if rec.get("open") else {}
+
+
+def usable_open(rec: dict, session) -> bool:
+    """这张"待续"的账还认不认这个会话。
+
+    只认两种情况：
+    - **用户还没说话**（条数没变）：窗口重开、点了重试，接点照样有效；
+    - **用户说的是「继续 / 接着 / 往下」这类短句**（条数正好 +1，最后一条是 user）。
+    第三条路一律作废：用户换了话题，说明那一轮在他心里已经翻篇了；
+    这时候把"上一轮停在第 12 步"塞进新问题，就是给它编造一个不存在的前情。
+    """
+    if not rec or not rec.get("open"):
+        return False
+    if not rec.get("wrap") and not rec.get("artifacts"):
+        return False
+    try:
+        msgs = [m for m in session.messages if m.get("role") != "note"]
+        want = int(rec.get("answered") or -1)
+        if want < 0:
+            return False
+        if len(msgs) == want:
+            return True
+        if len(msgs) != want + 1:
+            return False
+        last = msgs[-1]
+        if last.get("role") != "user":
+            return False
+        got = (last.get("content") or "").strip()
+        if len(got) > 24:                 # 一句话都说不完，那不是"继续"
+            return False
+        flat = got.replace(" ", "").replace("，", "").replace(",", "")
+        return any(w in flat for w in OPEN_WORDS)
+    except Exception:
+        return False
+
+
+def open_brief(rec: dict) -> str:
+    """给人和模型看的一行：停在第几步、落了几个文件。"""
+    step = int(rec.get("step") or 0)
+    of = int(rec.get("of") or 0)
+    arts = rec.get("artifacts") or []
+    where = f"第 {step}/{of} 步" if of else f"第 {step} 步"
+    return f"上一轮跑到{where}" + (f"，落了 {len(arts)} 个文件" if arts else "")
+
+
 def summary(rec: dict) -> str:
     """给人看的一句话：停在哪、已经干了几步。"""
     step = int(rec.get("step") or 0)

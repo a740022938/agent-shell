@@ -416,6 +416,22 @@ class Agent:
         自动接是有上限的（journal.MAX_AUTO）：接不动多半是模型自己卡死，
         无限自动续只会把电费烧在一个坏循环上。
         """
+        # 先看待续账：上一轮是跑到步数上限停的，这一轮用户说的是「继续」。
+        # 它跟"断点"不是一回事——那一轮的工具往返已经在历史里了，再接一遍就是重复；
+        # 这里要补的只是"从哪儿接"，所以不进 turn，只挂进提示词。
+        op = journal.load_open(self.session.id)
+        if op:
+            if journal.usable_open(op, self.session):
+                self._open = op
+                log(f"接上待续的账：{journal.open_brief(op)}")
+                rec = dict(op)
+                rec.pop("turn", None)               # 往返在历史里，别重放
+                rec["open_step"] = int(rec.get("step") or 0)
+                rec["step"] = 0                     # 新一轮从 0 数步，别一上来就剩两步
+                rec["resumes"] = 0
+                return rec
+            journal.clear(self.session.id)          # 换了话题：作废，别拿旧账套新问题
+
         rec = journal.load(self.session.id)
         if not rec:
             return {}
@@ -461,6 +477,35 @@ class Agent:
         except Exception as e:      # 记进度失败不该把任务带下水
             log(f"断点落盘失败：{e}")
 
+    def _save_open(self) -> None:
+        """走满收工，但账不销：记成"待续"，等用户那句「继续」。
+
+        为什么不能照常删：`_finish` 平时删的是"这一轮有结论"的账，而跑满
+        恰恰是**没结论**。删了之后用户说「继续」，模型手上连"停在第几步、
+        落了哪几个文件、临走时交代了什么"都没有，只能从头猜一遍——
+        兜底那句「说继续我从这儿接」就成了空话。
+
+        `answered` 记的是**收尾落盘之后**的条数：下一轮如果用户只多发一句话，
+        条数正好 +1，`usable_open` 就认得出这是"接着说的"。
+        """
+        try:
+            msgs = [m for m in self.session.messages if m.get("role") != "note"]
+            journal.save(self.session.id, {
+                "open": True,
+                "step": int(getattr(self, "_open_step", 0) or 0),
+                "of": int(getattr(self, "_open_step", 0) or 0),
+                "artifacts": self._artifacts,
+                "fails": self._fails,
+                "verifies": self._verifies,
+                "wrap": (getattr(self, "_said", "") or "")[:400],
+                "answered": len(msgs),
+                "started": getattr(self, "_started", time.time()),
+            })
+            log(f"断点不销账：{journal.open_brief(journal.load_open(self.session.id))}，"
+                f"等下一条「继续」")
+        except Exception as e:      # 记进度失败不该把任务带下水
+            log(f"待续账落盘失败：{e}")
+
     # ---------- 主循环 ----------
 
     def run(self) -> None:
@@ -474,6 +519,9 @@ class Agent:
         self._artifacts = []                # 收尾自检要核的产物
         self._verifies = 0
         self._empty_retries = 0             # 空回已补几次（见 EMPTY_RETRY）
+        self._open = {}                     # 上一轮"跑满待续"的账（有就在提示里给它接上）
+        self._keep_open = False             # 这一轮走满，账要留给下一条「继续」，别销
+        self._open_step = 0
         # 这一轮「界面上长什么样」的底账：收工后跟正文一起落进会话，
         # 过一周翻旧会话还能看见调了几个工具、哪个失败、跑了多久。
         self._ui_steps = []
@@ -517,6 +565,25 @@ class Agent:
                          "挂上后下一步就能直接调；传 all 一次全挂。")
             return "\n".join(lines)
 
+        def open_text() -> str:
+            """上一轮跑满停下的地方，接上。只挂提示词，不进历史——它是一次性前情。"""
+            op = self._open
+            if not op:
+                return ""
+            step = int(op.get("open_step") or op.get("step") or 0)
+            arts = [a.get("path") for a in (op.get("artifacts") or []) if a.get("path")]
+            lines = ["", "## 接着上一轮做（用户这句是「继续」，不是新任务）",
+                     f"- {journal.open_brief(dict(op, step=step))}就停下了，**不是做完了**。"
+                     f"别从头再来，先看上面那串工具回执确认已经做成了什么。"]
+            if arts:
+                lines.append("- 已经落盘的文件直接接着改（`doc_patch` / `edit_file`），"
+                             "**不要重写一遍**：" + "、".join(arts[:6]))
+            said = (op.get("wrap") or "").strip()
+            if said:
+                lines.append("- 上一轮你临走时是这么交代的：" + said[:300])
+            lines.append("- 从停下的那一步往下走；已经做完的别重做，做不了的直说差什么。")
+            return "\n".join(lines) + "\n"
+
         def system_now() -> dict:
             ident = _local_identity()
             text = (SYSTEM_TMPL if self.has_tools else SYSTEM_CHAT_TMPL).format(
@@ -534,6 +601,8 @@ class Agent:
                     ln for ln in text.splitlines()
                     if "本机引擎配置/日志目录" not in ln
                     and "引擎相关的配置、预设、日志去这里找" not in ln)
+            if self._open:
+                text += open_text()
             # Qwen3 系默认先写一大段推理再动手，每一步都要多等好几秒。
             # 这个软开关挂在 system 末尾就整轮生效，只在配置明确要求时加（见 config.no_think）
             if nothink:
@@ -568,7 +637,8 @@ class Agent:
             self._verifies = int(pick.get("verifies") or 0)
             if step0 >= max_steps:              # 上次卡在上限边上，给它两步收尾
                 max_steps = step0 + 2
-            line = f"接上上次的断点 · {journal.summary(pick)}"
+            line = ("接着上一轮跑满的地方 · " + journal.open_brief(pick)
+                    if pick.get("open") else f"接上上次的断点 · {journal.summary(pick)}")
             self.session.add_note(line)         # 人和将来的自己都能看见这一轮是接的
             self.emit({"type": events.NOTE, "ok": True, "text": line})
 
@@ -754,6 +824,8 @@ class Agent:
             # 上面一串工具流水、下面一行计费，中间什么都没有，看着像两行叠在一起。
             # 现在先让它自己说两三句人话（不带工具、不许推理），说不出来再补说明。
             files = [a["path"] for a in self._artifacts if a.get("path")]
+            self._keep_open = True          # 走满不是收工：账留给下一条「继续」
+            self._open_step = max_steps
             wrap = ""
             if not said.strip() and not self._stop:
                 wrap = self._limit_wrap(compose(), max_steps)
@@ -1390,7 +1462,10 @@ class Agent:
         留着它，下次开机会拿旧账去套新问题。"""
         self._close_turn(reason)
         try:
-            journal.clear(self.session.id)
+            if self._keep_open:
+                self._save_open()
+            else:
+                journal.clear(self.session.id)
         except Exception:
             pass
         # 产物卡在 DONE 之前一次发完：模型已经把话说完了，读者正好接着看东西
