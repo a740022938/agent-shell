@@ -501,6 +501,41 @@ OpenAI 兼容接口开在某个端口上。这种「别人自己拉起的服务�
 都在原文件上改」，它 `list_dir → doc_patch → doc_patch`，**6/6 · 47 秒**，报价单的标题仍是
 标题样式、表还是 3 行，账目 B2 盘上就是 1500。
 
+### 一百多件工具，它每轮只看得到一组
+
+内置 62 件 + MCP 40 件 = 102 件。全摊在模型面前，光说明书就约 20K token——云模型只是费钱，
+本机 35B 是每轮都要重新预填充，「从这一桌子扳手里挑哪个」本身也在耗判断力。工具多不是能力，
+**能少用几件还把活干成**才是。
+
+所以每轮开场先问一句：「这句话像什么活？」认出来就只挂那个活要的组，其余照旧挂起，
+缺什么模型自己 `enable_group` 揽回来。
+
+| 认出来的场景 | 先挂哪几组 | 认路的词（举例） |
+|---|---|---|
+| 桌面操作 | desktop、ui | 屏幕 / 窗口 / 点开 / 打字 / 输入框 / 截图 |
+| 文件与文档 | fs | 文件 / 文件夹 / 改名 / docx / 表格 / 备份 |
+| 音视频 | fs | 视频 / 抽帧 / 转写 / 字幕 / 帧率 / 转码 |
+| 联网查资料 | web | 搜 / 查一下 / 网页 / 最新 / 行情 / 天气 |
+| 浏览器操作 | web、mcp:browser | 登录 / 填表 / 下单 / 标签页 / 浏览器 |
+| 写代码跑命令 | code、shell | python / 脚本 / 报错 / 命令行 / 依赖 / git |
+| 流程录放 | flow、desktop | 流程 / 回放 / 录制 / 每次都这样 |
+| 后台长任务 | job、shell | 后台 / 盯着 / 跑完告诉我 / 轮询 |
+| 记忆偏好 | memory | 记住 / 以后都 / 我的偏好 / 默认用 |
+| 本机状况 | system、shell | 配置 / 内存 / 显卡 / 磁盘 / 装了没 |
+
+三条兜底，都朝「宁多一步、不许做不成」偏：
+
+- `meta` / `ask` / `plan` **永远在**——元工具不在，模型就唤不回挂起的组，整个机制就废了；
+- 一个场景都没命中，**退回原来的十组基础清单，不硬猜**（猜错是塞进一个用不上的组，还挤掉本该在场的）；
+- 认场景出任何岔子也退回基础组：挂少一件还能 `enable_group` 揽回来，抛异常是整轮白跑。
+
+实测（本机 102 件）：一句「点开记事本打个字」挂 **15 件**（ask/desktop/meta/plan/ui），
+「给这个视频抽帧」挂 21 件，含糊的「嗯，继续」用基础组 33 件，全量 53 件（MCP 未连时）。
+
+两个开关：`config\config.json` 里 `tools.scene=false` 回到「每轮挂基础十组」，
+`tools.lazy=false` 回到「全量下发」。自己写了 `tools.lazy` 清单的，那是「我要常驻这几组」，
+场景只往上加、不会把它顶掉。
+
 ## 让它动手：看屏幕、动鼠标、敲键盘
 
 前两层是认路（`find_files`）和认格式（`read_file` + OCR）。第三层是**认界面**：
@@ -2489,13 +2524,13 @@ csv 里 2026-12 的金额答对：是　页面认到上传的文件名：是
 整个本地组一条命令跑完（**不碰云端、不花一分钱**）：
 
 ```
-pwsh -File tests\regress.ps1            # 98 个脚本，约 190 秒，末行给"全绿"
+pwsh -File tests\regress.ps1            # 99 个脚本，约 155 秒，末行给"全绿"
 pwsh -File tests\regress.ps1 -Only resume,verify   # 只跑指定的几个
 pwsh -File tests\regress.ps1 -Cloud    # 连 *_deepseek* / *_restore_live 一起跑（会烧线上余额，想清楚再敲）
 pwsh -File tests\regress.ps1 -Smoke    # 跑完再补一刀「真机冒烟」：真窗口 + 真模型，只看退出码
 ```
 
-**跑完自己收拾**：98 个脚本里还有不少会在 TEMP 里建临时目录，跑前脚本先记一份名单，跑完只删
+**跑完自己收拾**：99 个脚本里还有不少会在 TEMP 里建临时目录，跑前脚本先记一份名单，跑完只删
 「这一趟新冒出来的」（锁住的跳过、不报错），末行会带一句「清掉 N 项测试残留」。所以要有人
 问「Temp 里怎么几百个空目录」，答案不该是「测试建的、没人管」。
 
@@ -2547,6 +2582,7 @@ venv\Scripts\python.exe tests\test_patch.py        # 改文档：跨 run 换字�
 venv\Scripts\python.exe tests\test_av.py           # 音视频：探针字段 / 抽帧不贴边 / 真语音转文字 / 纯音乐不瞎编，35 项
 venv\Scripts\python.exe tests\test_conv.py         # 换格式：判类挡越界 / 抽音轨 / 压小 / gif / EXIF 摆正 / 重名不覆盖，45 项
 venv\Scripts\python.exe tests\test_desk.py         # 动手即回图：真开窗真点 / 真打字读回 / 红圈像素 / 越界拒 / 按字点也回图 / 登记 62，25 项
+venv\Scripts\python.exe tests\test_presets.py      # 场景档：十场景认得出 / 组名真存在 / 底座永在 / 不超上限 / 没命中退回基础组 / 少下发六成，49 项
 venv\Scripts\python.exe tests\test_sessions.py     # 会话落盘 / 列历史 / 载回 / 删除
 venv\Scripts\python.exe tests\test_sessions_ui.py  # 侧栏列表 / 切换 / 删当前会话
 venv\Scripts\python.exe tests\test_approval.py     # 审批：允许 / 拒绝 / 超时 / 关开关

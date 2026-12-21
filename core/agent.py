@@ -20,7 +20,7 @@ import time
 from pathlib import Path
 
 from . import (artifacts, attach, config, context, events, handoff, journal, memory,
-               ocr, store, toolnames, tools, verify, watchdog)
+               ocr, presets, store, toolnames, tools, verify, watchdog)
 from .client import LLMClient
 from .logging import log
 from .session import Session
@@ -304,6 +304,19 @@ def wire_message(m: dict, can_see: bool) -> dict:
     return {"role": m.get("role") or "user", "content": parts}
 
 
+def _groups_for(cfg: dict, session) -> set:
+    """这一轮先挂哪几组工具：认场景（core/presets.py），认不出来就用基础组。
+
+    认场景炸了就退回基础组——工具挂少一件还能 enable_group 揽回来，
+    挂不上（抛异常）就是整轮没法动手，两害取其轻。
+    """
+    try:
+        groups = presets.pick(presets.ask_text(getattr(session, "messages", [])), cfg)[0]
+        return groups                        # None = 配置里关了懒加载，全量下发
+    except Exception:                              # noqa: BLE001
+        return config.lazy_groups(cfg)
+
+
 class Agent:
     def __init__(self, cfg: dict, emit, session: Session = None):
         self.cfg = cfg
@@ -468,10 +481,11 @@ class Agent:
             max_steps = 1                       # 没工具就没有第两步
         cs = context.settings(self.cfg)
 
-        # 工具懒加载：默认只挂常用几组，其余挂起，用到再 enable_group 揽过来。
-        # 69 个工具的说明书 15.7K token，占 57K 窗口 27.5%，每轮还要重新预填充——
-        # 本地 35B 慢，有一截就慢在这里。配置写 false 就回到全量下发的老样子。
-        treg.set_active(config.lazy_groups(self.cfg) if self.has_tools else None)
+        # 工具懒加载：先认这轮像什么活（core/presets.py），挂相应的几组，其余挂起，
+        # 用到再 enable_group 揽过来。102 件工具的说明书全平铺有 20K token 上下，
+        # 占窗口一大截，本地 35B 每轮都要重新预填充——有一截就慢在这里。
+        # 配置写 tools.lazy=false 回到全量下发的老样子。
+        treg.set_active(_groups_for(self.cfg, self.session) if self.has_tools else None)
         mem_txt = memory_digest(self.session.id, self.cfg)
         nothink = config.no_think(self.cfg)
         lvl = treg.ACCESS
