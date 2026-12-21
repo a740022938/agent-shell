@@ -18,7 +18,8 @@ RETRY = 2
 
 # 只核这几类"落了盘、且参数里能推出预期结果"的工具。
 # 别的工具（run_shell / run_python / fs_batch / zip_extract）效果不透明，一律记为"没核"。
-VERIFIABLE = ("write_file", "restore_file", "edit_file", "doc_write", "doc_patch", "zip_pack")
+VERIFIABLE = ("write_file", "restore_file", "edit_file", "doc_write", "doc_patch", "zip_pack",
+              "convert_media")
 
 # 改跨会话记忆的这几个：也落盘（data/memory.md），但不是"写一段我指定的内容"，
 # 得换一种核法——remember/forget 的参数里就带着那句话，直接去文件里找它还在不在。
@@ -99,6 +100,14 @@ def note(artifacts: list, name: str, args: dict) -> None:
         return
     if name not in VERIFIABLE:
         if name in ("run_shell", "run_python", "fs_batch", "zip_extract"):
+            artifacts.append({"tool": name, "path": "", "opaque": True})
+        return
+    if name == "convert_media":
+        # 目标路径写在 out 里。没给 out 时落点是算出来的（源文件旁边 / 加「-压缩」），
+        # 这里不去猜——拿源文件当产物核出一个 ✓，比说「没核」糟得多。
+        if args.get("out"):
+            artifacts.append({"tool": name, "path": args["out"]})
+        else:
             artifacts.append({"tool": name, "path": "", "opaque": True})
         return
     if not args.get("path"):
@@ -237,6 +246,10 @@ def check(artifacts: list, work_dir: str, answer: str = "", ask: str = "") -> di
 
         size = f.stat().st_size
         want = a.get("content")
+
+        if a.get("tool") == "convert_media":
+            lines.append(f"✓ {f.name} 在（{size} 字节，转出来的）")
+            continue
 
         if a.get("tool") == "edit_file":
             # 片段替换：新片段该在、旧片段该没了。比"在不在"强，比"逐字比"省

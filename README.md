@@ -436,6 +436,7 @@ OpenAI 兼容接口开在某个端口上。这种「别人自己拉起的服务�
 | `doc_patch` | fs | 写 | **改别人给的 .docx / .xlsx**：只换那一处，原字体、表格线、列宽、合并单元格都留着；改完重开核对 |
 | `zip_pack` | fs | 写 | 把一批文件 / 目录打成 zip，包内记相对路径 |
 | `zip_extract` | fs | 写 | 解开 zip：条目先查越界（zip-slip），同名默认跳过 |
+| `convert_media` | fs | 写 | **换格式 / 压小 / 抽音轨**：视频↔视频、视频转 gif、音频互转、图片互转；三档质量 + 按长边缩放 |
 | `restore_file` | fs | 写 | 从备份恢复某次原文 |
 | `fs_batch` | fs | 写 | 批量改名 / 按日期归档 / 复制一批文件：默认只出计划，动完能给退回清单 |
 | `run_shell` | shell | 执行 | 常驻 PowerShell 会话，`cd` / 变量都留着，默认禁用，标准档下每次要确认 |
@@ -488,6 +489,8 @@ OpenAI 兼容接口开在某个端口上。这种「别人自己拉起的服务�
 **视频和录音也能看能听了**，不用再让它硬啃二进制：`media_probe` 报底细（时长 / 帧率 / 编码 /音轨几条），`video_frames` 按时间点抽几帧、图上烧好时间戳再回灌给模型「看画面」，`audio_text` 用本机 SenseVoice 把说的话写成字（228MB int8、5.6 秒音频 0.17 秒认完，**不联网、不要钱**）。
 
 真机验证 `scripts\try_media_live.py`：一句「这段视频多长、帧率多少、说了什么」，它 `media_probe → audio_text`，**5/5 · 44 秒**，回答里帧率 25、时长 5.6 秒、声音是「开饭时间早上9点至下午5点。」——三样全是本机算出来的。
+
+**换格式也是它自己干**（`convert_media`）：视频抽成 mp3、视频压小、视频转 gif、音频换容器、图片转 webp 并缩到 200px——`to` 写目标后缀就行，不用它背 ffmpeg 参数。成了会报「源多大 → 多大、省了百分之几」，目标已存在自动换名，**绝不覆盖源文件**。
 
 **别人给的 Word / Excel 要改，是在原文件上改**（`doc_patch`），不是重出一份：换一段文字
 （段落里跨 run 也能换，新字沿用原来那段的字体）、填一个格子、段尾补一段，字体、表格线、
@@ -2478,13 +2481,13 @@ csv 里 2026-12 的金额答对：是　页面认到上传的文件名：是
 整个本地组一条命令跑完（**不碰云端、不花一分钱**）：
 
 ```
-pwsh -File tests\regress.ps1            # 96 个脚本，约 150 秒，末行给"全绿"
+pwsh -File tests\regress.ps1            # 97 个脚本，约 190 秒，末行给"全绿"
 pwsh -File tests\regress.ps1 -Only resume,verify   # 只跑指定的几个
 pwsh -File tests\regress.ps1 -Cloud    # 连 *_deepseek* / *_restore_live 一起跑（会烧线上余额，想清楚再敲）
 pwsh -File tests\regress.ps1 -Smoke    # 跑完再补一刀「真机冒烟」：真窗口 + 真模型，只看退出码
 ```
 
-**跑完自己收拾**：96 个脚本里还有不少会在 TEMP 里建临时目录，跑前脚本先记一份名单，跑完只删
+**跑完自己收拾**：97 个脚本里还有不少会在 TEMP 里建临时目录，跑前脚本先记一份名单，跑完只删
 「这一趟新冒出来的」（锁住的跳过、不报错），末行会带一句「清掉 N 项测试残留」。所以要有人
 问「Temp 里怎么几百个空目录」，答案不该是「测试建的、没人管」。
 
@@ -2534,6 +2537,7 @@ venv\Scripts\python.exe tests\test_office.py       # 写文档：docx 标题表�
 venv\Scripts\python.exe tests\test_zip.py          # 打包解包：相对路径 / zip-slip 挡下 / 同名跳过 / GBK 名，34 项
 venv\Scripts\python.exe tests\test_patch.py        # 改文档：跨 run 换字保粗体 / 填格子 / 前导零 / 夹心顺序，37 项
 venv\Scripts\python.exe tests\test_av.py           # 音视频：探针字段 / 抽帧不贴边 / 真语音转文字 / 纯音乐不瞎编，35 项
+venv\Scripts\python.exe tests\test_conv.py         # 换格式：判类挡越界 / 抽音轨 / 压小 / gif / EXIF 摆正 / 重名不覆盖，45 项
 venv\Scripts\python.exe tests\test_sessions.py     # 会话落盘 / 列历史 / 载回 / 删除
 venv\Scripts\python.exe tests\test_sessions_ui.py  # 侧栏列表 / 切换 / 删当前会话
 venv\Scripts\python.exe tests\test_approval.py     # 审批：允许 / 拒绝 / 超时 / 关开关
@@ -2666,8 +2670,13 @@ venv\Scripts\python.exe scripts\stress_save_as.py          # 另存为整条链�
 - `audio_text` 一次最多听 **10 分钟**（`AUDIO_LIMIT=600`），更长的先切；转写**断句按 25 秒切**，跨越切点的半句话会各认一半。纯音乐段会被挡掉（事件不是 Speech 且只憋出两三个字，判为幻觉）。
 - 识图是**引擎**的本事，不是壳的：`qwen4-35b-a3b-balanced` 认得出画面里的颜色和数字，换成纯文本模型就只能拿到一句「这儿有张图」。
 - ASR 模型在 `D:\AI-Models\asr\sensevoice\`（`model.int8.onnx` 228MB + `tokens.txt`），不在仓库里；换机器要么带上它，要么设 `SHERPA_ASR_DIR`。
+- `convert_media` **只认十来个常见格式**：heic / avif / rmvb 这些要么本机没解码器、要么转出来别人也打不开，直接说「不支持」并列出能转的。
+- 跨类只放行一个方向：**视频 → 音频**（抽音轨）可以；视频 → 图片、音频 / 图片 → 视频一律拒，并告诉你该用哪个工具（`video_frames` / `audio_text`）。
+- `webm` 走 VP9，**慢**：一个几分钟的视频可能要好几分钟（x264 快得多）；gif 天生大，12fps、宽 480 起，长片建议先截一段。
+- 图片转 jpg 会把**透明底铺成白底**（不铺就是黑块）；带旋转标记的手机照片会先摆正再转。
+- 目标文件已存在时**自动加 `(2)`**，不覆盖；同格式原地压小会写成 `xxx-压缩.mp4`，源文件永远在。
 
 ## 待接
 
 - 工具：降噪 / 超分 / 抠图 / 修复 → `tools\image\`
-- 工具：配音 / 剪辑 → `tools\media\`（转写已落地，见 `audio_text`）
+- 工具：剪辑（剪一段 / 拼接 / 加水印）→ 现在只有 `convert_media` 换格式，剪还没有

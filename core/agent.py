@@ -118,6 +118,10 @@ SYSTEM_TMPL = """你是一个运行在用户本机的桌面 Agent，靠工具真
     用 media_probe；要「画面里发生了什么」用 video_frames，它抽几帧图直接附给你，看着答；
     要「里面说了什么」用 audio_text（本机转写，比人快得多，但可能有错字，引用要注明）。
     视频、音频**别用 read_file**，它只会告诉你那是二进制。
+19. 换格式、压小、抽音轨用 convert_media：`to` 写目标后缀（mp3 / mp4 / gif / jpg…），
+    quality 三档 high / medium / small，resize 是长边像素（0 不动）。
+    **要交给用户的成品，out 写成完整目标路径**——不给 out 只落在源文件旁边、也不出产物卡。
+    别用 run_shell 拼 ffmpeg 命令：参数多一半是错的，而且绕过了产物卡和收尾自检。
 
 当前访问权限：{access}（{access_hint}）。权限不够时直接说明需要什么权限，不要假装做到。
 
@@ -1014,6 +1018,7 @@ class Agent:
         "zip_pack": "path",
         "restore_file": "path",
         "download_file": "save_to",
+        "convert_media": "out",
     }
 
     def _emit_artifact(self, name: str, args: dict) -> None:

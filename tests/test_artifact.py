@@ -85,7 +85,7 @@ def main() -> None:
     print("\n[1] 事件契约：名字与认账的工具")
     ok(events.ARTIFACT == "artifact", f"events.ARTIFACT = {events.ARTIFACT!r}")
     ok(set(Agent.ARTIFACT_ARGS) == {"write_file", "edit_file", "doc_write", "doc_patch",
-                                    "zip_pack", "restore_file", "download_file"},
+                                    "zip_pack", "restore_file", "download_file", "convert_media"},
        f"认这些落盘工具，实际 {sorted(Agent.ARTIFACT_ARGS)}")
     ok("fs_batch" not in Agent.ARTIFACT_ARGS, "fs_batch 不进（一次几十个，卡片列不下）")
 
