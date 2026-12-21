@@ -960,7 +960,10 @@ class Agent:
         gate2 = self._nudge.allow(name, args)
         if not gate2["ok"]:
             out = gate2["why"]
-            log(f"劝退手拦截 {name}：连着看了 {gate2['n']} 刀")
+            if gate2.get("kind") == "shell":
+                log(f"只读命令节流 {name}：连着跑了 {gate2['n']} 条只读命令")
+            else:
+                log(f"劝退手拦截 {name}：连着看了 {gate2['n']} 刀")
             self.emit({"type": events.TOOL_RESULT, "name": name,
                        "call_id": call["id"], "ok": False, "output": out,
                        "elapsed": 0.0, "args": args})

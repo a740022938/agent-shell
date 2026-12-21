@@ -11,11 +11,15 @@ watchdog 到次数就拦）只管**报错**，抓不到「看起来成功、其�
   4. 同一动作同一参数连做两刀要提醒，第三刀不重复提醒（那是 watchdog 的活）；
   5. 滚屏 / 等待天然要重复，不提醒；
   6. 输出一字不差要提醒，输出太短不算（短串撞车是常事）；
-  7. 报错的刀不管——那是撞墙，别抢 handoff 的活。
+  7. 报错的刀不管——那是撞墙，别抢 handoff 的活；
+  8. run_shell 连着跑只读命令（dir / type / findstr）要认出来：第 3 条提醒、
+     第 5 条起节流（每两条拦一条，不断头——只读任务本来就得用 shell）。
 """
+import json
 import os
 import sys
 from pathlib import Path
+from unittest import mock
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 ROOT = Path(__file__).resolve().parent.parent
@@ -118,6 +122,98 @@ def main() -> int:
         g.allow("desk_step", {"action": "click", "x": 1, "y": 2})["ok"])
     g.feed("desk_step", {"action": "click", "x": 1, "y": 2}, "点了一下")
     chk("动手之后就重新放行看", g.allow("screen_shot", {})["ok"], g.reads)
+
+    print("— 只读命令扫盘：认得出，也节得住 —")
+    for cmd, want in [
+        ("dir", True), ("Get-ChildItem -Recurse", True),
+        ("gci -Recurse | Select-Object -First 5", True),
+        ('& "C:\\Windows\\System32\\findstr.exe" foo a.txt', True),
+        ("type a.txt", True), ("Get-Content 记录.txt | findstr 合计", True),
+        ("dir > out.txt", False), ("Set-Content a.txt 1", False),
+        ("Remove-Item a.txt", False), ("git status", False),
+        ("python run.py", False), ("dir; Remove-Item x", False),
+        ("", False),
+    ]:
+        got = nudge.readonly_cmd(cmd)
+        chk(f"{'只读' if want else '会改东西'}：{cmd[:28]!r}", got == want, got)
+
+    g = nudge.Nudge()
+    outs = [g.feed("run_shell", {"command": f"dir D:\\x{i}"}, f"第{i}次目录 " * 8) for i in range(1, 4)]
+    chk("前两条只读命令不吭声", outs[0] == "" and outs[1] == "", outs[:2])
+    chk("第 3 条提醒「换结构化工具」",
+        "只读命令" in outs[2] and "list_dir" in outs[2] and "grep" in outs[2], outs[2][:90])
+    chk("提醒过不刷屏（第 4 条不再说）",
+        g.feed("run_shell", {"command": "type a.txt"}, "第四刀内容 " * 8) == "")
+    g.feed("run_shell", {"command": "dir D:\\y"}, "第五刀内容 " * 8)
+    blocked = g.allow("run_shell", {"command": "dir D:\\z"})
+    chk(f"到第 {nudge.HARD_SHELL} 条开始节流", not blocked["ok"], g.shell_reads)
+    why = blocked["why"]
+    chk("拦的话给了换路（list_dir / find_files / grep / read_file）",
+        all(k in why for k in ("list_dir", "find_files", "grep", "read_file")), why[:120])
+    chk("拦到的是「只读命令」不是「看界面」", g.blocks == 0 and g.shell_blocks >= 1,
+        (g.blocks, g.shell_blocks))
+    chk("日志能分清是哪一种拦截", blocked.get("kind") == "shell", blocked.get("kind"))
+
+    g = nudge.Nudge()
+    for i in range(nudge.HARD_SHELL):
+        g.feed("run_shell", {"command": f"dir D:\\a{i}"}, "输出 " * 10)
+    chk("满 5 条：先拦住", not g.allow("run_shell", {"command": "dir D:/b"})["ok"])
+    chk("拦住之后下一条同类命令放行（不断头，只读任务还得能干）",
+        g.allow("run_shell", {"command": "dir D:/b"})["ok"], g.shell_reads)
+    g2 = nudge.Nudge()
+    for i in range(nudge.HARD_SHELL):
+        g2.feed("run_shell", {"command": f"dir D:\\a{i}"}, "输出 " * 10)
+    chk("满 5 条：这条拦住", not g2.allow("run_shell", {"command": "dir D:/c"})["ok"])
+    chk("拦住后账退一格，下一条同类能过",
+        g2.allow("run_shell", {"command": "dir D:/c"})["ok"], g2.shell_reads)
+    chk("再跑两条又拦（每两条拦一条）",
+        (g2.feed("run_shell", {"command": "dir D:/c"}, "输出 c " * 8),
+         not g2.allow("run_shell", {"command": "dir D:/d"})["ok"])[1])
+
+    g = nudge.Nudge()
+    for i in range(nudge.HARD_SHELL):
+        g.feed("run_shell", {"command": f"dir D:\\m{i}"}, "输出 " * 10)
+    chk("会改东西的命令照常放行", g.allow("run_shell", {"command": "mkdir D:/新目录"})["ok"])
+    g.feed("run_shell", {"command": "mkdir D:/新目录"}, "建好了")
+    chk("动过手之后账清零，只读从头数", g.shell_reads == 0, g.shell_reads)
+    g = nudge.Nudge()
+    for i in range(nudge.HARD_SHELL):
+        g.feed("run_shell", {"command": f"dir D:\\n{i}"}, "输出 " * 10)
+    g.feed("list_dir", {"path": "D:/"}, "目录列表")
+    chk("换成 list_dir 也算往前走（账清掉）", g.shell_reads == 0, g.shell_reads)
+
+    print("— 真跑一轮：连着扫盘会被拦 —")
+    from core.agent import Agent
+
+    def make_agent():
+        ag = Agent.__new__(Agent)
+        ag.cfg = {"ui": {"thinking": False}}
+        ag._fails, ag._wall, ag._artifacts = {}, None, []
+        ag._said, ag._turn_saved = "", False
+        ag._ui_steps, ag._ui_t0, ag._ui_t1, ag._ui_reason = [], 0.0, 0.0, 0
+        ag._left_steps = 20
+        ag.can_see = False
+        ag.session = type("S", (), {"id": "t", "add_assistant": lambda *a, **k: None,
+                                    "add_note": lambda *a, **k: None})()
+        ag.events_seen = []
+        ag.emit = ag.events_seen.append
+        ag._need_confirm = lambda name: False
+        return ag
+
+    def call(cmd, cid):
+        return {"id": cid, "function": {"name": "run_shell",
+                                        "arguments": json.dumps({"command": cmd})}}
+
+    ag = make_agent()
+    seen = []
+    with mock.patch("core.agent.journal.clear", lambda sid: None), \
+         mock.patch("core.agent.tools.call", lambda n, a: (seen.append(a["command"]), "目录内容 " * 10)[1]):
+        outs = [ag._exec_one(call(f"dir D:\\scan{i}", f"c{i}"), [])[0] for i in range(1, 7)]
+    chk("真壳里第 3 条就提醒", "只读命令" in outs[2] and "list_dir" in outs[2], outs[2][:80])
+    chk("真壳里第 6 条被拦住、没真去跑", "系统拦截" in outs[5] and len(seen) == 5, (len(seen), outs[5][:60]))
+    chk("拦住的那条也走「工具结果」这条道（模型看得见）",
+        any(e.get("type") == "tool_result" and not e.get("ok") for e in ag.events_seen))
+    chk("收工能交代「只读命令节流」", "只读命令节流" in ag._nudge.brief(), ag._nudge.brief())
 
     print("— 收工能交代 —")
     g = nudge.Nudge()

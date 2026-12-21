@@ -5,15 +5,20 @@
 
   · 同一个坐标连点两次，第二次结果一模一样，它以为"再确认一下"；
   · 连着 screen_shot / ui_tree / ui_read 看四五次，一次手都没动；
-  · 同一个动作换个参数写法重来，账上每次都算"新的尝试"。
+  · 同一个动作换个参数写法重来，账上每次都算"新的尝试"；
+  · `run_shell` 里连着跑 `dir` / `Get-ChildItem -Recurse` / `type`，一次也没改东西。
 
 这几种浪费在真机对照里很显眼：同一句桌面活，好的时候 4 刀，差的时候 10 刀，
 多出来的全是"再看一眼"。所以这里只做一件事：**从结果里认出"没推进"，就地提醒**。
 
-三条判据，都只看事实不看语义：
+四条判据，都只看事实不看语义：
   1. **光看不练**：连着 READ_TOOLS 里的看类工具 ≥ 3 刀，提醒一次（到 6 刀再提醒一次）；
   2. **原样重来**：同一个动作、同一组参数，连着第二刀——提醒；第三刀起交给 watchdog；
   3. **结果一字不差**：这一刀的输出和上一刀前 400 字完全相同（够长才算），提醒。
+  4. **只读命令扫盘**：`run_shell` 连着跑只读命令（dir / type / findstr 这类）——
+     这条最容易漏：`run_shell` 在"动手"一侧，那条"光看不练"的账根本轮不到它，
+     可它跑一百遍 `dir` 也一个字都没改。连着 3 条提醒，到 5 条起节流
+     （每两条拦一条，不是断头：只读任务本来就得用 shell，拦死就没路了）。
 
 提醒只贴一次，不刷屏：动手（写类 / 执行类）成功一次，账就清零。
 不判对错、不代它决定——换不换路还是模型自己的事，这里只把"你没往前走"摆到它眼前。
@@ -47,6 +52,70 @@ TAIL = 2            # 只剩这么多步时进入"尾程"：看与自证让路�
 
 # 输出短于这个长度就不比"一字不差"——太短的字符串撞车是常事
 MIN_SAME = 20
+
+# 「只读命令」：run_shell 里那些只看不改的首词（小写，去 .exe）。
+# 保守白名单——判不准就当成"不是只读"，宁可不数，也不误伤真干活的命令。
+SHELL_READ_HEADS = (
+    "dir", "ls", "gci", "get-childitem", "tree", "type", "cat", "gc", "get-content",
+    "findstr", "select-string", "sls", "where", "which", "pwd", "get-location", "cd",
+    "get-item", "gi", "test-path", "get-process", "gps", "get-command", "gcm",
+    "get-date", "get-help", "get-service", "gsv", "get-childitem", "systeminfo",
+    "whoami", "hostname", "ver", "vol", "echo", "measure-object", "select-object",
+    "sort-object", "group-object", "format-table", "ft", "fl", "format-list",
+)
+
+# 出现这些就当"会改东西"，不算只读（宁可少拦，不可拦错）
+SHELL_WRITE_WORDS = (
+    ">", "out-file", "set-content", "add-content", "new-item", "remove-item",
+    "rename-item", "move-item", "copy-item", "clear-content", "clear-",
+    "export-csv", "tee-object", "start-process", "stop-process", "restart-",
+    "invoke-", "iex", "del ", "erase ", "rm ", "rmdir", "mkdir", "move ",
+    "copy ", "xcopy", "robocopy", "git ", "pip ", "npm ", "python", "node",
+    "ffmpeg", "curl", "wget", "taskkill", "reg ", "sc ", "shutdown", "stop ",
+    "start ",
+)
+
+SHELL_READ_AT = 3      # 连着第几条只读命令开始提醒
+HARD_SHELL = 5         # 连着第几条起节流（每两条拦一条）
+
+
+def _head_of(part: str) -> str:
+    """一段命令的第一个"真词"：跳过 `&`、引号、`.\\`、路径，留下可执行名。
+
+    `& "C:\\Windows\\System32\\findstr.exe" foo` 这种写法真机上很常见——
+    首词光按空格切会切到 `&`，白名单永远匹配不上，等于守卫被人绕开了还看不出来。
+    """
+    for tok in part.replace('"', " ").replace("'", " ").split():
+        name = tok.strip("&\\").replace("/", "\\").split("\\")[-1].lower()
+        if name.endswith(".exe"):
+            name = name[:-4]
+        if name and name != ".":
+            return name
+    return ""
+
+
+def readonly_cmd(cmd) -> bool:
+    """这条 shell 命令是不是"只看不改"。
+
+    只看首词 + 有没有写关键字，不解析语法：判断错方向代价不一样——
+    把"会改东西"当成只读，就会拦住真活儿；把只读当成会改东西，只是少省几刀。
+    所以这里一律往"不是只读"那边倒（白名单之外、含写关键字一律不算）。
+    """
+    text = str(cmd or "").strip()
+    if not text:
+        return False
+    low = text.lower()
+    if any(w in low for w in SHELL_WRITE_WORDS):
+        return False
+    if _head_of(low) not in SHELL_READ_HEADS:
+        return False
+    # 一条命令里串了好几段：每段的头都得不带写意（`dir x; type y` 这种其实都是看）
+    for part in low.replace("|", ";").replace("&&", ";").split(";"):
+        if not part.strip():
+            continue
+        if _head_of(part) not in SHELL_READ_HEADS:
+            return False
+    return True
 
 
 def _act_of(name: str, args: dict) -> str:
@@ -149,6 +218,8 @@ class Nudge:
         self.last_out = ""
         self._fired = set()        # 已经提醒过的点，动手成功就清空
         self.blocks = 0            # 这一轮硬拦了几次
+        self.shell_reads = 0       # 连着跑了几条只读命令（dir / type / findstr）
+        self.shell_blocks = 0      # 只读命令被节流了几次
 
     # ---------- 执行前问一句 ----------
 
@@ -158,6 +229,21 @@ class Nudge:
         只管一件事：连着看了 HARD_READ 刀还在看，就不再给看的机会。
         提示是软话，小模型当没看见；拦下来它只能动手、或者收工把结论说清楚。
         """
+        # 只读命令扫盘：到线就节流，不是断头——只读任务本来就得用 shell，拦死就没路了。
+        # 拦一次把账退一格：下一条同类命令能过，之后每两条拦一条。
+        if name == "run_shell" and readonly_cmd((args or {}).get("command")):
+            if self.shell_reads >= HARD_SHELL:
+                self.shell_blocks += 1
+                n = self.shell_reads
+                self.shell_reads = HARD_SHELL - 1
+                return {"ok": False, "n": n, "kind": "shell", "why":
+                        f"系统拦截：这一轮已经连着跑了 {n} 条只读命令（dir / type / findstr 这类），"
+                        "盘面翻了一堆，一个结论都没落地。这一条先不放行——"
+                        "下一条同类命令会过，但之后每两条拦一条，直到你真动手改东西。"
+                        "\n更要紧的是换路：要目录用 list_dir、按名找文件用 find_files、"
+                        "在文件里搜词用 grep、要读内容用 read_file——一次给全，"
+                        "比一条条 dir 翻快得多，也不用你自己拼输出。"}
+
         if self.reads < HARD_READ or not is_read(name, args):
             return {"ok": True}
         self.blocks += 1
@@ -191,7 +277,23 @@ class Nudge:
                     + (f"（看到 {HARD_READ} 刀我就把看的路关掉）" if self.reads < HARD_READ else "")
                 )
 
-        # 2) 原样重来：同签名连着第二刀
+        # 1.5) 只读命令扫盘：run_shell 不在"看类"里，这条账得单独记
+        if ok and name == "run_shell":
+            cmd = str(args.get("command") or "")
+            if readonly_cmd(cmd):
+                self.shell_reads += 1
+                if self.shell_reads in (SHELL_READ_AT,) and f"shell{self.shell_reads}" not in self._fired:
+                    self._fired.add(f"shell{self.shell_reads}")
+                    tips.append(
+                        f"系统提示：这一轮已经连着跑了 {self.shell_reads} 条只读命令（dir / type / findstr 这类），"
+                        "一次也没改东西。要目录去 list_dir、找文件用 find_files、搜内容用 grep、"
+                        "读正文用 read_file——它们一次给全的结构化结果，比一条条翻 shell 输出省事得多。"
+                        f"（到 {HARD_SHELL} 条我就开始拦）"
+                    )
+            else:
+                self.shell_reads = 0        # 真跑了会改东西的命令：算往前走了
+
+
         if sig == self.last_sig:
             self.repeats += 1
         else:
@@ -215,6 +317,9 @@ class Nudge:
             )
         self.last_out = out
 
+        if ok and name not in ("run_shell",):
+            self.shell_reads = 0            # 换工具了（尤其换回结构化工具）：扫盘的账清了
+
         # 动手成功就清账：往前走了，之前的"看太多"不算数了
         if ok and is_act(name, args):
             self.reads = 0
@@ -225,9 +330,11 @@ class Nudge:
     def brief(self) -> str:
         """收工一句话：这一轮提醒过几次。没提醒过回空串。"""
         n = len(self._fired)
-        if not n and not self.blocks:
+        if not n and not self.blocks and not self.shell_blocks:
             return ""
         out = f"劝回来 {n} 次"
         if self.blocks:
             out += f"、关掉看的路 {self.blocks} 次"
+        if self.shell_blocks:
+            out += f"、只读命令节流 {self.shell_blocks} 次"
         return out

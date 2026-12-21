@@ -550,6 +550,11 @@ Excel 行，下面的往上顶）、**只改第 N 处**（`find` 配 `nth`），
 加了软提醒（连看 3 刀、6 刀各劝一次，同一动作同参数重来也劝，两刀输出一字不差也劝）——**劝了三次照样连看**；
 再加硬拦（连看满 4 刀，看类工具直接不执行，回执写「动手或收工」）——日志里确实出现「劝退手拦截 screen_shot」，
 **可步数一点没降**。
+同一条账还有个容易漏的兄弟：`run_shell` 里连着跑 `dir` / `type` / `findstr`。它在"动手"那一侧，
+上面那本"光看不练"的账根本轮不到它，可它跑一百遍 `dir` 也一个字都没改。现在的规矩是：
+**连着第 3 条只读命令提醒一次，第 5 条起节流——每两条拦一条**（不是断头：只读任务本来就得用 shell，
+拦死就没路了），拦的时候把路指清楚：要目录 `list_dir`、找文件 `find_files`、搜内容 `grep`、读正文 `read_file`。
+只要中间动了一次手（`mkdir` / 写文件 / 换成结构化工具），账就清零。
 
 拦住它之后才看清：它不是在偷懒，是**不信回执**。打完字它不知道字进没进，才要开三样工具去自证。
 所以真正的解法是把证据写进回执——`desk_step` 打完字，回执直接多一句：
@@ -2639,7 +2644,7 @@ venv\Scripts\python.exe tests\test_patch.py        # 改文档：跨 run 换字�
 venv\Scripts\python.exe tests\test_av.py           # 音视频：探针字段 / 竖拍旋转 / 联系表 / 真语音转文字 / 切点落换气处，51 项
 venv\Scripts\python.exe tests\test_conv.py         # 换格式：判类挡越界 / 抽音轨 / 压小 / gif / EXIF 摆正 / 重名不覆盖，45 项
 venv\Scripts\python.exe tests\test_desk.py         # 动手即回图：真开窗真点 / 真打字读回 / 红圈像素 / 越界拒 / 按字点也回图 / 登记 62，28 项
-venv\Scripts\python.exe tests\test_nudge.py        # 劝退手：连看提醒不刷屏 / 满 4 刀硬拦 / 原样重来 / 结果一字不差 / 滚屏豁免 / 报错不抢活，29 项
+venv\Scripts\python.exe tests\test_nudge.py        # 劝退手：连看提醒不刷屏 / 满 4 刀硬拦 / 原样重来 / 结果一字不差 / 滚屏豁免 / 报错不抢活 / 只读命令节流，77 项
 venv\Scripts\python.exe tests\test_presets.py      # 场景档：十场景认得出 / 组名真存在 / 底座永在 / 不超上限 / 没命中退回基础组 / 少下发六成 / 一句话改档，57 项
 venv\Scripts\python.exe tests\test_sessions.py     # 会话落盘 / 列历史 / 载回 / 删除
 venv\Scripts\python.exe tests\test_sessions_ui.py  # 侧栏列表 / 切换 / 删当前会话
