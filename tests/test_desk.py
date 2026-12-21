@@ -137,8 +137,32 @@ def main():
         r = call("desk_step", {"action": "click", "x": -50, "y": -50})
         check("坐标跑出屏幕时点都不点", "跑出屏幕" in r, r[:90])
 
-        # ---- 5. 登记 ----
-        print("5. 登记")
+        # ---- 5. 按字点也回图 ----
+        print("5. click_text 回图")
+        from core import see
+        real = see.locate
+        cx, cy = ox + 190, oy + 40
+        see.locate = lambda want, window="", exact=False: {
+            "error": "", "hits": [{"cx": cx, "cy": cy, "text": want}], "title": "", "text": ""}
+        try:
+            r = call("click_text", {"text": "按我", "wait": 0.2})
+            print("  ", r.splitlines()[0])
+            check("按字点完也回一张图", "[[attach:" in r and "新图" in r, r.splitlines()[0])
+            check("图上一行写了点的什么字", "点了「按我」" in r, r.splitlines()[0])
+            check("回执说了前台是谁", "前台" in r.splitlines()[0], r.splitlines()[0])
+            r2 = call("click_text", {"text": "按我", "dry_run": True})
+            check("dry_run 只找不点、也不出图", "[[attach:" not in r2 and "没点" in r2, r2[:60])
+            call("focus_window", {"title": "desk测试窗"})   # 被别的窗口压住时遮挡检查会拦（那是对的），先切前台
+            pump(0.3)
+            # 给了 window 时的裁切与命名，直接验 _step_back 本身：豆包这个窗口会抢前台，走完整链路不稳
+            r3 = dt._step_back("点了「按我」", cx, cy, "desk测试窗", "")
+            check("给了 window 就只截那个窗口", "「desk测试窗」新图" in r3 and "1920" not in r3,
+                  r3.splitlines()[0])
+        finally:
+            see.locate = real
+
+        # ---- 6. 登记 ----
+        print("6. 登记")
         check("工具数是 62", len(registry.REGISTRY) == 62, len(registry.REGISTRY))
         from core.toolnames import ZH
         check("中文名叫动手", ZH.get("desk_step") == "动手", ZH.get("desk_step"))

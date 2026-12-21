@@ -447,7 +447,7 @@ OpenAI 兼容接口开在某个端口上。这种「别人自己拉起的服务�
 | `download_file` | web | 写 | **把大文件完整搬下来**：断点续传、先探大小再比磁盘、下载中报进度，几个 G 也照搬 |
 | `list_windows` | desktop | 只读 | 列出开着的窗口：标题、程序名、位置大小、谁在前台 |
 | `screen_shot` | desktop | 只读 | 截屏给模型看，可只截某个窗口（会先激活它）；`region` 只截一块并放大两倍，`ocr=true` 附「文字 @(坐标)」清单 |
-| `click_text` | desktop | 写 | **按画面上的字点**，不用坐标；点前查遮挡，找不到列出画面上现有的字 |
+| `click_text` | desktop | 写 | **按画面上的字点**，不用坐标；点前查遮挡，找不到列出画面上现有的字；**点完自动回一张红圈图** |
 | `read_clipboard` | desktop | 只读 | 读剪贴板文字——比 OCR 准，字是原样的 |
 | `focus_window` | desktop | 写 | 把某个窗口切到前台 |
 | `write_clipboard` | desktop | 写 | 把文字放进剪贴板，到目标窗口按 ctrl+v |
@@ -517,6 +517,8 @@ list_windows 看有什么窗口  →  focus_window 激活  →  desk_step 一步
 合成一次调用：回执一行 `[动手 新图 2560×1440] 刚才：点了 (980,660) · 前台：记事本`，
 图上是刚动的那点画了红圈十字、左上角烧了一行说明，还顺带告诉你**前台窗口换没换、刚才那个窗口还在不在**
 （窗口没了会明说「可能点了关闭 / 最小化」）。界面要慢慢反应就给 `wait`（默认 0.8 秒再截）。
+
+**按字点也一样**：`click_text` 点完也回一张红圈图（`wait` 默认 0.8 秒后再截），所以「按字点 → 再补一张 screen_shot」这条多余的路已经堵掉了。真机验过：一句「点它一下」，它 `click_text` 之后直接答「点到了、光标停在 (230,419)」，**没再补截图**。
 
 **坐标怎么对上的**：`screen_shot` 返回的图，图上任意一点 `(x,y)` 就是 `mouse_act` 要的
 `x` `y`——模型不用自己算屏幕位置。进程启动时先声明 DPI 感知，截图和 `SetCursorPos`
@@ -717,7 +719,7 @@ UIA 里根本不存在「按钮」这种东西，只有一块画布。这时候�
 | 工具 | 干什么 | 关键参数 |
 |---|---|---|
 | `screen_shot` | 截屏；`ocr=true` 时同时给出**「文字 @(x,y)」清单** | `region` / `ocr` |
-| `click_text` | **按画面上的字直接点**，不用坐标 | `text` / `window` / `index` / `dry_run` |
+| `click_text` | **按画面上的字直接点**，不用坐标；点完回红圈图 | `text` / `window` / `index` / `dry_run` / `wait` |
 | `see.py`（内核） | 截一块 → 认字 → 坐标回屏幕，流程和工具共用一份 | — |
 
 一条真机上的完整链路（测试台 660×420，白底 30pt 大字）：
@@ -747,7 +749,7 @@ click_text(text="目标按钮", window="看图测试台")
 **4. 默认不激活窗口。** 激活会打断你打字，而 `click_text` 只需要点在对的坐标上。
 只有真的被挡住时才提示「先切前台」——打扰与否交给你判断，它不擅自抢。
 
-`tests\test_see.py` 38 项：19 项纯逻辑（匹配规则、清单格式、坐标换算），
+`tests\test_see.py` 39 项：19 项纯逻辑（匹配规则、清单格式、坐标换算），
 19 项真机（真窗口认字、真点中、标签矩形核对、遮挡必须报、放大换算）。
 
 ## 把操作存成流程：干一遍，以后一句话
@@ -2487,7 +2489,7 @@ csv 里 2026-12 的金额答对：是　页面认到上传的文件名：是
 整个本地组一条命令跑完（**不碰云端、不花一分钱**）：
 
 ```
-pwsh -File tests\regress.ps1            # 98 个脚本，约 200 秒，末行给"全绿"
+pwsh -File tests\regress.ps1            # 98 个脚本，约 190 秒，末行给"全绿"
 pwsh -File tests\regress.ps1 -Only resume,verify   # 只跑指定的几个
 pwsh -File tests\regress.ps1 -Cloud    # 连 *_deepseek* / *_restore_live 一起跑（会烧线上余额，想清楚再敲）
 pwsh -File tests\regress.ps1 -Smoke    # 跑完再补一刀「真机冒烟」：真窗口 + 真模型，只看退出码
@@ -2525,7 +2527,7 @@ venv\Scripts\python.exe tests\test_access.py       # 权限三档：只读挡写
 venv\Scripts\python.exe tests\test_readers.py      # 读文件/找文件：格式分流 / 快捷方式 / Python 执行 / 中文名，25 项
 venv\Scripts\python.exe tests\test_ocr.py          # 认字：文本整理 / 页范围 / 白底深底透明 / 扫描件 PDF / 纯文本模型读图，33 项
 venv\Scripts\python.exe tests\test_uia.py          # 控件树：挑控件的规矩 / 该往哪儿填字 / 表单框≠列表格子 / 用不了时老实说，39 项
-venv\Scripts\python.exe tests\test_see.py          # 看图：匹配规则 / 真窗口点中 / 遮挡必须报 / region 放大换算，38 项
+venv\Scripts\python.exe tests\test_see.py          # 看图：匹配规则 / 真窗口点中 / 遮挡必须报 / region 放大换算 / 点完回图，39 项
 venv\Scripts\python.exe tests\test_aim.py          # 点之前先核对：字挪了按字校准 / 找不到判失败 / loose 放宽，17 项
 venv\Scripts\python.exe tests\test_flows.py        # 流程存取 / 校验 / 固定下来的坐标 / 变量，34 项
 venv\Scripts\python.exe tests\test_batch.py        # 批量：参数从哪来 / 来源互斥 / 序号盖写 / 干跑 / 挂了怎么算 / 不许出假账，56 项
@@ -2544,7 +2546,7 @@ venv\Scripts\python.exe tests\test_zip.py          # 打包解包：相对路径
 venv\Scripts\python.exe tests\test_patch.py        # 改文档：跨 run 换字保粗体 / 填格子 / 前导零 / 夹心顺序，37 项
 venv\Scripts\python.exe tests\test_av.py           # 音视频：探针字段 / 抽帧不贴边 / 真语音转文字 / 纯音乐不瞎编，35 项
 venv\Scripts\python.exe tests\test_conv.py         # 换格式：判类挡越界 / 抽音轨 / 压小 / gif / EXIF 摆正 / 重名不覆盖，45 项
-venv\Scripts\python.exe tests\test_desk.py         # 动手即回图：真开窗真点 / 真打字读回 / 红圈像素 / 越界拒 / 登记 62，20 项
+venv\Scripts\python.exe tests\test_desk.py         # 动手即回图：真开窗真点 / 真打字读回 / 红圈像素 / 越界拒 / 按字点也回图 / 登记 62，25 项
 venv\Scripts\python.exe tests\test_sessions.py     # 会话落盘 / 列历史 / 载回 / 删除
 venv\Scripts\python.exe tests\test_sessions_ui.py  # 侧栏列表 / 切换 / 删当前会话
 venv\Scripts\python.exe tests\test_approval.py     # 审批：允许 / 拒绝 / 超时 / 关开关
@@ -2556,7 +2558,7 @@ venv\Scripts\python.exe tests\test_engine.py       # 端点抽象：分组 / 探
 venv\Scripts\python.exe tests\test_launchers.py    # 本机启动器：清单去重 / 四种后缀各走对路 / 拿不回句柄 / 探活四态 / 等就绪 / 切过去，84 项
 venv\Scripts\python.exe tests\test_handoff.py      # 撞墙换手：认错 / 不乱认 / 计数升级 / 成功清账，28 项
 venv\Scripts\python.exe tests\test_parallel.py     # 并发只读：谁可并发 / 切批顺序 / 真叠起来 / 一条炸了不带下水，44 项
-venv\Scripts\python.exe tests\test_verify.py       # 收尾自检：核对与误判 / 空账本不吹牛 / 叫回来补，34 项
+venv\Scripts\python.exe tests\test_verify.py       # 收尾自检：核对与误判 / 空账本不吹牛 / 桌面动作记账 / 叫回来补，62 项
 venv\Scripts\python.exe tests\test_notes.py        # 自检留痕：note 存读 / 不回灌 / 历史重绘 / 贴底，25 项
 venv\Scripts\python.exe tests\test_resume.py       # 断点续跑：账存读销 / 七种作废判定 / 断电不重放 / 接上再崩 / 上限，29 项
 venv\Scripts\python.exe tests\test_caps.py         # 能力标记 / 不支持工具时不发 tools / 探测，27 项
@@ -2680,6 +2682,8 @@ venv\Scripts\python.exe scripts\stress_save_as.py          # 另存为整条链�
 - `desk_step` 回图**默认截整个虚拟桌面**（多屏时图很大）：只想截某个窗口就传 `window` 关键词，坐标仍按回的那张图报。
 - `desk_step` **管理员窗口点不动**（UIPI 挡注入），会明说原因，跟 `mouse_act` 一样得让程序本身提权或降权。
 - `desk_step` 的 `type` / `key` **不画圈**——没有坐标可标，硬标个 (0,0) 会让人以为点在左上角。
+- 收尾自检对**桌面动作只记账、不判真假**：能说清「这轮动了 N 步屏幕」，核不了「点到的是不是那个按钮」——
+  它是账本，不是眼睛；要看结果还得靠回的那张图。
 - 它**不是无人值守**：一次调用一动一回图，跑完整套流程仍靠模型一步步来，步数上限受 `max_steps` 管。
 - `convert_media` **只认十来个常见格式**：heic / avif / rmvb 这些要么本机没解码器、要么转出来别人也打不开，直接说「不支持」并列出能转的。
 - 跨类只放行一个方向：**视频 → 音频**（抽音轨）可以；视频 → 图片、音频 / 图片 → 视频一律拒，并告诉你该用哪个工具（`video_frames` / `audio_text`）。

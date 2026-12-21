@@ -235,6 +235,7 @@ def _ocr_lines_for(im, scale: int) -> str:
     "按画面上的一段字直接点，不用坐标——窗口改版、分辨率变了、字挪了位置都还能点到。"
     "控件树读不到的界面（游戏、画布、Electron 自绘、网页里的按钮）就靠它。"
     "默认**不激活窗口、不打扰你**；点之前会先确认那个位置没被别的窗口压住。"
+    "**点完会自动回一张新图**（红圈标出刚落点的位置），所以不用再补 screen_shot。"
     "找不到会告诉你画面上现在有哪些字，照着改口再试。",
     {
         "type": "object",
@@ -249,6 +250,7 @@ def _ocr_lines_for(im, scale: int) -> str:
             },
             "exact": {"type": "boolean", "description": "true 时要求整行字完全一样，不做「包含」匹配"},
             "dry_run": {"type": "boolean", "description": "true 时只找不点，先看看找得准不准"},
+            "wait": {"type": "number", "description": "点完等多少秒再截图，默认 0.8；界面慢就给 2~3"},
         },
         "required": ["text"],
     },
@@ -256,7 +258,7 @@ def _ocr_lines_for(im, scale: int) -> str:
     mode="write",
 )
 def click_text(text: str, window: str = "", index: int = 0, button: str = "left",
-               exact: bool = False, dry_run: bool = False) -> str:
+               exact: bool = False, dry_run: bool = False, wait: float = 0.8) -> str:
     from ... import see
     want = str(text or "").strip()
     if not want:
@@ -299,6 +301,7 @@ def click_text(text: str, window: str = "", index: int = 0, button: str = "left"
                 f"（共 {len(hits)} 处，这是第 {idx + 1} 处）。dry_run 没点。")
 
     try:
+        before = _front_title()                   # 动手前记一下前台，回执里好说"前台变了没"
         if button == "double":
             ok = desktop.click(ax, ay, times=2)
         elif button == "right":
@@ -314,8 +317,10 @@ def click_text(text: str, window: str = "", index: int = 0, button: str = "left"
         # 记成流程步骤（和 flows 的 click_text 动作同名），干完顺手存流程就能直接回放
         flow_note("click_text", window=window, text=want)
     more = f"（共 {len(hits)} 处，点的第 {idx + 1} 处）" if len(hits) > 1 else ""
-    return (f"点了{where}「{hit['text']}」@({ax},{ay}){more}。"
-            "再用 screen_shot 看一眼反应对不对。")
+    # 点完就回图：按字点也一样要「一眼看见点成什么样」，不然模型还得补一张 screen_shot
+    time.sleep(max(0.0, min(15.0, float(wait if wait is not None else 0.8))))
+    back = _step_back(f"点了「{hit['text'][:10]}」", ax, ay, window, before)
+    return back + (f"\n{more}" if more else "")
 
 
 @tool(
@@ -473,11 +478,31 @@ _STEP_ACTS = ("click", "double", "right", "move", "drag", "scroll",
               "type", "key", "wait", "shot")
 
 
+_BADGE_FONT = {"f": None}
+
+
+def _font():
+    """铭牌要写中文，PIL 自带的点阵字体画中文是方块，得挂系统字体。"""
+    if _BADGE_FONT["f"] is None:
+        _BADGE_FONT["f"] = False
+        try:
+            from PIL import ImageFont
+            for name in ("msyh.ttc", "msyhl.ttc", "simhei.ttf", "simsun.ttc", "seguisym.ttf"):
+                try:
+                    _BADGE_FONT["f"] = ImageFont.truetype(f"C:/Windows/Fonts/{name}", 16)
+                    break
+                except Exception:                 # noqa: BLE001
+                    continue
+        except Exception:                         # noqa: BLE001
+            pass
+    return _BADGE_FONT["f"] or None
+
+
 def _mark(im, ax, ay, ox, oy, badge: str):
     """在截图上标出「刚刚动了哪儿」，左上角写一行说明。
 
     为什么要画：Windows 的截图**不含鼠标指针**，模型拿到新图根本看不出自己点在哪、
-    有没有点偏。红圈 + 十字是它唯一的参照。
+    有没有点偏。红圈 + 十字是它唯一的参照；左上角那行字是第二重保险（图缩过、圈被裁掉时还认得出）。
     """
     try:
         from PIL import ImageDraw
@@ -488,9 +513,14 @@ def _mark(im, ax, ay, ox, oy, badge: str):
         d.ellipse([gx - r, gy - r, gx + r, gy + r], outline=(255, 40, 40), width=3)
         d.line([gx - r - 10, gy, gx + r + 10, gy], fill=(255, 40, 40), width=2)
         d.line([gx, gy - r - 10, gx, gy + r + 10], fill=(255, 40, 40), width=2)
-        w = 7 * len(badge) + 10
+        font = _font()
+        try:
+            tw = d.textlength(badge, font=font) if font else d.textlength(badge)
+            w = int(tw) + 12
+        except Exception:                         # noqa: BLE001
+            w = (16 * len(badge) if font else 7 * len(badge)) + 10
         d.rectangle([0, 0, w, 22], fill=(0, 0, 0))
-        d.text((5, 6), badge, fill=(255, 255, 255))
+        d.text((5, 2), badge, fill=(255, 255, 255), font=font)
         return im
     except Exception:                             # noqa: BLE001  画不上也得把图给出去
         return im
