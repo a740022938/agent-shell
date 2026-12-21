@@ -30,6 +30,7 @@ ZH = {
     "video_frames": "抽帧",
     "audio_text": "转写",
     "convert_media": "格式转换",
+    "desk_step": "动手",
     "fs_batch": "批量整理",
     "grep": "搜内容",
     "update_plan": "更新计划",

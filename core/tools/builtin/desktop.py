@@ -465,3 +465,191 @@ def key_input(action: str, text: str = "", keys: str = "") -> str:
         return f"不认识的 action「{action}」，用 type 或 key。"
     except Exception as e:                        # noqa: BLE001
         return f"键盘操作失败：{type(e).__name__}: {e}"
+
+
+# ---------------------------------------------------------------- 动手即回图
+
+_STEP_ACTS = ("click", "double", "right", "move", "drag", "scroll",
+              "type", "key", "wait", "shot")
+
+
+def _mark(im, ax, ay, ox, oy, badge: str):
+    """在截图上标出「刚刚动了哪儿」，左上角写一行说明。
+
+    为什么要画：Windows 的截图**不含鼠标指针**，模型拿到新图根本看不出自己点在哪、
+    有没有点偏。红圈 + 十字是它唯一的参照。
+    """
+    try:
+        from PIL import ImageDraw
+        im = im.convert("RGB")
+        d = ImageDraw.Draw(im)
+        gx, gy = int(ax - ox), int(ay - oy)
+        r = 18
+        d.ellipse([gx - r, gy - r, gx + r, gy + r], outline=(255, 40, 40), width=3)
+        d.line([gx - r - 10, gy, gx + r + 10, gy], fill=(255, 40, 40), width=2)
+        d.line([gx, gy - r - 10, gx, gy + r + 10], fill=(255, 40, 40), width=2)
+        w = 7 * len(badge) + 10
+        d.rectangle([0, 0, w, 22], fill=(0, 0, 0))
+        d.text((5, 6), badge, fill=(255, 255, 255))
+        return im
+    except Exception:                             # noqa: BLE001  画不上也得把图给出去
+        return im
+
+
+def _front_title() -> str:
+    try:
+        for w in desktop.windows(limit=80):
+            if w.get("front"):
+                return w.get("title") or ""
+    except Exception:                             # noqa: BLE001
+        pass
+    return ""
+
+
+def _step_back(head: str, ax, ay, window: str, before: str) -> str:
+    """动手之后：截一张、标一圈、附上去。回执一行 + 一张图。"""
+    vx, vy, vw, vh = desktop.virtual_screen()
+    rect, label = None, ""
+    if (window or "").strip():
+        d = desktop.find_window(window)
+        if d:
+            x, y, w, h = desktop._rect(d["hwnd"])
+            x1, y1 = max(x, vx), max(y, vy)
+            x2, y2 = min(x + w, vx + vw), min(y + h, vy + vh)
+            if x2 - x1 >= 40 and y2 - y1 >= 30:
+                rect = (x1, y1, x2 - x1, y2 - y1)
+                label = f"「{d['title']}」"
+    try:
+        im, ox, oy = desktop.grab(rect)
+    except Exception as e:                        # noqa: BLE001
+        return f"{head}，但接着截图失败：{type(e).__name__}: {e}"
+
+    # 记住这张图的原点：模型下次报的「图上坐标」要靠它换回屏幕坐标
+    _origin["x"], _origin["y"], _origin["k"] = ox, oy, 1
+
+    badge = head if ax is None else f"{head} ({ax},{ay})"
+    if ax is not None:
+        im = _mark(im, ax, ay, ox, oy, badge)
+
+    buf = io.BytesIO()
+    im.save(buf, "PNG")
+    try:
+        aid = attach.save_bytes(buf.getvalue(), ".png")
+    except Exception as e:                        # noqa: BLE001
+        return f"{head}，但图存不下来：{type(e).__name__}: {e}"
+
+    now = _front_title()
+    tail = f" · 前台：{now or '（无）'}" if now else ""
+    if before and now and before != now:
+        tail += f"（从「{before[:24]}」变成了前台）"
+    if before:
+        try:
+            left = [w["title"] for w in desktop.windows(limit=80)]
+            if not any(before[:20] in (t or "") for t in left):
+                tail += f"（「{before[:24]}」这个窗口不见了——可能点了关闭/最小化）"
+        except Exception:                         # noqa: BLE001
+            pass
+    w, h = im.size
+    return (f"[动手 {label}新图 {w}×{h}] 刚才：{badge}{tail}\n"
+            f"[[attach:att://{aid}]]\n"
+            "图上坐标照这个尺寸报（我记着原点，会自己换算）。看着这张决定下一步；"
+            "要等界面慢慢反应就给 wait。")
+
+
+@tool(
+    "desk_step",
+    "**动手 + 立刻回图**（接管电脑就用它）：做一步——点 / 双击 / 右键 / 移动 / 拖 / 滚 / "
+    "打字 / 按键 / 等一会儿 / 只看——然后自动截一张新图附给你，图上用**红圈 + 十字**标出刚才动的位置，"
+    "左上角写着动作和坐标。所以不用再单独调 screen_shot：一步一图。"
+    "坐标仍用「最近一张截图上的坐标」；type / key 之前先 focus_window 把目标切到前台。"
+    "回执还会告诉你前台窗口有没有变、刚才那个窗口还在不在（点了关闭按钮它会说）。",
+    {
+        "type": "object",
+        "properties": {
+            "action": {
+                "type": "string",
+                "enum": list(_STEP_ACTS),
+                "description": "click 单击 / double 双击 / right 右键 / move 移动 / "
+                               "drag 拖（给 x2,y2）/ scroll 滚（给 n）/ type 打字（给 text）/ "
+                               "key 按键（给 keys）/ wait 等一会儿（给 wait 秒）/ shot 只看不动",
+            },
+            "x": {"type": "integer", "description": "图上横坐标（shot / wait / type / key 可省）"},
+            "y": {"type": "integer", "description": "图上纵坐标"},
+            "x2": {"type": "integer", "description": "drag 的终点横坐标"},
+            "y2": {"type": "integer", "description": "drag 的终点纵坐标"},
+            "n": {"type": "integer", "description": "scroll 滚几格，正数向上"},
+            "text": {"type": "string", "description": "action=type 时要输入的文字（中文也行，不过输入法）"},
+            "keys": {"type": "string", "description": "action=key 时的组合键，如 ctrl+s / alt+tab / enter"},
+            "wait": {"type": "number", "description": "动手后等多少秒再截图，默认 0.8；界面慢就给 2~3"},
+            "window": {"type": "string", "description": "只截这个窗口（标题关键词），不填截全屏"},
+        },
+        "required": ["action"],
+    },
+    group="desktop",
+    mode="exec",
+)
+def desk_step(action: str, x: int = 0, y: int = 0, x2: int = 0, y2: int = 0, n: int = 0,
+              text: str = "", keys: str = "", wait: float = 0.8, window: str = "") -> str:
+    a = (action or "").strip().lower()
+    if a not in _STEP_ACTS:
+        return f"不认识的动作「{action}」。可用：{' / '.join(_STEP_ACTS)}"
+
+    vx, vy, vw, vh = desktop.virtual_screen()
+    ax, ay = _abs(x, y)
+    before = _front_title()
+    pause = max(0.0, min(15.0, float(wait if wait is not None else 0.8)))
+
+    try:
+        if a == "shot":
+            done, ax, ay = "看了", None, None
+        elif a == "wait":
+            sec = max(0.0, min(30.0, float(wait or 1.0)))
+            time.sleep(sec)
+            return _step_back(f"等了 {sec:.1f} 秒", None, None, window, "")
+        elif a == "type":
+            if not text:
+                return "action=type 但没给 text。"
+            sent, total = desktop.type_text(text)
+            if sent == 0:
+                return ("一个字都没打进去——可能没有前台窗口，或者前台是管理员的。"
+                        "先 focus_window 再试。")
+            done = f"打了 {len(text)} 个字" + ("（有丢键）" if sent < total else "")
+            ax = ay = None
+            flow_note("type", text=text)
+        elif a == "key":
+            ok, detail = desktop.press(keys)
+            if not ok:
+                return f"按键没成：{detail}"
+            done = f"按了 {keys}"
+            ax = ay = None
+            flow_note("key", keys=keys)
+        else:
+            if not (vx <= ax < vx + vw and vy <= ay < vy + vh):
+                return (f"坐标 ({x},{y}) 换算到屏幕是 ({ax},{ay})，跑出屏幕了"
+                        f"（屏幕 {vw}×{vh} @({vx},{vy})）。先截一张看看要点的东西在哪儿。")
+            if a == "move":
+                ok = desktop.move(ax, ay)
+            elif a == "drag":
+                bx, by = _abs(x2, y2)
+                ok = desktop.drag(ax, ay, bx, by)
+            elif a == "scroll":
+                ok = desktop.scroll(ax, ay, int(n or 0) or -1)
+            else:
+                ok = desktop.click(ax, ay, button=("right" if a == "right" else "left"),
+                                   times=2 if a == "double" else 1)
+            if not ok:
+                return (f"系统没接受这次{a}（{ax},{ay}）。目标要是「以管理员身份运行」的，"
+                        "普通权限注入不进去。")
+            done = {"click": "点了", "double": "双击了", "right": "右键了", "move": "移到了",
+                    "drag": "拖到了", "scroll": f"滚了 {int(n or 0) or -1} 格"}.get(a, a)
+            if a == "drag":
+                flow_note(a, x=ax, y=ay, x2=bx, y2=by)
+            elif a == "scroll":
+                flow_note(a, x=ax, y=ay, n=int(n or 0) or -1)
+            else:
+                flow_note(a, x=ax, y=ay)
+    except Exception as e:                        # noqa: BLE001
+        return f"操作失败：{type(e).__name__}: {e}"
+
+    time.sleep(pause)
+    return _step_back(done, ax, ay, window, before)

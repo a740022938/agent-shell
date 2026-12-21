@@ -453,6 +453,7 @@ OpenAI 兼容接口开在某个端口上。这种「别人自己拉起的服务�
 | `write_clipboard` | desktop | 写 | 把文字放进剪贴板，到目标窗口按 ctrl+v |
 | `mouse_act` | desktop | 执行 | 点击/双击/右键/拖动/滚轮，坐标用截图上的 |
 | `key_input` | desktop | 执行 | 打字（中文也行，不走输入法）/ 按组合键 |
+| `desk_step` | desktop | 执行 | **一步一动，动完自动回图**：点 / 双击 / 右键 / 移 / 拖 / 滚 / 打字 / 按键 / 等；回的那张在刚动的位置画了红圈十字、左上角写明「点了 (x,y)」 |
 | `flow_list` | flow | 只读 | 看存过哪些操作流程、某个流程的每一步 |
 | `flow_save` | flow | 写 | 把这一轮动作存成流程（不给 steps 就自动整理） |
 | `flow_run` | flow | 执行 | 重放流程，一步一行结果，错在哪停在哪 |
@@ -508,9 +509,14 @@ OpenAI 兼容接口开在某个端口上。这种「别人自己拉起的服务�
 用法是一条链，模型自己会走：
 
 ```
-list_windows 看有什么窗口  →  focus_window 激活  →  screen_shot 看画面
-   →  按图上的坐标 mouse_act 点 / key_input 打字  →  再 screen_shot 确认
+list_windows 看有什么窗口  →  focus_window 激活  →  desk_step 一步一动，每步自带一张新图
 ```
+
+**为什么动完要立刻回图**：Windows 截图**不含鼠标指针**，动完再自己截一张，模型既看不见点在哪、
+也看不出点没点偏，只能靠「前台标题变了没」猜，猜错就顺着错下去。`desk_step` 把「动」和「看」
+合成一次调用：回执一行 `[动手 新图 2560×1440] 刚才：点了 (980,660) · 前台：记事本`，
+图上是刚动的那点画了红圈十字、左上角烧了一行说明，还顺带告诉你**前台窗口换没换、刚才那个窗口还在不在**
+（窗口没了会明说「可能点了关闭 / 最小化」）。界面要慢慢反应就给 `wait`（默认 0.8 秒再截）。
 
 **坐标怎么对上的**：`screen_shot` 返回的图，图上任意一点 `(x,y)` 就是 `mouse_act` 要的
 `x` `y`——模型不用自己算屏幕位置。进程启动时先声明 DPI 感知，截图和 `SetCursorPos`
@@ -2481,13 +2487,13 @@ csv 里 2026-12 的金额答对：是　页面认到上传的文件名：是
 整个本地组一条命令跑完（**不碰云端、不花一分钱**）：
 
 ```
-pwsh -File tests\regress.ps1            # 97 个脚本，约 190 秒，末行给"全绿"
+pwsh -File tests\regress.ps1            # 98 个脚本，约 200 秒，末行给"全绿"
 pwsh -File tests\regress.ps1 -Only resume,verify   # 只跑指定的几个
 pwsh -File tests\regress.ps1 -Cloud    # 连 *_deepseek* / *_restore_live 一起跑（会烧线上余额，想清楚再敲）
 pwsh -File tests\regress.ps1 -Smoke    # 跑完再补一刀「真机冒烟」：真窗口 + 真模型，只看退出码
 ```
 
-**跑完自己收拾**：97 个脚本里还有不少会在 TEMP 里建临时目录，跑前脚本先记一份名单，跑完只删
+**跑完自己收拾**：98 个脚本里还有不少会在 TEMP 里建临时目录，跑前脚本先记一份名单，跑完只删
 「这一趟新冒出来的」（锁住的跳过、不报错），末行会带一句「清掉 N 项测试残留」。所以要有人
 问「Temp 里怎么几百个空目录」，答案不该是「测试建的、没人管」。
 
@@ -2538,6 +2544,7 @@ venv\Scripts\python.exe tests\test_zip.py          # 打包解包：相对路径
 venv\Scripts\python.exe tests\test_patch.py        # 改文档：跨 run 换字保粗体 / 填格子 / 前导零 / 夹心顺序，37 项
 venv\Scripts\python.exe tests\test_av.py           # 音视频：探针字段 / 抽帧不贴边 / 真语音转文字 / 纯音乐不瞎编，35 项
 venv\Scripts\python.exe tests\test_conv.py         # 换格式：判类挡越界 / 抽音轨 / 压小 / gif / EXIF 摆正 / 重名不覆盖，45 项
+venv\Scripts\python.exe tests\test_desk.py         # 动手即回图：真开窗真点 / 真打字读回 / 红圈像素 / 越界拒 / 登记 62，20 项
 venv\Scripts\python.exe tests\test_sessions.py     # 会话落盘 / 列历史 / 载回 / 删除
 venv\Scripts\python.exe tests\test_sessions_ui.py  # 侧栏列表 / 切换 / 删当前会话
 venv\Scripts\python.exe tests\test_approval.py     # 审批：允许 / 拒绝 / 超时 / 关开关
@@ -2670,6 +2677,10 @@ venv\Scripts\python.exe scripts\stress_save_as.py          # 另存为整条链�
 - `audio_text` 一次最多听 **10 分钟**（`AUDIO_LIMIT=600`），更长的先切；转写**断句按 25 秒切**，跨越切点的半句话会各认一半。纯音乐段会被挡掉（事件不是 Speech 且只憋出两三个字，判为幻觉）。
 - 识图是**引擎**的本事，不是壳的：`qwen4-35b-a3b-balanced` 认得出画面里的颜色和数字，换成纯文本模型就只能拿到一句「这儿有张图」。
 - ASR 模型在 `D:\AI-Models\asr\sensevoice\`（`model.int8.onnx` 228MB + `tokens.txt`），不在仓库里；换机器要么带上它，要么设 `SHERPA_ASR_DIR`。
+- `desk_step` 回图**默认截整个虚拟桌面**（多屏时图很大）：只想截某个窗口就传 `window` 关键词，坐标仍按回的那张图报。
+- `desk_step` **管理员窗口点不动**（UIPI 挡注入），会明说原因，跟 `mouse_act` 一样得让程序本身提权或降权。
+- `desk_step` 的 `type` / `key` **不画圈**——没有坐标可标，硬标个 (0,0) 会让人以为点在左上角。
+- 它**不是无人值守**：一次调用一动一回图，跑完整套流程仍靠模型一步步来，步数上限受 `max_steps` 管。
 - `convert_media` **只认十来个常见格式**：heic / avif / rmvb 这些要么本机没解码器、要么转出来别人也打不开，直接说「不支持」并列出能转的。
 - 跨类只放行一个方向：**视频 → 音频**（抽音轨）可以；视频 → 图片、音频 / 图片 → 视频一律拒，并告诉你该用哪个工具（`video_frames` / `audio_text`）。
 - `webm` 走 VP9，**慢**：一个几分钟的视频可能要好几分钟（x264 快得多）；gif 天生大，12fps、宽 480 起，长片建议先截一段。
