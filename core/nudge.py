@@ -42,6 +42,8 @@ READ_AT = (3, 6)
 # 连着看到这个数就不许再看了——提醒是软话，小模型经常当没看见
 # （真机实测：提醒了三次，它照样连着看了六刀）。所以到线就拦，让它只能动手或收工。
 HARD_READ = 4
+FREE_STEPS = ("update_plan",)   # 纯记账的工具：不该和"动手"抢步数预算
+TAIL = 2            # 只剩这么多步时进入"尾程"：看与自证让路，步数留给收尾
 
 # 输出短于这个长度就不比"一字不差"——太短的字符串撞车是常事
 MIN_SAME = 20
@@ -79,6 +81,59 @@ def signature(name: str, args: dict) -> str:
     except (TypeError, ValueError):
         body = str(args)
     return f"{name}|{body}"
+
+
+def free_turn(names) -> bool:
+    """这一刀是不是"只在记账"——全是 update_plan 这种不动手的工具。
+
+    run() 据此把步数预算还回去：记账写给人看，一步活都没干，
+    凭什么占掉一步。真机上它一轮能记四笔账，四步预算就这么没了，
+    最后"活干对了、话没说完"。
+    """
+    got = {str(x) for x in (names or [])}
+    return bool(got) and got <= set(FREE_STEPS)
+
+
+def tail_note(left) -> str:
+    """这一刀是不是已经很接近上限了。是就在回执尾巴上催一句收尾。
+
+    真机伏笔：一轮活干完了，它还拿 `update_plan` 记账、截图、`ctrl+a→ctrl+c→read_clipboard`
+    再核一遍，最后一步刚好停在核验上——**活是对的，答案没来得及说**。
+    步数是硬预算，模型不会自己算还剩几步，得有人告诉它。
+    """
+    if left is None:
+        return ""
+    try:
+        left = int(left)
+    except Exception:                             # noqa: BLE001
+        return ""
+    if left > TAIL:
+        return ""
+    if left <= 1:
+        return ("\n\n⏳ 只剩最后 1 步：**现在就直接给结论**，别再调工具——"
+                "这一步之后这一轮就结束了，没说完的等于没说。")
+    return (f"\n\n⏳ 只剩 {left} 步：够收尾了。要交的东西现在交（写文件/改文件），"
+            "别再为了确认去截图、读界面或翻剪贴板。")
+
+
+def budget_block(left, name, args=None) -> str:
+    """尾程里挡掉"看"这一类的调用，返回拦截文案；不该挡就回空串。
+
+    只挡看类，不挡动手：剩下两步时写文件、跑命令照样是正事，
+    而再截一张图、再读一遍界面，几乎一定是自证——那就是白扔一步。
+    """
+    if left is None:
+        return ""
+    try:
+        left = int(left)
+    except Exception:                             # noqa: BLE001
+        return ""
+    if left > TAIL or left < 1:
+        return ""
+    if not is_read(name, args):
+        return ""
+    return (f"只剩 {left} 步，这一刀不看了。你手里已有的回执足够做判断——"
+            "现在就动手收尾：要交东西就直接写，别再截图/读界面/翻剪贴板确认。")
 
 
 class Nudge:

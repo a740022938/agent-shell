@@ -26,7 +26,8 @@ def chk(name, ok, detail=""):
 
 def main():
     cfg = config.load()
-    cfg["max_steps"] = 14                    # 开窗→找窗→激活→打字→截图→核对，就要十来步
+    cfg["max_steps"] = 18                    # 开窗→找窗→激活→打字→截图→核对→关窗，十来步打底，留点余量
+    cfg["ask_timeout"] = 20                  # 脚本里没人回话，别让它挂十分钟等一个"要不要保存"
     tools.configure(cfg)
     tools.load_builtin()
     print(f"服务商 {cfg.get('provider')} / 模型 {config.active(cfg).get('model')}")
@@ -50,7 +51,8 @@ def main():
         "然后用 key_input 的 type 动作把这句话打进去；"
         "接着 screen_shot 只截记事本这个窗口；"
         "最后按 ctrl+a、ctrl+c，用 read_clipboard 把内容读出来核对，告诉我剪贴板里是什么。"
-        "做完把记事本关掉（ctrl+w）。"
+        "做完把记事本关掉（ctrl+w）；如果它弹出「要不要保存」，直接点「不保存」，不用问我。"
+        "别在核对上反复绕：剪贴板里是那句话就收工，用一句话把结果告诉我。"
     )
     sess = Session()
     sess.messages.append({"role": "user", "content": task})

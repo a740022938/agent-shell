@@ -339,7 +339,9 @@ class Agent:
         # 模型提问：ask_user 工具执行时挂起，等界面把选择送回来
         self._answer_event = threading.Event()
         self._answer = None
-        self.answer_timeout = 600        # 十分钟没人理就当跳过
+        # 十分钟没人理就当跳过。脚本/无人值守的活等不起这十分钟——
+        # 真机验证里模型问一句"要不要保存"，整轮就干等了 617 秒。
+        self.answer_timeout = float(self.cfg.get("ask_timeout") or 600)
 
         self._est = 0                    # 本次请求的估算 token，用来校正比例
         # 撞墙计数：同一组参数（工具名 + 排序后的参数）连续失败几次。
@@ -610,7 +612,10 @@ class Agent:
         treg.PROGRESS = self._on_progress
         said = ""                        # 最后一次模型说的正文，收尾时要看它有没有
         try:
-            for step in range(step0 + 1, max_steps + 1):
+            step = step0
+            while step < max_steps:            # 用 while 而不是 for：记账类的刀要把预算还回去
+                step += 1
+                self._left_steps = max_steps - step + 1      # 含这一步还剩几步
                 if self._stop:
                     self._finish("已停止")
                     return
@@ -734,6 +739,13 @@ class Agent:
                 if self._wall:
                     self._wall_stop()
                     return
+
+                # 记账不算步数：update_plan 只是把计划写给人看，一步活都没干。
+                # 真机上它一轮能记四笔账，四步预算就这么没了，最后"活干对了、话没说完"。
+                names = {c["function"]["name"] for c in calls}
+                if nudge.free_turn(names) and not self._stop:
+                    max_steps += 1
+                    log(f"这一刀只在记账（{next(iter(names))}），不占步数：上限顺延到 {max_steps}")
 
             # 跑到上限还没收尾。以前只写状态栏一句话，对话里是一片空白——
             # 上面一串工具流水、下面一行计费，中间什么都没有，看着像两行叠在一起。
@@ -914,6 +926,17 @@ class Agent:
                 log(f"看门狗硬停：{name} 已被拦 {self._dog.blocks} 次")
             return out, []
 
+        # 尾程预算：只剩两步时，看与自证让路——把最后几步留给"把话说完"。
+        # 真机上见过：活干对了，最后一步停在 read_clipboard 上，答案没来得及说。
+        tail = nudge.budget_block(getattr(self, "_left_steps", None), name, args)
+        if tail:
+            log(f"尾程拦截 {name}：只剩 {self._left_steps} 步")
+            self.emit({"type": events.TOOL_RESULT, "name": name,
+                       "call_id": call["id"], "ok": False, "output": tail,
+                       "elapsed": 0.0, "args": args})
+            self._ui_tool(name, args, False, 0.0)
+            return tail, []
+
         # 连着看太多刀：这一刀（还是看）就别执行了。提醒它三次不听，只能关掉这条道。
         gate2 = self._nudge.allow(name, args)
         if not gate2["ok"]:
@@ -987,6 +1010,12 @@ class Agent:
         if keep:
             out = f"{out}\n\n{keep}"
             log(f"原地踏步：{name} → 已提醒")
+
+        # 尾程：在回执尾巴上告诉它还剩几步。模型不会自己数步数，这一步不提醒，
+        # 它就会把最后一步花在"再核一遍"上，然后整轮结束、什么都没说。
+        tail_tip = nudge.tail_note(getattr(self, "_left_steps", None))
+        if tail_tip:
+            out = f"{out}{tail_tip}"
 
         imgs = ATTACH_RE.findall(out or "")
         if imgs:

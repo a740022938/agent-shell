@@ -131,6 +131,28 @@ def main() -> int:
     g.reset()
     chk("reset 之后账是干净的", g.brief() == "" and g.reads == 0, g.brief())
 
+    print("— 尾程预算：别把最后几步花在自证上 —")
+    chk("步数还宽裕时不啰嗦", nudge.tail_note(8) == "" and nudge.tail_note(3) == "", nudge.tail_note(3))
+    chk("剩两步催收尾", "只剩 2 步" in nudge.tail_note(2), nudge.tail_note(2))
+    chk("剩一步直接要结论", "最后 1 步" in nudge.tail_note(1) and "别再调工具" in nudge.tail_note(1),
+        nudge.tail_note(1))
+    chk("步数未知时不乱催（老会话/测试壳）", nudge.tail_note(None) == "", nudge.tail_note(None))
+    chk("步数给成脏数据也不炸", nudge.tail_note("x") == "", nudge.tail_note("x"))
+
+    chk("尾程里挡截图", "不看了" in nudge.budget_block(2, "screen_shot", {}),
+        nudge.budget_block(2, "screen_shot", {}))
+    chk("尾程里挡读界面", nudge.budget_block(1, "ui_tree", {}).startswith("只剩 1 步"))
+    chk("尾程里挡翻剪贴板", nudge.budget_block(2, "read_clipboard", {}) != "")
+    chk("尾程里不挡动手（写文件是正事）", nudge.budget_block(2, "write_file", {"path": "a"}) == "")
+    chk("尾程里不挡收尾记账", nudge.budget_block(1, "update_plan", {}) == "")
+    chk("步数宽裕时不拦", nudge.budget_block(5, "screen_shot", {}) == "")
+    chk("步数未知时不拦（别把正常轮次拦死）", nudge.budget_block(None, "screen_shot", {}) == "")
+
+    chk("只在记账的刀不占步数", nudge.free_turn(["update_plan"]), nudge.free_turn(["update_plan"]))
+    chk("记账 + 动手一起出现就照常占步数", not nudge.free_turn(["update_plan", "desk_step"]))
+    chk("纯动手的刀照常占步数", not nudge.free_turn(["write_file"]))
+    chk("空一刀不算记账（别白送预算）", not nudge.free_turn([]))
+
     print(f"\n{PASS} 过 / {FAIL} 挂")
     return 1 if FAIL else 0
 
