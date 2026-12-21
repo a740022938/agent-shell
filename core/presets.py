@@ -12,6 +12,7 @@
   2. **认得准比认得多值钱**：命中就用场景组，一个都没命中就退回老的基础组（LAZY_BASE），
      别硬猜——猜错等于把一个用不上的组塞进去，还挤掉了本该在场的。
 """
+import re
 
 # 每个场景：认路的词 + 要挂的组。词组写得宽一点没关系（认错只多一步），
 # 但组必须真实存在——组名写错等于白挂，测试里有一条专门卡这个。
@@ -93,6 +94,28 @@ BASIC = ("meta", "ask", "plan")
 # 一次最多挂几组。再多就等于没省——102 件里已经又被放回一大半。
 MAX_GROUPS = 6
 
+# 用户一句话就能改档：「这轮按桌面来」。关键词认错时，这是唯一的兜底，
+# 也是「要不要在界面上露场景开关」这个问题的答案——先用嘴说，比先做界面便宜。
+ALIAS = {
+    "desk": ("桌面", "电脑", "屏幕", "界面", "窗口"),
+    "file": ("文件", "文档", "表格", "目录"),
+    "av": ("音视频", "视频", "音频", "媒体", "录音"),
+    "web": ("联网", "搜索", "网页", "网上"),
+    "browser": ("浏览器",),
+    "code": ("代码", "程序", "脚本", "python", "命令行"),
+    "flow": ("流程", "回放"),
+    "job": ("后台", "任务", "定时"),
+    "memory": ("记忆", "偏好"),
+    "system": ("系统", "本机", "硬件"),
+}
+
+# 「按X来 / 用X / 走X / 切到X / 强制X」——只认这类明说要改档的说法，
+# 普通句子里的「用文件管理器」不算（那本来就会命中 file 场景，不需要强制）。
+FORCE = re.compile(r"(?:按|用|走|切到|切|强制|强行|统一)(?:这个|那个|这些)?"
+                   r"\s*([\u4e00-\u9fa5A-Za-z]{1,6}?)\s*(?:来|走|干|办|做)?$|"
+                   r"(?:按|用|走|切到|切|强制|强行|统一)(?:这个|那个|这些)?"
+                   r"\s*([\u4e00-\u9fa5A-Za-z]{1,6}?)\s*(?:来|走|干|办|做)?[,，。：:、\s]")
+
 # 词组表里出现频率最高的几个虚词，命中了不算（"写个文件"里那个"写个"太宽）
 WEAK = ("写个",)
 
@@ -126,6 +149,32 @@ def ask_text(messages: list, look_back: int = 2) -> str:
             if len(got) >= max(1, int(look_back)):
                 break
     return " ".join(reversed(got))
+
+
+def forced(text: str) -> list:
+    """用户明说要按哪个场景来的时候，返回那几个场景（认不出来回空表）。
+
+    「这轮按桌面来」「用桌面工具」都算。只在带「按 / 用 / 走 / 切到 / 强制」这类
+    动词的说法里找，普通句子里顺口带一个词不算——否则「用文件管理器改名」会被
+    当成强制切档，反而把别的组挤掉。
+    """
+    t = (text or "").strip()
+    if not t:
+        return []
+    got = []
+    for m in FORCE.finditer(t):
+        word = (m.group(1) or m.group(2) or "").strip()
+        if not word:
+            continue
+        low = word.lower()
+        for sc in SCENES:
+            if sc in got:
+                continue
+            names = (sc["name"],) + ALIAS.get(sc["key"], ())
+            if any(a.lower() in low or low in a.lower() for a in names if a):
+                got.append(sc)
+                break
+    return got
 
 
 def hits(text: str) -> list:
@@ -165,6 +214,21 @@ def pick(text: str, cfg: dict = None, base=None) -> tuple:
     # 场景只能往上加，不能把它顶掉。默认清单才整份换成场景组。
     custom = set(lazy) != set(_cfg.LAZY_BASE)
 
+    # 用户明说「按桌面来」就按它来，不再猜——强制档只挂它那一组（加底座），
+    # 因为这时候"别的组反正还有 enable_group"，多挂只会稀释注意力。
+    want = forced(text)
+    if want:
+        groups = set(BASIC)
+        names = []
+        for sc in want:
+            if len(groups | set(sc["groups"])) > MAX_GROUPS:
+                continue
+            groups.update(sc["groups"])
+            names.append("指定·" + sc["name"])
+        if custom:                       # 自定义常驻清单照旧并进去
+            groups |= set(base)
+        return groups, names
+
     got = hits(text)
     if not got:
         return base, []
@@ -187,4 +251,6 @@ def explain(text: str, cfg: dict = None) -> str:
         return "全量下发（配置里关了懒加载）"
     if not names:
         return f"没认出场景，用基础组：{', '.join(sorted(groups))}"
+    if any(n.startswith("指定·") for n in names):
+        return f"你指定的 {' / '.join(n.replace('指定·', '') for n in names)} → 挂 {', '.join(sorted(groups))}"
     return f"{' / '.join(names)} → 挂 {', '.join(sorted(groups))}"

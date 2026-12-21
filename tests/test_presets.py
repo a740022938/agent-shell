@@ -149,6 +149,24 @@ def main() -> int:
     chk("没命中时说明用基础组", "基础组" in presets.explain("嗯", cfg), presets.explain("嗯", cfg))
     chk("全量时说明关了懒加载", "全量" in presets.explain("点开记事本", cfg_of(lazy=False)), "")
 
+    print("— 一句话就能改档 —")
+    g, names = presets.pick("这轮按桌面来，打开记事本打字", cfg)
+    chk("「按桌面来」直接挂 desktop/ui", {"desktop", "ui"} <= (g or set()), f"{names} / {sorted(g or [])}")
+    chk("强制档只有它那一组加底座（不多挂）",
+        not ({"fs", "code", "web"} & (g or set())), f"{sorted(g or [])}")
+    chk("强制档的名字点明是「指定」", any(n.startswith("指定·") for n in names), names)
+    chk("explain 说是你指定的", "你指定的" in presets.explain("这轮按桌面来", cfg),
+        presets.explain("这轮按桌面来", cfg))
+    g, names = presets.pick("统一走音视频", cfg)
+    chk("「统一走音视频」也认", {"fs"} <= (g or set()) and "音视频" in str(names), names)
+    g, names = presets.pick("按浏览器来，帮我登录", cfg)
+    chk("浏览器档把 mcp:browser 也挂上", "mcp:browser" in (g or set()), f"{sorted(g or [])}")
+    g, names = presets.pick("用文件管理器把名字改一下", cfg)
+    chk("顺口一句「用文件管理器」不算强制（按关键词认就行）",
+        not any(n.startswith("指定·") for n in names), names)
+    chk("空话不会被当成强制", presets.forced("") == [] and presets.forced("嗯，继续") == [],
+        presets.forced("嗯，继续"))
+
     print("— 接进 Agent —")
     from core.agent import _groups_for  # noqa: E402
     from core.session import Session  # noqa: E402

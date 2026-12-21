@@ -126,6 +126,32 @@ def main():
         check("字真落进了输入框", box_text() == "你好abc123", box_text())
         check("回执说了打了几个字", "打了" in r and "8 个字" in r, r.splitlines()[0])
 
+        # ---- 3b. 打完字，回执自己带证据 ----
+        # 真机条件是「另一个进程的窗口一边收字一边抽消息」，所以这里必须开条线程调，
+        # 主线程一边抽消息——不然字还压在队列里没进控件，读回来当然是空的（假失败）。
+        print("3b. 回执自带输入框内容")
+        import threading
+
+        u.SendMessageW(box, 0x000C, 0, "")                     # 先清空输入框
+        u.SetFocus(box)
+        pump(0.2)
+        got = {}
+
+        def typing():
+            got["r"] = call("desk_step", {"action": "type", "text": "证据在回执里", "wait": 0.3})
+
+        th = threading.Thread(target=typing)
+        th.start()
+        while th.is_alive():
+            pump(0.02)
+        th.join()
+        r = got["r"]
+        check("字真落进去了", box_text() == "证据在回执里", box_text())
+        check("回执里直接写着输入框现在的内容",
+              "输入框里现在是：「证据在回执里」" in r, r.splitlines()[0])
+        check("读回的内容排在附图行前面（图还是最后）",
+              r.index("输入框里现在是") < r.index("[[attach:"), r.splitlines()[0])
+
         # ---- 4. 键盘与拖拽的路由 ----
         print("4. 其它动作")
         r = call("desk_step", {"action": "key", "keys": "ctrl+a", "wait": 0.2})

@@ -20,7 +20,7 @@ import time
 from pathlib import Path
 
 from . import (artifacts, attach, config, context, events, handoff, journal, memory,
-               ocr, presets, store, toolnames, tools, verify, watchdog)
+               nudge, ocr, presets, store, toolnames, tools, verify, watchdog)
 from .client import LLMClient
 from .logging import log
 from .session import Session
@@ -351,6 +351,11 @@ class Agent:
         # 换编号、换路径写法把这个账一直清零，HARD_AT 永远够不着，绕满 20 步。
         self._dog = watchdog.Watchdog()
 
+        # 劝退手：不报错、但原地踏步的那几刀（连看不动手 / 原样重来 / 结果一字不差）。
+        # 撞墙那两套只管报错，这一层管"看起来成功其实没往前走"——真机上多出来的
+        # 那五六刀，全是这种。
+        self._nudge = nudge.Nudge()
+
         # 收尾自检：这轮落了盘的东西 + 已经被叫回来补过几次
         self._artifacts = []
         self._verifies = 0
@@ -457,6 +462,7 @@ class Agent:
         self._stop = False
         self._fails = {}                    # 撞墙计数按"这一次任务"重算
         self._dog.reset()                   # 看门狗同理：新任务不带旧账
+        self._nudge.reset()                 # 劝退手也一样
         self._wall = None                   # 撞到第三面墙的那一组，等这批工具跑完就停
         self._said = ""                     # 这一轮最后那段正文
         self._turn_saved = False            # 这一轮落过 assistant 没有，收尾别重复记
@@ -888,6 +894,8 @@ class Agent:
         dog = getattr(self, "_dog", None)
         if dog is None:                  # 测试壳用 __new__ 造的，没走过 __init__
             dog = self._dog = watchdog.Watchdog()
+        if getattr(self, "_nudge", None) is None:   # 测试壳用 __new__ 造的，同上
+            self._nudge = nudge.Nudge()
         gate = None
         with self._guard:                # 并发跑时多个线程同时到达这儿
             gate = dog.allow(name)
@@ -904,6 +912,17 @@ class Agent:
                     self._wall = {"name": name, "args": _ui_args(args),
                                   "out": out[:400], "n": gate["n"], "src": "dog"}
                 log(f"看门狗硬停：{name} 已被拦 {self._dog.blocks} 次")
+            return out, []
+
+        # 连着看太多刀：这一刀（还是看）就别执行了。提醒它三次不听，只能关掉这条道。
+        gate2 = self._nudge.allow(name, args)
+        if not gate2["ok"]:
+            out = gate2["why"]
+            log(f"劝退手拦截 {name}：连着看了 {gate2['n']} 刀")
+            self.emit({"type": events.TOOL_RESULT, "name": name,
+                       "call_id": call["id"], "ok": False, "output": out,
+                       "elapsed": 0.0, "args": args})
+            self._ui_tool(name, args, False, 0.0)
             return out, []
 
         if self._need_confirm(name):
@@ -957,6 +976,17 @@ class Agent:
                     self._wall = {"name": name, "args": _ui_args(args),
                                   "out": (out or "")[:400], "n": n}
                 log(f"撞墙硬停：{name} 连续 {n} 次同一错")
+
+        # 没报错却在原地踏步的，就地提醒一句（见 core/nudge.py）。
+        # 贴在结果后面，是因为模型下一步的注意力全在这一条上。
+        try:
+            keep = self._nudge.feed(name, args, out, ok)
+        except Exception as e:                  # noqa: BLE001  劝退手坏了不能带崩整轮
+            keep = ""
+            log(f"劝退手出错（忽略）：{type(e).__name__}: {e}")
+        if keep:
+            out = f"{out}\n\n{keep}"
+            log(f"原地踏步：{name} → 已提醒")
 
         imgs = ATTACH_RE.findall(out or "")
         if imgs:

@@ -13,7 +13,7 @@ from __future__ import annotations
 import io
 import time
 
-from ... import attach, desktop, flows
+from ... import attach, desktop, flows, uia
 from .. import registry
 from ..registry import tool
 
@@ -536,6 +536,81 @@ def _front_title() -> str:
     return ""
 
 
+def _focus_text(hint: str = "") -> str:
+    """读「当前焦点控件」里的字——最直接的那种读法。
+
+    为什么不用 UIA：经典 EDIT 控件（记事本、另存为对话框、老程序）UIA 的
+    ValuePattern 常常读回空串，看着像「没填进去」，反而误导模型。
+    用 GetGUIThreadInfo 拿到焦点窗口，再 WM_GETTEXT 直接问它，这一手在
+    真机上才靠得住。读不出来就回空串，不硬编。
+    """
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        class GUITHREADINFO(ctypes.Structure):
+            _fields_ = [("cbSize", wintypes.DWORD), ("flags", wintypes.DWORD),
+                        ("hwndActive", wintypes.HWND), ("hwndFocus", wintypes.HWND),
+                        ("hwndCapture", wintypes.HWND), ("hwndMenuOwner", wintypes.HWND),
+                        ("hwndMoveSize", wintypes.HWND), ("hwndCaret", wintypes.HWND),
+                        ("rcCaret", desktop.RECT)]
+
+        u = ctypes.windll.user32
+        u.GetWindowThreadProcessId.restype = wintypes.DWORD
+        # 认哪个窗口：先按给的名字找，找不到再用前台窗口。
+        # 不能只看前台——模型刚 focus 完、界面还没真正换过来时，前台可能还是终端。
+        target = 0
+        if (hint or "").strip():
+            d = desktop.find_window(hint)
+            if d:
+                target = int(d["hwnd"])
+        if not target:
+            target = int(u.GetForegroundWindow() or 0)
+        if not target:
+            return ""
+        tid = u.GetWindowThreadProcessId(target, None)
+        gti = GUITHREADINFO()
+        gti.cbSize = ctypes.sizeof(gti)
+        if not u.GetGUIThreadInfo(tid, ctypes.byref(gti)):
+            return ""
+        h = int(gti.hwndFocus or 0)
+        if not h:
+            return ""
+        u.SendMessageW.restype = ctypes.c_ssize_t
+        n = int(u.SendMessageW(h, 0x000E, 0, 0))            # WM_GETTEXTLENGTH
+        if n <= 0:
+            return ""
+        buf = ctypes.create_unicode_buffer(n + 8)
+        u.SendMessageW(h, 0x000D, len(buf), ctypes.byref(buf))   # WM_GETTEXT
+        return buf.value or ""
+    except Exception:                             # noqa: BLE001
+        return ""
+
+
+def _typed_back(window: str) -> str:
+    """打完字把输入框读回来——回执自己就是证据，模型不必再自己验一遍。
+
+    真机实测：desk_step 打完字，模型不信任回执，接着连开 ui_tree / ui_read /
+    read_clipboard 三样来核对，一刀活花成五六刀。图的回执解决了"点在哪"，
+    这个解决"字进没进"——只要一个 ui_value 的量。
+    """
+    try:
+        direct = _focus_text(window)              # 焦点控件最准，先问它
+        if direct:
+            text = direct if len(direct) <= 120 else direct[:120] + "…"
+            return f" · 输入框里现在是：「{text}」"
+        win = (window or "").strip() or _front_title()
+        if not win:
+            return ""
+        got, detail = uia.read_value(win)
+        if not got:
+            return f" · 读不回输入框内容（{detail[:40]}）"
+        text = detail if len(detail) <= 120 else detail[:120] + "…"
+        return f" · 输入框里现在是：「{text}」"
+    except Exception:                             # noqa: BLE001  读不回来不影响动手
+        return ""
+
+
 def _step_back(head: str, ax, ay, window: str, before: str) -> str:
     """动手之后：截一张、标一圈、附上去。回执一行 + 一张图。"""
     vx, vy, vw, vh = desktop.virtual_screen()
@@ -682,4 +757,13 @@ def desk_step(action: str, x: int = 0, y: int = 0, x2: int = 0, y2: int = 0, n: 
         return f"操作失败：{type(e).__name__}: {e}"
 
     time.sleep(pause)
-    return _step_back(done, ax, ay, window, before)
+    back = ""
+    if a in ("type", "key"):
+        back = _typed_back(window)
+    out = _step_back(done, ax, ay, window, before)
+    if back:
+        if "\n[[attach:" in out:
+            out = out.replace("\n[[attach:", back + "\n[[attach:", 1)
+        else:                              # 截图没成、没有附图行，就接在回执后面
+            out = f"{out}{back}"
+    return out

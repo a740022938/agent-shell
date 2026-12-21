@@ -4,11 +4,11 @@
   A 场景档（tools.scene 缺省开）：只挂这一活要的组；
   B 老路（scene=false）：每轮挂满基础十组。
 
-判据五条，全硬：
+判据八条，全硬：
   1. A 认出了「桌面操作」，挂的就是 desktop + ui + 三组底座；
   2. A 下发的工具件数明显少于 B（省下来的就是模型的注意力）；
   3. A 照样把字真打进输入框（省工具不能省掉活）；
-  4. A 的步数不比 B 多——认场景是为了少看，不能拿多走一步去换；
+  4. A 的步数别跑飞（容许 2 步），且 A「看」的次数不比 B 多——认场景是为了少看；
   5. 两次都没撞上「工具不存在 / 调不动」这类错。
 
 样本现造：ctypes 开窗（venv 里没有 Tcl，tkinter 起不来），中间一个白底输入框；
@@ -160,8 +160,16 @@ def main():
     chk("A 真用了 desk_step", "desk_step" in a["calls"], a["calls"])
     # 允许它顺手多打一个句号——那是模型的手抖，不是机制的问题
     chk("A 字真落进了输入框", WANT in a["got"], a["got"])
-    chk(f"A 步数收得住，不比老路多（B={b['steps']}）", a["steps"] <= max(b["steps"], 1),
-        f"{a['steps']} vs {b['steps']}")
+    # 步数别卡死：同一句话模型每次走的步数本来就会抖（实测 4~14），
+    # 拿「A ≤ B」当硬判据等于在测模型的运气。改看两件真的说了算的事：
+    # ① 步数别明显跑飞（容许 2 步）；② 「看」的次数——它想看几眼，才是机制管不管用的证据。
+    look = {"screen_shot", "ui_tree", "ui_read", "ui_value", "read_clipboard", "uia"}
+    look_a = sum(1 for n in a["calls"] if n in look)
+    look_b = sum(1 for n in b["calls"] if n in look)
+    chk(f"A 步数没跑飞（容许比老路多 2 步；B={b['steps']}）",
+        a["steps"] <= b["steps"] + 2, f"{a['steps']} vs {b['steps']}")
+    chk(f"A「看」得比老路少（少看才是少挂工具的意义；B 看了 {look_b} 次）",
+        look_a <= look_b, f"A 看 {look_a} 次 / B 看 {look_b} 次")
     chk("A 没因为缺组而调不动", not any("不存在" in n or "没有这个工具" in n for n in a["notes"]),
         a["notes"][:2])
     chk("B 老路也照样干成（对照组有效）", WANT in b["got"], b["got"])

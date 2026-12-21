@@ -528,6 +528,8 @@ OpenAI 兼容接口开在某个端口上。这种「别人自己拉起的服务�
 - `meta` / `ask` / `plan` **永远在**——元工具不在，模型就唤不回挂起的组，整个机制就废了；
 - 一个场景都没命中，**退回原来的十组基础清单，不硬猜**（猜错是塞进一个用不上的组，还挤掉本该在场的）；
 - 认场景出任何岔子也退回基础组：挂少一件还能 `enable_group` 揽回来，抛异常是整轮白跑。
+- 认错了不用忍：一句话就能改档——「按桌面来」「强制切到文件」「统一走音视频」直接只挂那一组（场景名前缀「指定·」）。
+  「用文件管理器把名字改一下」这种正常话不会被那个「用」字拐走，照旧按关键词认。
 
 实测（本机 102 件）：一句「点开记事本打个字」挂 **15 件**（ask/desktop/meta/plan/ui），
 「给这个视频抽帧」挂 21 件，含糊的「嗯，继续」用基础组 33 件，全量 53 件（MCP 未连时）。
@@ -539,6 +541,26 @@ OpenAI 兼容接口开在某个端口上。这种「别人自己拉起的服务�
 两个开关：`config\config.json` 里 `tools.scene=false` 回到「每轮挂基础十组」，
 `tools.lazy=false` 回到「全量下发」。自己写了 `tools.lazy` 清单的，那是「我要常驻这几组」，
 场景只往上加、不会把它顶掉。
+
+### 它连着看不动手，和「回执即证据」
+
+真机上最常见的一种浪费：模型连着截四五六张图、`ui_tree`、`ui_read`，就是不动手。先以为它懒，
+加了软提醒（连看 3 刀、6 刀各劝一次，同一动作同参数重来也劝，两刀输出一字不差也劝）——**劝了三次照样连看**；
+再加硬拦（连看满 4 刀，看类工具直接不执行，回执写「动手或收工」）——日志里确实出现「劝退手拦截 screen_shot」，
+**可步数一点没降**。
+
+拦住它之后才看清：它不是在偷懒，是**不信回执**。打完字它不知道字进没进，才要开三样工具去自证。
+所以真正的解法是把证据写进回执——`desk_step` 打完字，回执直接多一句：
+
+```
+刚才：打了 8 个字 · 前台：无标题 - 记事本 · 输入框里现在是：「今天下午三点开会」
+```
+
+读不回来就老实写「读不回输入框内容（原因）」，绝不编。读回手法是 `GetGUIThreadInfo` 拿**目标窗口所在线程**的
+焦点控件、再 `WM_GETTEXT` 直接问它（UIA 退居兜底：记事本、另存为框这类经典 EDIT，UIA 常读回空串，
+看着像「没填进去」，比不读更误导）。
+
+两条合起来的分工：**能替它把答案写出来的，就别靠拦；真拦只是兜底。**
 
 ## 让它动手：看屏幕、动鼠标、敲键盘
 
@@ -2528,13 +2550,13 @@ csv 里 2026-12 的金额答对：是　页面认到上传的文件名：是
 整个本地组一条命令跑完（**不碰云端、不花一分钱**）：
 
 ```
-pwsh -File tests\regress.ps1            # 99 个脚本，约 155 秒，末行给"全绿"
+pwsh -File tests\regress.ps1            # 100 个脚本，约 197 秒，末行给"全绿"
 pwsh -File tests\regress.ps1 -Only resume,verify   # 只跑指定的几个
 pwsh -File tests\regress.ps1 -Cloud    # 连 *_deepseek* / *_restore_live 一起跑（会烧线上余额，想清楚再敲）
 pwsh -File tests\regress.ps1 -Smoke    # 跑完再补一刀「真机冒烟」：真窗口 + 真模型，只看退出码
 ```
 
-**跑完自己收拾**：99 个脚本里还有不少会在 TEMP 里建临时目录，跑前脚本先记一份名单，跑完只删
+**跑完自己收拾**：100 个脚本里还有不少会在 TEMP 里建临时目录，跑前脚本先记一份名单，跑完只删
 「这一趟新冒出来的」（锁住的跳过、不报错），末行会带一句「清掉 N 项测试残留」。所以要有人
 问「Temp 里怎么几百个空目录」，答案不该是「测试建的、没人管」。
 
@@ -2585,8 +2607,9 @@ venv\Scripts\python.exe tests\test_zip.py          # 打包解包：相对路径
 venv\Scripts\python.exe tests\test_patch.py        # 改文档：跨 run 换字保粗体 / 填格子 / 前导零 / 夹心顺序，37 项
 venv\Scripts\python.exe tests\test_av.py           # 音视频：探针字段 / 抽帧不贴边 / 真语音转文字 / 纯音乐不瞎编，35 项
 venv\Scripts\python.exe tests\test_conv.py         # 换格式：判类挡越界 / 抽音轨 / 压小 / gif / EXIF 摆正 / 重名不覆盖，45 项
-venv\Scripts\python.exe tests\test_desk.py         # 动手即回图：真开窗真点 / 真打字读回 / 红圈像素 / 越界拒 / 按字点也回图 / 登记 62，25 项
-venv\Scripts\python.exe tests\test_presets.py      # 场景档：十场景认得出 / 组名真存在 / 底座永在 / 不超上限 / 没命中退回基础组 / 少下发六成，49 项
+venv\Scripts\python.exe tests\test_desk.py         # 动手即回图：真开窗真点 / 真打字读回 / 红圈像素 / 越界拒 / 按字点也回图 / 登记 62，28 项
+venv\Scripts\python.exe tests\test_nudge.py        # 劝退手：连看提醒不刷屏 / 满 4 刀硬拦 / 原样重来 / 结果一字不差 / 滚屏豁免 / 报错不抢活，29 项
+venv\Scripts\python.exe tests\test_presets.py      # 场景档：十场景认得出 / 组名真存在 / 底座永在 / 不超上限 / 没命中退回基础组 / 少下发六成 / 一句话改档，57 项
 venv\Scripts\python.exe tests\test_sessions.py     # 会话落盘 / 列历史 / 载回 / 删除
 venv\Scripts\python.exe tests\test_sessions_ui.py  # 侧栏列表 / 切换 / 删当前会话
 venv\Scripts\python.exe tests\test_approval.py     # 审批：允许 / 拒绝 / 超时 / 关开关
