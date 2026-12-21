@@ -428,6 +428,10 @@ OpenAI 兼容接口开在某个端口上。这种「别人自己拉起的服务�
 | `ask_user` | ask | 只读 | 把选项摆给用户点选，等结果 |
 | `update_plan` | plan | 只读 | 把步骤清单和进度写给右侧「计划」面板 |
 | `write_file` | fs | 写 | 写文本，覆盖前自动备份原文 |
+| `edit_file` | fs | 写 | **按片段改**：只换这一处，别处字节不动，CRLF 不会被改写成 LF；改代码 / 改长文用它，别整篇重写 |
+| `doc_write` | fs | 写 | **生成 .docx / .xlsx / .pdf**：轻标记文本进，Word / Excel / PDF 出；中文字体、页眉页码都处理好 |
+| `zip_pack` | fs | 写 | 把一批文件 / 目录打成 zip，包内记相对路径 |
+| `zip_extract` | fs | 写 | 解开 zip：条目先查越界（zip-slip），同名默认跳过 |
 | `restore_file` | fs | 写 | 从备份恢复某次原文 |
 | `fs_batch` | fs | 写 | 批量改名 / 按日期归档 / 复制一批文件：默认只出计划，动完能给退回清单 |
 | `run_shell` | shell | 执行 | 常驻 PowerShell 会话，`cd` / 变量都留着，默认禁用，标准档下每次要确认 |
@@ -469,6 +473,13 @@ OpenAI 兼容接口开在某个端口上。这种「别人自己拉起的服务�
 回灌；写类、执行类、要审批的一律排队——并发写同一个文件不是省时间，是造事故。
 实测（strata · `qwen4-35b-a3b-balanced`）：一句「分别读这三个文件」，它一条消息就发了
 3 个 `read_file`，18 秒答完；分三轮发的老路，光模型往返就得多两趟。
+
+**改文件、交文档、打包这三件常事**也有专口：`edit_file` 只换指定的那一段（换行字节原样保留，
+不会把 CRLF 改成 LF）、`doc_write` 把轻标记文本写成 `.docx` / `.xlsx` / `.pdf`、
+`zip_pack` / `zip_extract` 打包与解包（解包挡 `..` 与盘符，见架构 217–219 条）。
+真机验证 `scripts\try_newtools_live.py`：一句「改这一行 + 把这张表写成 Word」，
+模型自己走 `read_file → list_dir → edit_file → doc_write → read_file`，**9/9 · 42 秒**，
+落盘后自检回执是「说明.txt 已改（新片段在、旧片段没了）· 三件套.docx 在」。
 
 ## 让它动手：看屏幕、动鼠标、敲键盘
 
@@ -2118,6 +2129,9 @@ csv 里 2026-12 的金额答对：是　页面认到上传的文件名：是
 | 它干过的事 | 怎么核 |
 |---|---|
 | `write_file` | 文件在不在、**内容逐字比**（大文件只核存在与规模）、报字数和首行 |
+| `edit_file` | **新片段在不在、旧片段还在不在**：说了没改、改到别处去了都抓得出来；大文件只核存在 |
+| `doc_write` / `zip_pack` | 在不在、是不是 0 字节（二进制产物不读首行，报规模） |
+| `zip_extract` | **核不了，就明说核不了**（解出来的是一目录，条目数没法倒推） |
 | `restore_file` | 在不在、是不是 0 字节（恢复了但内容空 = 没救回来） |
 | `run_shell` / `run_python` / `fs_batch` | **核不了，就明说核不了**，不假装核过 |
 
@@ -2448,13 +2462,13 @@ csv 里 2026-12 的金额答对：是　页面认到上传的文件名：是
 整个本地组一条命令跑完（**不碰云端、不花一分钱**）：
 
 ```
-pwsh -File tests\regress.ps1            # 91 个脚本，约 140 秒，末行给"全绿"
+pwsh -File tests\regress.ps1            # 94 个脚本，约 180 秒，末行给"全绿"
 pwsh -File tests\regress.ps1 -Only resume,verify   # 只跑指定的几个
 pwsh -File tests\regress.ps1 -Cloud    # 连 *_deepseek* / *_restore_live 一起跑（会烧线上余额，想清楚再敲）
 pwsh -File tests\regress.ps1 -Smoke    # 跑完再补一刀「真机冒烟」：真窗口 + 真模型，只看退出码
 ```
 
-**跑完自己收拾**：88 个脚本里还有不少会在 TEMP 里建临时目录，跑前脚本先记一份名单，跑完只删
+**跑完自己收拾**：94 个脚本里还有不少会在 TEMP 里建临时目录，跑前脚本先记一份名单，跑完只删
 「这一趟新冒出来的」（锁住的跳过、不报错），末行会带一句「清掉 N 项测试残留」。所以要有人
 问「Temp 里怎么几百个空目录」，答案不该是「测试建的、没人管」。
 
@@ -2499,6 +2513,9 @@ venv\Scripts\python.exe tests\test_ask.py          # 提问通道：挂起 / 回
 venv\Scripts\python.exe tests\test_plan.py         # 计划：拆包 / 回灌 / 面板渲染，20 项
 venv\Scripts\python.exe tests\test_mock.py         # 模拟接口跑完整工具调用回合
 venv\Scripts\python.exe tests\test_backup.py       # 备份 / 回退 / 越界，9 项断言
+venv\Scripts\python.exe tests\test_edit.py         # 改片段：CRLF 不改写 / 多处拒绝 / expect 护栏 / 自检核，24 项
+venv\Scripts\python.exe tests\test_office.py       # 写文档：docx 标题表格 / xlsx 数字与编号 / PDF 中文，29 项
+venv\Scripts\python.exe tests\test_zip.py          # 打包解包：相对路径 / zip-slip 挡下 / 同名跳过 / GBK 名，34 项
 venv\Scripts\python.exe tests\test_sessions.py     # 会话落盘 / 列历史 / 载回 / 删除
 venv\Scripts\python.exe tests\test_sessions_ui.py  # 侧栏列表 / 切换 / 删当前会话
 venv\Scripts\python.exe tests\test_approval.py     # 审批：允许 / 拒绝 / 超时 / 关开关
@@ -2614,6 +2631,12 @@ venv\Scripts\python.exe scripts\stress_save_as.py          # 另存为整条链�
   调 llama 时别传 `stream: true`；真要流式，那是「同传」那类活，不是这个工具。
 - `fs_batch` 只处理**文件**，不搬整个目录（目录结构通过 `rel_parent` 在目标端重建）。
   跨盘的 `move` 实际是「复制 + 删源」，几百 MB 以上会明显变慢，且中途断电两头都可能残缺。
+- `edit_file` **不做编码转换**：文件不是 UTF-8（GBK 的老 txt、二进制）就直接拒，
+  让它走 `run_python`。老文件要改成 UTF-8 只能另存一份，别指望它顺手转。
+- `doc_write` 只做「文本 → 版式」这一件事：**不改已有文档的样式、图表、批注**，
+  PDF 里也没有图片和公式（要图就先生成图，再用别的工具拼）。生成失败会明说缺哪个库。
+- `zip_extract` 只认 zip：rar / 7z 会明说解不了；**不处理密码包和分卷包**，
+  加密条目会被当成坏条目跳过。
 
 ## 待接
 

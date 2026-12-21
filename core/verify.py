@@ -17,8 +17,8 @@ from pathlib import Path
 RETRY = 2
 
 # 只核这几类"落了盘、且参数里能推出预期结果"的工具。
-# 别的工具（run_shell / run_python / fs_batch）效果不透明，一律记为"没核"。
-VERIFIABLE = ("write_file", "restore_file")
+# 别的工具（run_shell / run_python / fs_batch / zip_extract）效果不透明，一律记为"没核"。
+VERIFIABLE = ("write_file", "restore_file", "edit_file", "doc_write", "zip_pack")
 
 # 改跨会话记忆的这几个：也落盘（data/memory.md），但不是"写一段我指定的内容"，
 # 得换一种核法——remember/forget 的参数里就带着那句话，直接去文件里找它还在不在。
@@ -98,10 +98,20 @@ def note(artifacts: list, name: str, args: dict) -> None:
         artifacts.append({"tool": name, "opaque": True, "kind": "memory"})
         return
     if name not in VERIFIABLE:
-        if name in ("run_shell", "run_python", "fs_batch"):
+        if name in ("run_shell", "run_python", "fs_batch", "zip_extract"):
             artifacts.append({"tool": name, "path": "", "opaque": True})
         return
     if not args.get("path"):
+        return
+    if name == "edit_file":
+        # 片段替换能核得比"在不在"更细：新片段该在、旧片段该没了（全改时只核新的在）
+        artifacts.append({
+            "tool": name,
+            "path": args.get("path"),
+            "old": args.get("old"),
+            "new": args.get("new"),
+            "all": bool(args.get("replace_all")),
+        })
         return
     artifacts.append({
         "tool": name,
@@ -228,6 +238,35 @@ def check(artifacts: list, work_dir: str, answer: str = "", ask: str = "") -> di
         size = f.stat().st_size
         want = a.get("content")
 
+        if a.get("tool") == "edit_file":
+            # 片段替换：新片段该在、旧片段该没了。比"在不在"强，比"逐字比"省
+            new = a.get("new")
+            old = a.get("old")
+            if size > BIG:
+                lines.append(f"✓ {f.name} 改过（{size} 字节，太大没逐字比）")
+                continue
+            try:
+                got = f.read_text(encoding="utf-8", errors="replace")
+            except OSError as e:
+                msg = f"{f.name} 读不出来：{e}"
+                lines.append("✗ " + msg)
+                bad.append(msg)
+                continue
+            miss_new = isinstance(new, str) and new.strip() and new not in got
+            old_left = (not a.get("all")) and isinstance(old, str) and old and old in got
+            if miss_new:
+                msg = (f"{f.name} 里没有它说改成的「{_show(new, 14)}」"
+                       "（改到别处去了，或压根没写成）")
+                lines.append("✗ " + msg)
+                bad.append(msg)
+            elif old_left:
+                msg = f"{f.name} 里旧片段「{_show(old, 14)}」还在（说改了但其实没动）"
+                lines.append("✗ " + msg)
+                bad.append(msg)
+            else:
+                lines.append(f"✓ {f.name} 已改（新片段在、旧片段没了，{size} 字节）")
+            continue
+
         if a.get("tool") == "write_file" and isinstance(want, str):
             if size > BIG:
                 lines.append(f"✓ {f.name} 在（{size} 字节，太大没逐字比）")
@@ -253,6 +292,9 @@ def check(artifacts: list, work_dir: str, answer: str = "", ask: str = "") -> di
             msg = f"{f.name} 是 0 字节（恢复了但内容空）"
             lines.append("✗ " + msg)
             bad.append(msg)
+        elif a.get("tool") in ("doc_write", "zip_pack"):
+            # 这两类产物是二进制（docx/xlsx/pdf/zip），读首行只会读出乱码——报规模就够了
+            lines.append(f"✓ {f.name} 在（{size} 字节）")
         else:
             try:
                 head = f.read_text(encoding="utf-8", errors="replace")[:400]

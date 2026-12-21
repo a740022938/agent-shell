@@ -243,6 +243,132 @@ def write_file(path: str, content: str) -> str:
     return f"已覆盖 {f}（{size} 字符），原文件超过 50MB 未备份"
 
 
+def _where(text: str, frag: str, limit: int = 5) -> str:
+    """这段原文都落在哪些行（按出现顺序，最多报 limit 处）。"""
+    rows, start = [], 0
+    while len(rows) < limit:
+        i = text.find(frag, start)
+        if i < 0:
+            break
+        rows.append(text.count("\n", 0, i) + 1)
+        start = i + len(frag)
+    more = "…" if len(rows) == limit else ""
+    return "第 " + "、".join(str(x) for x in rows) + more + " 行"
+
+
+def _near(text: str, frag: str, limit: int = 3) -> str:
+    """找不到原文时给几条相近的行——十次里八次是差在空格、缩进或换行上。"""
+    probe = next((ln.strip() for ln in (frag or "").splitlines() if ln.strip()), "")[:24]
+    if not probe:
+        return "（先用 read_file 看一眼原文再改）"
+    tight = "".join(probe.split())          # 空格差一个也算相近：模型最常错在这里
+    hits = []
+    for i, ln in enumerate(text.splitlines(), 1):
+        s = ln.strip()
+        if not s:
+            continue
+        if (probe and (probe in s or s in probe)) or (tight and tight in "".join(s.split())):
+            hits.append(f"第 {i} 行「{s[:60]}」")
+            if len(hits) >= limit:
+                break
+    if not hits:
+        return "（相近的行也没有：用 read_file 看原文，或 grep 定位）"
+    return "相近的有：" + "、".join(hits) + "；逐字比时注意空格、缩进和换行。"
+
+
+@tool(
+    "edit_file",
+    "按片段改文件：给「原文片段」和「换成什么」，只动这一处，别处一个字节都不碰"
+    "（换行是 CRLF 还是 LF 也原样保留）。改代码、改长文用它——"
+    "write_file 是整篇覆盖，改一行要重写几千字，既贵又容易改坏别处。"
+    "old 必须和文件里的原文**逐字一致**（空格、缩进、换行都算）；"
+    "同一段在文件里出现多次时必须 replace_all=true，或者把 old 写长一点带上上下文。"
+    "改完会自动备份原文，能用 restore_file 退回。",
+    {
+        "type": "object",
+        "properties": {
+            "path": {"type": "string", "description": "文件路径"},
+            "old": {"type": "string", "description": "要被替换掉的原文（逐字一致，可跨行）"},
+            "new": {"type": "string", "description": "换成什么；给空串就是删掉这一段"},
+            "replace_all": {"type": "boolean",
+                            "description": "同一段出现多次时全改；默认 false（多处就拒绝并报位置）"},
+            "expect": {"type": "integer",
+                       "description": "预期命中几处；给了就对不上不动手（防改错地方）"},
+        },
+        "required": ["path", "old", "new"],
+    },
+    group="fs",
+    mode="write",
+)
+def edit_file(path: str, old: str, new: str, replace_all: bool = False,
+              expect: int = 0) -> str:
+    """片段替换。为什么不用 read_text / write_text：
+
+    那两个走的是文本模式，读的时候把 CRLF 折成 LF、写的时候又按 os.linesep 造回去，
+    一篇「以 CRLF 为主、夹几行 LF」的文档改一行会被整篇改写换行——git 里就是几千行
+    假差异（第一百零五刀给封板记录插一条时真踩过）。所以这里全程读字节、写字节。
+    """
+    f = resolve(path)
+    if not f.is_file():
+        return f"文件不存在：{f}（要新建整篇请用 write_file）"
+    if old == "":
+        return "old 不能是空串：要改哪一段原文得写出来（整篇重写请用 write_file）"
+    if old == new:
+        return "old 和 new 一模一样，改了等于没改，没动文件"
+
+    try:
+        raw = f.read_bytes()
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        return (f"{f} 不是 UTF-8 文本（二进制或别的编码），edit_file 改不了；"
+                "这类文件用 run_python 处理")
+    except OSError as e:
+        return f"读不动 {f}：{e}"
+
+    # 换行风格适配：模型给的 old 里是 JSON 的 `\n`，盘上那份可能是 CRLF。
+    # 严格匹配失败时按文件自己的风格再试一次——十次有九次错在这里，
+    # 不代它适配，它就会一直「没找到」，或者干脆改用整篇覆盖（那才是真危险）。
+    n = text.count(old)
+    used, adapted = old, False
+    if n == 0 and ("\n" in old or "\r\n" in old):
+        for cand in (old.replace("\r\n", "\n"), old.replace("\n", "\r\n")):
+            if cand == old:
+                continue
+            hit = text.count(cand)
+            if hit:
+                used, n, adapted = cand, hit, True
+                new = (new.replace("\r\n", "\n").replace("\n", "\r\n")
+                       if "\r\n" in cand else new.replace("\r\n", "\n"))
+                break
+
+    if expect and n != expect:
+        return (f"原文在 {f} 里命中 {n} 处，和你说的 {expect} 处对不上——没动文件。"
+                "先用 read_file 或 grep 确认原文。")
+    if n == 0:
+        return f"在 {f} 里没找到这段原文，没动文件。{_near(text, old)}"
+    if n > 1 and not replace_all:
+        return (f"这段在 {f} 里出现了 {n} 次（{_where(text, used)}），"
+                "不知道改哪一处，没动文件。把 old 写长一点带上上下文，"
+                "或者 replace_all=true 全改。")
+
+    out = text.replace(used, new)
+    bak = _backup(f)
+    try:
+        f.write_bytes(out.encode("utf-8"))
+    except OSError as e:
+        return f"写不进去 {f}：{e}（文件可能被别的程序占着）"
+
+    line = text.count("\n", 0, text.find(used)) + 1
+    msg = (f"已改 {f}：{n} 处（首处在第 {line} 行），"
+           f"{len(text)} → {len(out)} 字（{len(out) - len(text):+d}）")
+    if adapted:
+        msg += "（原文是另一种换行，已按文件自己的风格写回）"
+    if bak:
+        stamp = Path(bak).relative_to(BACKUP_ROOT).parts[0]
+        msg += f"，原文已备份（批次 {stamp}）"
+    return msg
+
+
 @tool(
     "restore_file",
     "把工作目录里的文件恢复成某次备份时的原文。不给批次号就取最近一次。"

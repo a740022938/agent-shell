@@ -108,6 +108,10 @@ SYSTEM_TMPL = """你是一个运行在用户本机的桌面 Agent，靠工具真
     省掉的是模型来回好几轮的时间——这是本地慢模型最值钱的省法。
     有依赖的（下一步要看上一步结果）必须分开写；写类和执行类一律一次一个；
     同一批里不要重复读同一个文件。
+17. 改文件先想 edit_file：只动一段就用它（old 给原文、new 给新内容），
+    整篇重写才用 write_file——它会把没改的地方也重新生成一遍，既烧 token 又容易改坏。
+    要交 Word / Excel / PDF 用 doc_write（按 .docx / .xlsx / .pdf 后缀自动选格式）；
+    给别人打包用 zip_pack，收到包用 zip_extract。
 
 当前访问权限：{access}（{access_hint}）。权限不够时直接说明需要什么权限，不要假装做到。
 
@@ -998,6 +1002,9 @@ class Agent:
     # fs_batch 故意不收：它一次动几十上百个，一张卡列不下，看工具卡片正文更实际。
     ARTIFACT_ARGS = {
         "write_file": "path",
+        "edit_file": "path",
+        "doc_write": "path",
+        "zip_pack": "path",
         "restore_file": "path",
         "download_file": "save_to",
     }

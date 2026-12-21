@@ -84,8 +84,9 @@ def main() -> None:
 
     print("\n[1] 事件契约：名字与认账的工具")
     ok(events.ARTIFACT == "artifact", f"events.ARTIFACT = {events.ARTIFACT!r}")
-    ok(set(Agent.ARTIFACT_ARGS) == {"write_file", "restore_file", "download_file"},
-       f"只认三种落盘工具，实际 {sorted(Agent.ARTIFACT_ARGS)}")
+    ok(set(Agent.ARTIFACT_ARGS) == {"write_file", "edit_file", "doc_write", "zip_pack",
+                                    "restore_file", "download_file"},
+       f"认这些落盘工具，实际 {sorted(Agent.ARTIFACT_ARGS)}")
     ok("fs_batch" not in Agent.ARTIFACT_ARGS, "fs_batch 不进（一次几十个，卡片列不下）")
 
     print("\n[2] 内核：write_file 落盘 → 记一张卡")
@@ -112,6 +113,20 @@ def main() -> None:
     kinds = [x["type"] for x in hub4.evs]
     ok(kinds == [events.ARTIFACT, events.DONE], f"顺序 卡 → 完成，实际 {kinds}")
     ok("_out_cards" not in ag4.__dict__, "发完把账清了，不会带到下一轮")
+
+    print("\n[2c] 新工具也出卡：edit_file / doc_write / zip_pack")
+    ag5 = Agent.__new__(Agent)
+    for tool, name in (("edit_file", "报告.md"), ("doc_write", "周报.docx"),
+                       ("zip_pack", "包.zip")):
+        p = tmp / name
+        p.write_bytes(b"x")
+        ag5.__dict__.pop("_out_cards", None)
+        ag5._emit_artifact(tool, {"path": str(p)})
+        q5 = ag5.__dict__.get("_out_cards") or []
+        ok(len(q5) == 1 and q5[0]["tool"] == tool, f"{tool} 出卡，实际 {[x['name'] for x in q5]}")
+    ag5.__dict__.pop("_out_cards", None)
+    ag5._emit_artifact("zip_extract", {"path": str(tmp / "包.zip")})
+    ok(not ag5.__dict__.get("_out_cards"), "zip_extract 不出卡（产物是一目录，不是文件）")
 
     print("\n[3] 相对路径照认（按工作目录解析）")
     ag2 = Agent.__new__(Agent)
