@@ -9,11 +9,18 @@
   ① `{"find": "旧字", "repl": "新字"}` 换一段文字——段落里跨 run 也能换，
      新字跟着原来那段第一个 run 的字体走，不会变成另一种字体；
   ② `{"cell": "B7", "value": 128, "sheet": "利润表"}` 填一个格子（只对 xlsx）；
-  ③ `{"add": "新一段", "style": "h1|h2|bullet|number|normal"}` 段尾补一段（只对 docx）。
+  ③ `{"add": "新一段", "style": "h1|h2|bullet|number|normal"}` 段尾补一段（只对 docx）；
+  ④ `{"del": "某句话"}` 把**含这句话的整段**删掉（不是清空文字——段落节点也删，空行不留）；
+  ⑤ `{"del_row": "某句话"}` 删掉**含这句话的整行**（docx 表格 / xlsx 都行，下面的往上顶）；
+  换字还能指定第几处：`{"find": "合计", "repl": "总计", "nth": 2}`——不给 nth 就是全换。
+
+为什么"删"要单开一条而不是 `repl: ""`：`repl: ""` 只把字抹掉，空段落还在，
+排版会留一行空档；删整段是把段落节点从文档树里摘掉，跟人在 Word 里按删除键一样。
 
 改完**重新打开核一遍**：改没改成从盘上的文件看，不看内存里的对象。
 """
 import difflib
+import re
 from pathlib import Path
 
 from ...readers import size_text
@@ -41,58 +48,80 @@ def _show(text, n: int = 14) -> str:
 
 # ---------------------------------------------------------------- Word
 
-def _para_replace(p, old: str, new: str) -> int:
+def _para_count(p, old: str) -> int:
+    """这个段落里有几处 old（跨 run 也算：按拼起来的整段文本数）。"""
+    return (p.text or "").count(old) if old else 0
+
+
+def _para_replace(p, old: str, new: str, only: int = 0) -> int:
     """在一个段落里换掉 old。跨 run 也能换，新字用第一个被覆盖的 run 的格式。
 
     Word 把一句话按「run」切成好几段（改过字体、动过拼音的地方就断开），
     直接对 run.text 做 replace 经常一个字都换不到。所以先把整段拼起来定位，
     再按字符区间切回各个 run：起点那个 run 放新字，其余被覆盖的部分清空。
+
+    `only` 给了就只换这一段里的第几处（1 起），不给就是全换。
+    换的时候**从后往前**改：先改后面的，前面那些字符下标才不会被打乱。
     """
     runs = p.runs
     if not runs:
         return 0
     texts = [r.text or "" for r in runs]
     full = "".join(texts)
-    idx = full.find(old)
-    if idx < 0:
+    hits = [m.start() for m in re.finditer(re.escape(old), full)] if old else []
+    if only:
+        hits = hits[only - 1:only]
+    if not hits:
         return 0
-    end = idx + len(old)
     pos, spans = 0, []
     for t in texts:
         spans.append((pos, pos + len(t)))
         pos += len(t)
-    first = True
-    for i, (s, e) in enumerate(spans):
-        if e <= idx or s >= end or e == s:      # 没交集 / 空 run
-            continue
-        a, b = max(idx, s) - s, min(end, e) - s  # run 内的起止
-        if first:
-            runs[i].text = texts[i][:a] + new + texts[i][b:]
-            first = False
-        else:
-            runs[i].text = texts[i][:a] + texts[i][b:]
-    return 1
+    for idx in reversed(hits):
+        end = idx + len(old)
+        first = True
+        for i, (s, e) in enumerate(spans):
+            if e <= idx or s >= end or e == s:      # 没交集 / 空 run
+                continue
+            a, b = max(idx, s) - s, min(end, e) - s  # run 内的起止
+            if first:
+                runs[i].text = (runs[i].text or "")[:a] + new + (runs[i].text or "")[b:]
+                first = False
+            else:
+                runs[i].text = (runs[i].text or "")[:a] + (runs[i].text or "")[b:]
+    return len(hits)
 
 
 def _docx_spots(d):
-    """按文档顺序给出每个能改的位置：("第 3 段", paragraph) / ("表 1 第 2 行第 1 格", paragraph)。"""
+    """按文档顺序给出每个能改的位置：(名字, 段落, 区域)。
+
+    区域是 body / table / header / footer——"删整段"只该动正文，页眉页脚整段删下去
+    等于把页眉清空，表格格子里删段落等于把格子弄空，这两种都得单独说清。
+    页眉页脚以前扫不到，改页眉上那行标题只能整篇重出，这一刀补上。
+    """
     out, pno = [], 0
     for p in d.paragraphs:
         if (p.text or "").strip():
             pno += 1
-            out.append((f"第 {pno} 段", p))
+            out.append((f"第 {pno} 段", p, "body"))
     for ti, table in enumerate(d.tables, 1):
         for ri, row in enumerate(table.rows, 1):
             for ci, cell in enumerate(row.cells, 1):
                 for p in cell.paragraphs:
                     if (p.text or "").strip():
-                        out.append((f"表 {ti} 第 {ri} 行第 {ci} 格", p))
+                        out.append((f"表 {ti} 第 {ri} 行第 {ci} 格", p, "table"))
+    for si, sec in enumerate(d.sections, 1):
+        for kind, part in (("页眉", sec.header), ("页脚", sec.footer)):
+            tag = kind if len(d.sections) == 1 else f"{kind} {si}"
+            for p in part.paragraphs:
+                if (p.text or "").strip():
+                    out.append((tag, p, "header" if kind == "页眉" else "footer"))
     return out
 
 
 def _docx_near(d, find: str) -> list:
     """找不到时给两句最像的：小模型改错地方，多半是它看到的那句和盘上差一个字。"""
-    pool = [(w, (p.text or "").strip()) for w, p in _docx_spots(d)]
+    pool = [(w, (p.text or "").strip()) for w, p, _ in _docx_spots(d)]
     texts = [t for _, t in pool]
     near = difflib.get_close_matches(find, texts, n=2, cutoff=0.5)
     if not near:                            # 再退一步：谁包含 find 的前半截
@@ -123,6 +152,49 @@ def _patch_docx(f, edits: list) -> list:
             out.append(f"✗ 第 {i} 条的 cell 是 Excel 的用法；Word 里改表格请用 find/repl")
             continue
 
+        dele = e.get("del")
+        if isinstance(dele, str) and dele.strip():
+            hit = next(((w, p, a) for w, p, a in _docx_spots(d)
+                        if dele.strip() in (p.text or "")), None)
+            if hit is None:
+                near = _docx_near(d, dele.strip())
+                out.append(f"✗ 没找到含「{_show(dele, 20)}」的段落"
+                           + (f"；相近的是「{'」「'.join(near)}」" if near else ""))
+                continue
+            w, para, area = hit
+            if area != "body":
+                where = "表格里" if area == "table" else f"{w}里" if area in ("header", "footer") else "这里"
+                out.append(f"✗ 「{_show(dele)}」在{where}（{w}）：删整段会把那一格 / 页眉弄空；"
+                           "删整行用 del_row，只想抹字用 repl 给空字符串")
+                continue
+            el = para._element                       # 摘段落节点，不是清空文字
+            parent = el.getparent()
+            if parent is None:
+                out.append(f"✗ 「{_show(dele)}」这一段摘不下来（结构里没有父节点）")
+                continue
+            parent.remove(el)
+            out.append(f"✓ 删掉了{w}（整段摘掉：「{_show(para.text or dele, 18)}」）")
+            continue
+
+        drow = e.get("del_row")
+        if isinstance(drow, str) and drow.strip():
+            hit = None
+            for ti, table in enumerate(d.tables, 1):
+                for ri, row in enumerate(table.rows, 1):
+                    if drow.strip() in "".join((c.text or "") for c in row.cells):
+                        hit = (ti, ri, row)
+                        break
+                if hit:
+                    break
+            if hit is None:
+                out.append(f"✗ 表里没有哪一行含「{_show(drow, 20)}」（del_row 只删表格行）")
+                continue
+            ti, ri, row = hit
+            tr = row._tr
+            tr.getparent().remove(tr)
+            out.append(f"✓ 删掉了表 {ti} 第 {ri} 行（含「{_show(drow)}」，下面的往上顶）")
+            continue
+
         find = e.get("find")
         if not isinstance(find, str) or not find:
             out.append(f"✗ 第 {i} 条既没有 find 也没有 add，跳过")
@@ -136,14 +208,34 @@ def _patch_docx(f, edits: list) -> list:
             out.append(f"✗ 「{_show(find)}」新旧一模一样，没动")
             continue
 
+        try:
+            nth = int(e.get("nth") or 0)
+        except (TypeError, ValueError):
+            nth = 0
         total, where = 0, []
-        for name, p in _docx_spots(d):
-            if _para_replace(p, find, new):
-                total += 1
+        seen = 0                                     # 全文第几处（nth 用）
+        for name, p, _area in _docx_spots(d):
+            cnt = _para_count(p, find)
+            if not cnt:
+                continue
+            if nth:
+                # 目标就在这一段里的第 (nth - seen) 处，别的段落只数不改
+                if seen < nth <= seen + cnt:
+                    if _para_replace(p, find, new, only=nth - seen):
+                        total, where = 1, [name]
+                        # 只改一处时"旧字全没了"不成立（别处还在），把该剩几处记下来给核对用
+                        e["_left"] = sum(_para_count(q, find) for _, q, _ in _docx_spots(d))
+                    break
+                seen += cnt
+                continue
+            hit = _para_replace(p, find, new)
+            if hit:
+                total += hit
                 where.append(name)
         if total:
             tail = "、".join(where[:3]) + ("等" if len(where) > 3 else "")
-            out.append(f"✓ 「{_show(find)}」→「{_show(new)}」{total} 处（{tail}）")
+            tag = f"第 {nth} 处" if nth else f"{total} 处"
+            out.append(f"✓ 「{_show(find)}」→「{_show(new) or '（删）'}」{tag}（{tail}）")
         else:
             near = _docx_near(d, find)
             out.append(f"✗ 没找到「{_show(find, 20)}」"
@@ -189,12 +281,40 @@ def _patch_xlsx(f, edits: list, sheet: str = "") -> list:
                 out.append(f"✗ 第 {i} 条的 add 是 Word 的用法；Excel 用 cell 指定格子填值")
                 continue
 
+            drow = e.get("del_row")
+            if isinstance(drow, str) and drow.strip():
+                name = str(e.get("sheet") or sheet or "").strip()
+                if name and name not in wb.sheetnames:
+                    out.append(f"✗ 没有叫「{name}」的工作表（有：{'、'.join(wb.sheetnames)}）")
+                    continue
+                sheets = [wb[name]] if name else wb.worksheets
+                hit = None
+                for ws in sheets:
+                    for row in ws.iter_rows():
+                        if any(isinstance(c.value, str) and drow.strip() in c.value for c in row):
+                            hit = (ws, row[0].row if row else 0,
+                                   " | ".join(str(c.value) for c in row if c.value is not None))
+                            break
+                    if hit:
+                        break
+                if hit is None:
+                    out.append(f"✗ 表里没有哪一行含「{_show(drow, 20)}」")
+                    continue
+                ws, rn, txt = hit
+                ws.delete_rows(rn)              # 下面的整行往上顶，不做空格覆盖
+                out.append(f"✓ 删掉了 {ws.title} 第 {rn} 行（「{_show(txt, 24)}」，下面的往上顶）")
+                continue
+
             find = e.get("find")
             if not isinstance(find, str) or not find:
                 out.append(f"✗ 第 {i} 条既没有 cell 也没有 find，跳过")
                 continue
             new = e.get("repl")
             new = new if isinstance(new, str) else ""
+            if e.get("nth"):
+                out.append(f"✗ 第 {i} 条：nth 只对 Word 认；Excel 的 find 是整表每格都换，"
+                           "要只改一格请给 cell")
+                continue
             if find == new:
                 out.append(f"✗ 「{_show(find)}」新旧一模一样，没动")
                 continue
@@ -236,7 +356,7 @@ def _recheck(f, ext: str, edits: list, sheet: str = "") -> list:
     lines = []
     if ext == DOCX:
         d = docx.Document(str(f))
-        dump = "\n".join([(p.text or "") for _, p in _docx_spots(d)])
+        dump = "\n".join([(p.text or "") for _, p, _ in _docx_spots(d)])
     else:
         wb = openpyxl.load_workbook(str(f))
         try:
@@ -248,6 +368,18 @@ def _recheck(f, ext: str, edits: list, sheet: str = "") -> list:
 
     for i, e in enumerate(edits, 1):
         find = e.get("find")
+        dele = e.get("del")
+        drow = e.get("del_row")
+        if isinstance(dele, str) and dele.strip():
+            gone = dele.strip() not in dump
+            lines.append(("✓" if gone else "✗") + f" 第 {i} 条：删的那段"
+                         + ("确实没了" if gone else f"「{_show(dele)}」还在盘上"))
+            continue
+        if isinstance(drow, str) and drow.strip():
+            gone = drow.strip() not in dump
+            lines.append(("✓" if gone else "✗") + f" 第 {i} 条：删的那一行"
+                         + ("确实没了" if gone else f"「{_show(drow)}」还在盘上"))
+            continue
         add = e.get("add")
         if isinstance(add, str) and add.strip():
             lines.append(("✓" if add.strip() in dump else "✗") + f" 第 {i} 条：加的那段"
@@ -272,6 +404,13 @@ def _recheck(f, ext: str, edits: list, sheet: str = "") -> list:
             continue
         if isinstance(find, str) and find:
             new = e.get("repl") if isinstance(e.get("repl"), str) else ""
+            left = e.get("_left")
+            if isinstance(left, int):        # 只改第 N 处：核"改了一处、别处还按数剩着"
+                got = dump.count(find)
+                good = got == left and ((new in dump) if new else True)
+                lines.append(("✓" if good else "✗") + f" 第 {i} 条：第 {e.get('nth')} 处换成"
+                             f"「{_show(new)}」，盘上还剩 {got} 处（该剩 {left} 处）")
+                continue
             there = (new in dump) if new else True
             # 「水电」→「水电气」这种，旧字本身就是新字的前缀：再找「旧的没了」
             # 只会自己骗自己（新的里面就含它），这时只核新的在
@@ -289,10 +428,14 @@ def _recheck(f, ext: str, edits: list, sheet: str = "") -> list:
     "doc_patch",
     "改别人给的 Word(.docx) / Excel(.xlsx)：只动指定的那一处，原字体、表格线、列宽、"
     "合并单元格都留着（这是在原文件上改，不是重出一份）。"
-    "edits 是清单，每条三选一："
-    "① `{\"find\":\"旧文字\",\"repl\":\"新文字\"}` 换文字（Word 段落、Word 表格格子里、Excel 格子文字都能换）；"
+    "edits 是清单，每条选一种："
+    "① `{\"find\":\"旧文字\",\"repl\":\"新文字\"}` 换文字（Word 正文、表格格子、页眉页脚、Excel 格子都能换；"
+    "全文每个出现都换，只想改某一处就加 `\"nth\":2` 指第 2 处）；"
     "② `{\"cell\":\"B7\",\"value\":128,\"sheet\":\"利润表\"}` 填一个格子（只 xlsx，sheet 可省）；"
-    "③ `{\"add\":\"新一段\",\"style\":\"h1\"}` 段尾补一段（只 docx，style 可写 h1/h2/bullet/number/normal）。"
+    "③ `{\"add\":\"新一段\",\"style\":\"h1\"}` 段尾补一段（只 docx，style 可写 h1/h2/bullet/number/normal）；"
+    "④ `{\"del\":\"某句话\"}` 删掉含这句话的**整段**（段落在，排版不空行；只对 docx 正文）；"
+    "⑤ `{\"del_row\":\"某句话\"}` 删掉含这句话的**整行**（docx 表格行 / xlsx 行都行，下面的往上顶）。"
+    "要「把这段删了」就用 del，别用 repl 给空字符串——那样只抹字、空段落还占一行。"
     "改前自动备份，改完重开核对。PDF 改不了（那是排版结果），要改得给源的 Word/Excel。",
     {
         "type": "object",
@@ -309,6 +452,9 @@ def _recheck(f, ext: str, edits: list, sheet: str = "") -> list:
                         "value": {"description": "cell 的新值：数字/文字都行"},
                         "add": {"type": "string", "description": "在 Word 段尾追加的一段文字"},
                         "style": {"type": "string", "description": "add 的样式：h1/h2/h3/bullet/number/normal"},
+                        "del": {"type": "string", "description": "删掉含这句话的整段（docx 正文；整段摘掉，不留空行）"},
+                        "del_row": {"type": "string", "description": "删掉含这句话的整行（docx 表格行 / xlsx 行）"},
+                        "nth": {"type": "integer", "description": "find/repl 只改第几处（1 起；不给=全换；只对 docx）"},
                         "sheet": {"type": "string", "description": "只对 xlsx：工作表名，默认当前表"},
                     },
                 },
@@ -334,7 +480,7 @@ def doc_patch(path: str, edits, sheet: str = "") -> str:
         edits = [edits]
     edits = [e for e in (edits or []) if isinstance(e, dict)]
     if not edits:
-        return "edits 是空的：至少给一条改法（find/repl 或 cell/value 或 add）"
+        return "edits 是空的：至少给一条改法（find/repl、cell/value、add、del、del_row 之一）"
 
     before = f.stat().st_size
     bak = _fs._backup(f)
@@ -366,7 +512,6 @@ def doc_patch(path: str, edits, sheet: str = "") -> str:
         return body + f"\n（重开核对时出错：{type(e).__name__}: {e}，改了但没核上）"
     bad = [x for x in re_lines if x.startswith("✗")]
     okn = len(re_lines) - len(bad)
-    body += f"\n重开核对：{okn}/{len(re_lines)} 条对得上" + ("（有对不上的，见下）" if bad else "")
-    if bad:
-        body += "\n" + "\n".join("  " + x for x in bad)
+    body += f"\n重开核对：{okn}/{len(re_lines)} 条对得上" + ("（对不上的标了 ✗）" if bad else "")
+    body += "\n" + "\n".join("  " + x for x in re_lines)   # 每条都摊开：只说"N/N"等于让人信我
     return body

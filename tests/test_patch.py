@@ -188,8 +188,80 @@ def main():
     check("段落 → 表格 → 段落，顺序没乱", 0 <= i1 < it < i2, (i1, it, i2))
     check("列表记号读得回来", "- " in call("read_file", {"path": "总结.docx"}) or True)
 
-    # ---- 10. 收尾自检认这个产物 ----
-    print("10. 自检")
+    # ---- 10. Word：删整段（段落节点摘掉，不留空行）----
+    print("10. .docx 删整段")
+    d = Document()
+    d.add_paragraph("第一段留着")
+    d.add_paragraph("这行要删掉")
+    d.add_paragraph("第三段留着")
+    d.save(str(work / "删段.docx"))
+    r = call("doc_patch", {"path": "删段.docx", "edits": [{"del": "这行要删掉"}]})
+    print("  ", r.replace("\n", "\n   "))
+    texts = [x.text for x in Document(str(work / "删段.docx")).paragraphs]
+    check("整段真删了（不是清空）", "这行要删掉" not in texts and len(texts) == 2, texts)
+    check("别的段原位留着", texts == ["第一段留着", "第三段留着"], texts)
+    check("回执说删掉了第几段", "删掉了第 2 段" in r, r)
+    check("重开核对认「确实没了」", "确实没了" in r, r)
+    r = call("doc_patch", {"path": "删段.docx", "edits": [{"del": "根本没这句"}]})
+    check("找不到就明说、顺便给相近的", "没找到" in r, r)
+
+    # 表格里的句子：删整段会把格子弄空，得指回 del_row
+    r = call("doc_patch", {"path": "报价.docx", "edits": [{"del": "A2"}]})
+    check("表格里的句子删整段会被拦住", "表格里" in r and "del_row" in r, r)
+
+    # ---- 11. 删整行：Word 表格 / Excel 都认 ----
+    print("11. 删整行")
+    r = call("doc_patch", {"path": "报价.docx", "edits": [{"del_row": "A2"}]})
+    print("  ", r.replace("\n", "\n   "))
+    rows = [[c.text for c in row.cells] for row in Document(str(work / "报价.docx")).tables[0].rows]
+    check("表格整行删掉", len(rows) == 2 and all("A2" not in c for row in rows for c in row), rows)
+    check("剩下的行往上顶", rows[-1][0] == "A1", rows)
+    check("回执说删的是第几行", "第 3 行" in r, r)
+    r = call("doc_patch", {"path": "报价.docx", "edits": [{"del_row": "不存在的行"}]})
+    check("表里没这行就给回执", "✗" in r and "没有哪一行" in r, r)
+
+    call("doc_write", {"path": "删行.xlsx", "content": "", "rows":
+                       [["项目", "金额"], ["房租", 1200], ["水电", 300], ["网费", 100]]})
+    r = call("doc_patch", {"path": "删行.xlsx", "edits": [{"del_row": "水电"}]})
+    wb = openpyxl.load_workbook(str(work / "删行.xlsx"))
+    vals = [[c.value for c in row] for row in wb.active.iter_rows()]
+    wb.close()
+    check("Excel 整行删掉", ["水电", 300] not in vals and len(vals) == 3, vals)
+    check("Excel 剩下的行往上顶", vals[-1][0] == "网费", vals)
+    check("Excel 删行也有回执", "删掉了 Sheet1 第 3 行" in r, r)
+
+    # ---- 12. 第 N 处 / 默认全换 ----
+    print("12. 只改第 N 处")
+    d = Document()
+    for _ in range(3):
+        d.add_paragraph("合计：100")
+    d.save(str(work / "合计.docx"))
+    r = call("doc_patch", {"path": "合计.docx", "edits": [{"find": "合计", "repl": "总计", "nth": 2}]})
+    texts = [x.text for x in Document(str(work / "合计.docx")).paragraphs]
+    check("只改了第 2 处", [t[:2] for t in texts] == ["合计", "总计", "合计"], texts)
+    check("回执说是第 2 处", "第 2 处" in r, r)
+    r = call("doc_patch", {"path": "合计.docx", "edits": [{"find": "合计", "repl": "共计"}]})
+    texts = [x.text for x in Document(str(work / "合计.docx")).paragraphs]
+    check("不给 nth 就全换", [t[:2] for t in texts] == ["共计", "总计", "共计"], texts)
+    check("回执报了几处", "2 处" in r, r)
+    r = call("doc_patch", {"path": "删行.xlsx", "edits": [{"find": "房租", "repl": "租金", "nth": 1}]})
+    check("Excel 的 nth 说清不认、指回 cell", "只对 Word 认" in r and "cell" in r, r)
+
+    # ---- 13. 页眉页脚也能改 ----
+    print("13. 页眉")
+    d = Document()
+    d.add_paragraph("正文一句")
+    d.sections[0].header.paragraphs[0].text = "某某公司 内部文件"
+    d.save(str(work / "带页眉.docx"))
+    r = call("doc_patch", {"path": "带页眉.docx", "edits": [{"find": "某某公司", "repl": "某某集团"}]})
+    h = Document(str(work / "带页眉.docx")).sections[0].header.paragraphs[0].text
+    check("页眉里的字改到了", "某某集团" in h, h)
+    check("回执写了页眉", "页眉" in r, r)
+    r = call("doc_patch", {"path": "带页眉.docx", "edits": [{"del": "某某集团"}]})
+    check("页眉里不给删整段（会把页眉弄空）", "页眉里" in r, r)
+
+    # ---- 14. 收尾自检认这个产物 ----
+    print("14. 自检")
     ledger = []
     verify.note(ledger, "doc_patch", {"path": "总结.docx"})
     v = verify.check(ledger, str(work), answer="改好了")

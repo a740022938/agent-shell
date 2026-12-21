@@ -494,8 +494,10 @@ OpenAI 兼容接口开在某个端口上。这种「别人自己拉起的服务�
 **换格式也是它自己干**（`convert_media`）：视频抽成 mp3、视频压小、视频转 gif、音频换容器、图片转 webp 并缩到 200px——`to` 写目标后缀就行，不用它背 ffmpeg 参数。成了会报「源多大 → 多大、省了百分之几」，目标已存在自动换名，**绝不覆盖源文件**。
 
 **别人给的 Word / Excel 要改，是在原文件上改**（`doc_patch`），不是重出一份：换一段文字
-（段落里跨 run 也能换，新字沿用原来那段的字体）、填一个格子、段尾补一段，字体、表格线、
-列宽、合并单元格全留着——`doc_write` 重出等于把人家的排版推倒重来。PDF 不在其列：
+（段落里跨 run 也能换，新字沿用原来那段的字体；页眉页脚里的字也换得到）、填一个格子、
+段尾补一段、**删掉整段**（`del`，段落节点摘掉，不留空行）、**删掉整行**（`del_row`，表格行 /
+Excel 行，下面的往上顶）、**只改第 N 处**（`find` 配 `nth`），字体、表格线、列宽、
+合并单元格全留着——`doc_write` 重出等于把人家的排版推倒重来。PDF 不在其列：
 那是排版结果，改不了，得回头改源的 Word / Excel。
 真机验证 `scripts\try_patch_live.py`：一句「报价单里 120 改 150、账目表 B2 改 1500，
 都在原文件上改」，它 `list_dir → doc_patch → doc_patch`，**6/6 · 47 秒**，报价单的标题仍是
@@ -2633,7 +2635,7 @@ venv\Scripts\python.exe tests\test_backup.py       # 备份 / 回退 / 越界，
 venv\Scripts\python.exe tests\test_edit.py         # 改片段：CRLF 不改写 / 多处拒绝 / expect 护栏 / 自检核，24 项
 venv\Scripts\python.exe tests\test_office.py       # 写文档：docx 标题表格 / xlsx 数字与编号 / PDF 中文，29 项
 venv\Scripts\python.exe tests\test_zip.py          # 打包解包：相对路径 / zip-slip 挡下 / 同名跳过 / GBK 名，34 项
-venv\Scripts\python.exe tests\test_patch.py        # 改文档：跨 run 换字保粗体 / 填格子 / 前导零 / 夹心顺序，37 项
+venv\Scripts\python.exe tests\test_patch.py        # 改文档：跨 run 换字保粗体 / 填格子 / 前导零 / 夹心顺序 / 删段删行 / 第N处 / 页眉，58 项
 venv\Scripts\python.exe tests\test_av.py           # 音视频：探针字段 / 竖拍旋转 / 联系表 / 真语音转文字 / 切点落换气处，51 项
 venv\Scripts\python.exe tests\test_conv.py         # 换格式：判类挡越界 / 抽音轨 / 压小 / gif / EXIF 摆正 / 重名不覆盖，45 项
 venv\Scripts\python.exe tests\test_desk.py         # 动手即回图：真开窗真点 / 真打字读回 / 红圈像素 / 越界拒 / 按字点也回图 / 登记 62，28 项
@@ -2759,8 +2761,9 @@ venv\Scripts\python.exe scripts\stress_save_as.py          # 另存为整条链�
   让它走 `run_python`。老文件要改成 UTF-8 只能另存一份，别指望它顺手转。
 - `doc_write` 只做「文本 → 版式」这一件事：**不改已有文档的样式、图表、批注**，
   PDF 里也没有图片和公式（要图就先生成图，再用别的工具拼）。生成失败会明说缺哪个库。
-- `doc_patch` 改的只是**文字和格子**：Word 的文本框里、页眉页脚里、批注里的字扫不到，
-  跨段落的替换不做（一段一条）；Excel 走一遍 openpyxl 存回去，**这一版库会丢一部分
+- `doc_patch` 改的是**文字、格子和整段整行**：Word 的文本框里、批注里的字扫不到（页眉页脚现在扫得到），
+  跨段落的替换不做（一段一条）；`del` 只动正文（表格格里会指回 `del_row`，页眉页脚里不让删段），
+  `nth` 只对 Word 认，Excel 的 `find` 是整表逐格换；Excel 走一遍 openpyxl 存回去，**这一版库会丢一部分
   手画的图表/图片**，纯数据表最稳（要保图表就用 Excel 自己改）。
 - `read_file` 读 Word 已经**保序**（段落、表格按正文里的真实顺序出，表格不会被挪到文末），
   但**页眉页脚、脚注、批注不进来**；扫描版 PDF 靠本机 OCR，错字难免，回执会标「OCR 识别」。
