@@ -244,6 +244,29 @@ def main() -> int:
     txt = net_tool.http_request(url=f"{base}/bin")
     ok("二进制" in txt and "save_to" in txt, "二进制会提示怎么存")
 
+    # ---------------------------------------------------------- 9b. 自动带 key
+    print("\n[9b] 命中已登记服务自动带 key")
+    from core import config
+    real_load = config.load
+    config.load = lambda: {"providers": {
+        "loc": {"base_url": "http://127.0.0.1:8080/v1", "api_key": "sk-test-123"},
+        "nokey": {"base_url": "http://127.0.0.1:9090/v1", "api_key": ""},
+    }}
+    try:
+        h = net_tool._auth_headers("http://127.0.0.1:8080/v1/models", None)
+        ok(h.get("Authorization") == "Bearer sk-test-123", "命中登记地址带上对应 key")
+        h = net_tool._auth_headers("http://127.0.0.1:8080/v1", None)
+        ok(h.get("Authorization") == "Bearer sk-test-123", "地址正好等于 base_url 也带")
+        h = net_tool._auth_headers("http://evil.example.com/v1/models", None)
+        ok("Authorization" not in h, "没登记的外网地址不带 key（不外泄）")
+        h = net_tool._auth_headers("http://127.0.0.1:9090/v1/x", None)
+        ok("Authorization" not in h, "provider 没存 key 不带空 Bearer")
+        h = net_tool._auth_headers("http://127.0.0.1:8080/v1/x",
+                                   {"Authorization": "Bearer manual"})
+        ok(h["Authorization"] == "Bearer manual", "显式传的 Authorization 不被覆盖")
+    finally:
+        config.load = real_load
+
     srv.shutdown()
     print(f"\n{'=' * 46}\n  PASS {PASS}   FAIL {FAIL}\n{'=' * 46}")
     registry.configure({"work_dir": str(old)})

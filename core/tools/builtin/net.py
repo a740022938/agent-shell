@@ -19,11 +19,39 @@ def _kb(n: int) -> str:
     return f"{n / 1024 / 1024:.1f} MB"
 
 
+def _auth_headers(url: str, headers: dict | None) -> dict:
+    """命中已登记服务商的地址时，自动带上它存的 key；显式传了 Authorization 不覆盖。
+
+    之前踩过：打本机 8080 先吃 401 missing key，模型只能翻配置文件自己找 key。
+    只对配置里登记过的 base_url 前缀生效，不会把本地 key 带到没登记的外网地址。
+    """
+    h = dict(headers or {})
+    if any(k.lower() == "authorization" for k in h):
+        return h
+    try:
+        from ... import config
+        cfg = config.load()
+    except Exception:                                # noqa: BLE001
+        return h
+    target = str(url or "").strip().rstrip("/")
+    for p in (cfg.get("providers") or {}).values():
+        p = p or {}
+        base = str(p.get("base_url") or "").strip().rstrip("/")
+        key = str(p.get("api_key") or "")
+        if not base or not key:
+            continue
+        if target == base or target.startswith(base + "/"):
+            h["Authorization"] = f"Bearer {key}"
+            break
+    return h
+
+
 @tool(
     "http_request",
     "往一个网址发一次 HTTP 请求，把答复带回来。用来调本机服务（ComfyUI 8188、llama.cpp 8686 这类）、"
     "调公开 API、往自建服务提交数据。支持 GET / POST / PUT / PATCH / DELETE。"
     "只查数据用 GET；发数据用 json_body（自动带 application/json）。"
+    "打配置里已登记的服务会自动带上存好的 key，不用自己翻文件找；"
     "回来的图片会直接存成附件给你看，别的二进制要给 save_to 才存得下来。",
     {
         "type": "object",
@@ -59,7 +87,8 @@ def _kb(n: int) -> str:
 def http_request(url: str, method: str = "GET", headers=None, params=None,
                  json_body=None, form=None, data: str = "", timeout: float = 30,
                  save_to: str = "", allow_insecure: bool = False) -> str:
-    r = net.request(url=url, method=method, headers=headers, params=params,
+    r = net.request(url=url, method=method, headers=_auth_headers(url, headers),
+                    params=params,
                     json_body=json_body, form=form, data=(data or None),
                     timeout=timeout, save_to=save_to,
                     allow_insecure=bool(allow_insecure))

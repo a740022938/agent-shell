@@ -28,7 +28,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from core import artifacts, config, store                      # noqa: E402
-from core.agent import SYSTEM_CHAT_TMPL, SYSTEM_TMPL           # noqa: E402
+from core.agent import SYSTEM_CHAT_TMPL, SYSTEM_TMPL, _local_identity  # noqa: E402
 from core.session import Session                               # noqa: E402
 
 PASS = FAIL = 0
@@ -106,10 +106,15 @@ if cfg is None:                       # 临时 data 会把默认额外目录也�
 roots = [Path(x) for x in (cfg.get("extra_roots") or [])]
 ok(any(p.name == "artifacts" and p.parent.name == "data" for p in roots),
    f"data\\artifacts 进了额外目录名单，实际 {[p.name for p in roots]}")
+ident = _local_identity()
 text = SYSTEM_TMPL.format(work_dir="W", max_steps=8, art_dir="A\\art", access="完全",
-                          access_hint="", memory="", pending="")
+                          access_hint="", memory="", pending="",
+                          host=ident["host"], user=ident["user"],
+                          home=ident["home"], os=ident["os"])
 ok("这次会话的产物目录：A\\art" in text, "模板里带上了产物目录这一行")
 ok("删掉这个会话" in text, "顺手说清了「删会话会连文件一起删」")
+ok(ident["user"] in text and ident["home"] in text and "当前用户" in text,
+   "模板带上了真实主机名 / 用户 / 用户目录，拼路径不用猜")
 SYSTEM_CHAT_TMPL.format(work_dir="W", max_steps=8, art_dir="A", access="完全",
                         access_hint="", memory="", pending="")     # 多传不多传都不许炸
 ok(True, "不支持工具的模型那套模板照样能填")

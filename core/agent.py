@@ -8,10 +8,15 @@
     提问   _ask_user()  模型主动把选项摆给用户（ask_user 工具）
 两者都让执行线程挂起，界面回话后唤醒。超时一律按保守处理。
 """
+import getpass
 import json
+import os
 import re
+import socket
+import sys
 import threading
 import time
+from pathlib import Path
 
 from . import (artifacts, attach, config, context, events, handoff, journal, memory,
                ocr, store, toolnames, tools, verify, watchdog)
@@ -19,6 +24,22 @@ from .client import LLMClient
 from .logging import log
 from .session import Session
 from .tools import registry as treg
+
+
+def _local_identity() -> dict:
+    """本机身份：模型拼本机路径时照这个来，别把用户名 / 目录脑补错。
+
+    之前踩过：图里是 ``C:\\Users\\卷王\\...``，模型脑补成 1992，而系统提示没给
+    真实用户目录兜底，于是一路猜路径。这里把真名实目录直接喂给它。
+    """
+    home = os.environ.get("USERPROFILE") or str(Path.home())
+    return {
+        "host": os.environ.get("COMPUTERNAME") or socket.gethostname(),
+        "user": os.environ.get("USERNAME") or getpass.getuser(),
+        "home": home,
+        "os": "Windows" if sys.platform.startswith("win") else sys.platform,
+    }
+
 
 SYSTEM_TMPL = """你是一个运行在用户本机的桌面 Agent，靠工具真正把事做成，而不是描述怎么做。
 
@@ -70,6 +91,9 @@ SYSTEM_TMPL = """你是一个运行在用户本机的桌面 Agent，靠工具真
    如果下面没给索引（说明这一档关了自动带），直接 find_sessions 翻，别问用户要工具。
 
 当前访问权限：{access}（{access_hint}）。权限不够时直接说明需要什么权限，不要假装做到。
+
+本机：{os} · 主机名 {host} · 当前用户 {user} · 用户目录 {home}
+   拼本机路径时用户名和目录照这一行写，不要猜；截图 / 文档里的用户名对不上时以这里为准。
 
 工作目录：{work_dir}
 这次会话的产物目录：{art_dir}
@@ -424,11 +448,14 @@ class Agent:
             return "\n".join(lines)
 
         def system_now() -> dict:
+            ident = _local_identity()
             text = (SYSTEM_TMPL if self.has_tools else SYSTEM_CHAT_TMPL).format(
                 work_dir=tools.WORK_DIR, max_steps=max_steps,
                 art_dir=artifacts.dir_of(self.session.id),
                 access=treg.ACCESS_LABELS.get(lvl, lvl),
                 access_hint=treg.ACCESS_HINTS.get(lvl, ""),
+                host=ident["host"], user=ident["user"], home=ident["home"],
+                os=ident["os"],
                 memory=mem_txt,
                 pending=pending_text() if self.has_tools else "")
             # Qwen3 系默认先写一大段推理再动手，每一步都要多等好几秒。
