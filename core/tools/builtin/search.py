@@ -128,6 +128,7 @@ def _collect(root: Path, globs: list, depth: int):
     },
     group="fs",
     mode="read",
+    par=True,
 )
 def grep(pattern: str, path: str = ".", glob: str = "", regex: bool = False,
          case: bool = False, context: int = 0, max: int = 40,

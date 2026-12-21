@@ -44,6 +44,7 @@ def remember(text: str, section: str = "其它") -> str:
     },
     group="memory",
     mode="read",
+    par=True,
 )
 def recall(query: str = "", section: str = "") -> str:
     return mem.recall(query, section)

@@ -21,6 +21,7 @@ from ..registry import resolve, tool
         "required": ["path"],
     },
     group="fs",
+    par=True,
 )
 def lnk_target(path: str) -> str:
     p = resolve(path)

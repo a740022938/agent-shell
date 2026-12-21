@@ -95,6 +95,11 @@ def my_tool(path: str) -> str:
 
 不用改框架，重启生效。模板见 `tools\_example.py`。
 
+**纯读的工具加一行 `par=True`**（`@tool(..., par=True)`），模型一次发好几个时就能并发跑。
+只在「不写盘、不碰界面、不挂起等人、不读全局可变状态」时才加——`ask_user` / `update_plan` /
+`remember` 这几个写着只读档，但一个等人、一个改面板、一个写记忆文件，并发就串味了。
+拿不准就默认不加，串行一定不错。
+
 ## 模型服务商
 
 `config\config.json` 的 `provider` 指定当前用哪家，`providers` 下每家一套参数。
@@ -456,6 +461,14 @@ OpenAI 兼容接口开在某个端口上。这种「别人自己拉起的服务�
 | `ui_read` | ui | 只读 | 读窗口的控件名，核对操作生效没有 |
 | `ui_type` | ui | 执行 | 往输入框填字，不用点、不用敲键盘；给空串就是清空 |
 | `ui_value` | ui | 只读 | 读输入框里现在写着什么 |
+
+**这里头有些「只读」能并发**：`read_file` / `list_dir` / `find_files` / `grep` /
+`count_lines` / `system_report` / `lnk_target` / `web_search` / `fetch_page` /
+`recall` / `find_sessions` / `read_session` 这 12 个标了 `par=True`（纯读、不碰界面、
+不写共享状态）。模型在同一条回复里一次发好几个，它们就同时跑，结果仍按它写的顺序
+回灌；写类、执行类、要审批的一律排队——并发写同一个文件不是省时间，是造事故。
+实测（strata · `qwen4-35b-a3b-balanced`）：一句「分别读这三个文件」，它一条消息就发了
+3 个 `read_file`，18 秒答完；分三轮发的老路，光模型往返就得多两趟。
 
 ## 让它动手：看屏幕、动鼠标、敲键盘
 
@@ -2435,7 +2448,7 @@ csv 里 2026-12 的金额答对：是　页面认到上传的文件名：是
 整个本地组一条命令跑完（**不碰云端、不花一分钱**）：
 
 ```
-pwsh -File tests\regress.ps1            # 88 个脚本，约 140 秒，末行给"全绿"
+pwsh -File tests\regress.ps1            # 91 个脚本，约 140 秒，末行给"全绿"
 pwsh -File tests\regress.ps1 -Only resume,verify   # 只跑指定的几个
 pwsh -File tests\regress.ps1 -Cloud    # 连 *_deepseek* / *_restore_live 一起跑（会烧线上余额，想清楚再敲）
 pwsh -File tests\regress.ps1 -Smoke    # 跑完再补一刀「真机冒烟」：真窗口 + 真模型，只看退出码
@@ -2496,6 +2509,7 @@ venv\Scripts\python.exe tests\test_no_think.py     # 思考软开关：默认不
 venv\Scripts\python.exe tests\test_engine.py       # 端点抽象：分组 / 探活四态 / 启停口子必须已拆，27 项
 venv\Scripts\python.exe tests\test_launchers.py    # 本机启动器：清单去重 / 四种后缀各走对路 / 拿不回句柄 / 探活四态 / 等就绪 / 切过去，84 项
 venv\Scripts\python.exe tests\test_handoff.py      # 撞墙换手：认错 / 不乱认 / 计数升级 / 成功清账，28 项
+venv\Scripts\python.exe tests\test_parallel.py     # 并发只读：谁可并发 / 切批顺序 / 真叠起来 / 一条炸了不带下水，44 项
 venv\Scripts\python.exe tests\test_verify.py       # 收尾自检：核对与误判 / 空账本不吹牛 / 叫回来补，34 项
 venv\Scripts\python.exe tests\test_notes.py        # 自检留痕：note 存读 / 不回灌 / 历史重绘 / 贴底，25 项
 venv\Scripts\python.exe tests\test_resume.py       # 断点续跑：账存读销 / 七种作废判定 / 断电不重放 / 接上再崩 / 上限，29 项
@@ -2528,6 +2542,7 @@ venv\Scripts\python.exe scripts\try_extra_roots.py         # 真机看桌面：�
 venv\Scripts\python.exe scripts\try_shell.py               # 真机常驻 shell：cd / 变量留着、中文不乱、超时自愈、多行能跑，14 项
 venv\Scripts\python.exe scripts\try_shell_live.py          # 真模型自己跑两步：切目录 → 不切就说出现在在哪，2 项（13 秒）
 venv\Scripts\python.exe scripts\try_files_live.py          # 真模型串三件：找文件 → 读 Word 报标题 → 跑 Python 算 5050，5 项（22 秒）
+venv\Scripts\python.exe scripts\try_parallel_live.py       # 真模型肯不肯一次发多个读活：一句话读三个文件，看它切几批，3 项（约 18 秒）
 venv\Scripts\python.exe scripts\try_ocr_live.py            # 真模型读扫描件 + 截图：批次号 / 一句原话，4 项（20 秒）
 venv\Scripts\python.exe scripts\try_ocr_blind.py           # 纯文本模型 DeepSeek 读贴的截图，靠本机 OCR，3 项（2 秒）
 venv\Scripts\python.exe scripts\try_uia_fg.py              # 程序化点击会不会抢前台：拿 GetForegroundWindow 逐次对账，5 轮
@@ -2548,7 +2563,11 @@ venv\Scripts\python.exe scripts\stress_save_as.py          # 另存为整条链�
 - `update_plan` 的长计划在展开的入参里会占一大块（收着的时候仍是一行，不影响扫）。
 - 一次只开一个会话视图，没有标签页。
 - 流式时每条回复重绘自己（不是整篇），但单条超长回复（几千行）仍会有点顿。
-- 串行工具调用，没有并行。
+- **一条消息里的多个只读调用才会并发**（最多 4 个），写类、执行类、要审批的一律一件一件来。
+  并发只对「真的没依赖」的一半有效：模型一次只发一个读活时，它跟以前一样慢——
+  省的是步数，不是单步的时间。
+- 并发读文件时**认字仍是串行的**（OCR 一次只许跑一个）：几个线程同时叫 WinRT，
+  两个引擎抢同一个 COM 单元会报错甚至卡死。认字是几百毫秒的本地活，串起来不亏。
 - Token 只统计主流协议返回的 `usage`，本地老版本 server 可能不给。
 - 思考模式下模型会把推理也算进输出 token，同样的问题花得更多。
 - MCP 只支持 stdio 传输；有些 server 只给 HTTP 的（Streamable HTTP），现在接不上。

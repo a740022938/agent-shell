@@ -122,11 +122,18 @@ def status() -> str:
 
 # ---------------------------------------------------------------- 异步桥
 
+# 认字串行用的锁：并发读文件时一张图一把，别让两个 WinRT 引擎抢同一个 COM 单元
+_RUN_LOCK = threading.Lock()
+
 def _in_new_loop(coro):
     """WinRT 是异步 API，而 Qt 主线程里可能已有事件循环。
 
     所以固定「丢进一个临时线程、开一个自己的 loop」跑完再回收——
     既不会撞上已有的 loop，也不会把界面线程堵在别处。
+
+    **认字一次只许跑一个**：并发读文件时（一条消息里同时读几张图）这里会被
+    几个线程同时喊到，两个 WinRT 引擎抢同一个 COM 单元，轻则报错重则卡死。
+    认字本来就是几百毫秒的本地 CPU 活，串起来不吃亏。
     """
     box: dict = {}
 
@@ -143,9 +150,10 @@ def _in_new_loop(coro):
             except Exception:                    # noqa: BLE001
                 pass
 
-    t = threading.Thread(target=worker, name="ocr-loop", daemon=True)
-    t.start()
-    t.join()
+    with _RUN_LOCK:
+        t = threading.Thread(target=worker, name="ocr-loop", daemon=True)
+        t.start()
+        t.join()
     if "error" in box:
         raise box["error"]
     return box.get("value")

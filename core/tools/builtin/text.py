@@ -11,6 +11,7 @@ from ..registry import resolve, tool
         "required": ["path"],
     },
     group="text",
+    par=True,
 )
 def count_lines(path: str) -> str:
     f = resolve(path)

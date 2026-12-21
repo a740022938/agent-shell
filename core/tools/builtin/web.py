@@ -81,6 +81,7 @@ def _clip(s: str, n: int = SNIP) -> str:
     },
     group="web",
     mode="read",
+    par=True,
 )
 def web_search(query: str, count: int = DEFAULT_COUNT,
                time_range: str = None, language: str = None) -> str:
@@ -369,6 +370,7 @@ def _pick(body: str, query: str, limit: int) -> tuple:
     },
     group="web",
     mode="read",
+    par=True,
 )
 def fetch_page(url: str, max_chars: int = FETCH_CHARS, offset: int = 0,
                query: str = "") -> str:

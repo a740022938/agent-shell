@@ -279,6 +279,7 @@ def _fmt_net(nets, detail: bool) -> list:
         },
     },
     group="system",
+    par=True,
 )
 def system_report(detail: bool = False) -> str:
     if not sys.platform.startswith("win"):

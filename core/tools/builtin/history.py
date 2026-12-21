@@ -42,6 +42,7 @@ def _when(ts: float) -> str:
     },
     group="memory",
     mode="read",
+    par=True,
 )
 def find_sessions(query: str = "", limit: int = 6) -> str:
     q = (query or "").strip()
@@ -103,6 +104,7 @@ def find_sessions(query: str = "", limit: int = 6) -> str:
     },
     group="memory",
     mode="read",
+    par=True,
 )
 def read_session(session_id: str = "", last: int = 10) -> str:
     sid = store.safe_id(session_id)

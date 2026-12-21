@@ -53,7 +53,8 @@ ACCESS_HINTS = {
 
 class Tool:
     def __init__(self, name, description, parameters, func,
-                 danger=False, group="general", mode="read", meta=None):
+                 danger=False, group="general", mode="read", meta=None,
+                 par=False):
         self.name = name
         self.description = description
         self.parameters = parameters
@@ -62,6 +63,11 @@ class Tool:
         self.mode = "exec" if danger else mode      # read / write / exec
         self.group = group          # 界面分组用：fs / shell / image / media / mcp:<名字>
         self.meta = meta or {}      # 远端工具记着它本来的名字，报错时要还原
+        # 并发安全：true 表示这个工具是纯读、不碰界面、不写共享状态，
+        # 模型一次发好几个时可以并发跑（见 core.agent.MAX_PAR）。
+        # mode=read 本身不够——ask_user / update_plan / remember 也是 read 档，
+        # 但一个要挂起等人、一个改面板、一个写记忆文件，并发跑就串味了。
+        self.par = bool(par)
 
     def schema(self) -> dict:
         return {
@@ -85,11 +91,12 @@ class Tool:
 
 
 def tool(name, description, parameters, danger=False, group="general",
-         mode="read"):
+         mode="read", par=False):
     def deco(fn):
         if name in REGISTRY:
             raise ValueError(f"工具名重复：{name}")
-        REGISTRY[name] = Tool(name, description, parameters, fn, danger, group, mode)
+        REGISTRY[name] = Tool(name, description, parameters, fn, danger, group,
+                              mode, par=par)
         return fn
 
     return deco

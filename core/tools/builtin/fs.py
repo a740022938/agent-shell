@@ -69,6 +69,7 @@ def _backup(path: Path) -> str | None:
         },
     },
     group="fs",
+    par=True,
 )
 def list_dir(path: str = ".", limit: int = 100) -> str:
     d = resolve(path)
@@ -112,6 +113,7 @@ NOISE_DIRS = {".git", ".svn", ".hg", "__pycache__", "node_modules", ".venv", "ve
         },
     },
     group="fs",
+    par=True,
 )
 def find_files(path: str = ".", pattern: str = "*", ext: str = "",
                max: int = 40, depth: int = 8) -> str:
@@ -192,6 +194,7 @@ def _match(name: str, pattern: str) -> bool:
         "required": ["path"],
     },
     group="fs",
+    par=True,
 )
 def read_file(path: str, max_chars: int = 8000, offset: int = 0, pages: str = "") -> str:
     f = resolve(path)

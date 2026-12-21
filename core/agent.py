@@ -8,6 +8,7 @@
     提问   _ask_user()  模型主动把选项摆给用户（ask_user 工具）
 两者都让执行线程挂起，界面回话后唤醒。超时一律按保守处理。
 """
+import concurrent.futures
 import getpass
 import json
 import os
@@ -101,6 +102,12 @@ SYSTEM_TMPL = """你是一个运行在用户本机的桌面 Agent，靠工具真
     引擎目录里，别的旧目录翻不到新信息。
 15. 密钥、口令、token 不要全串复述到回答里：只说「已配置」或留后几位，完整串留在配置里，
     不往聊天记录里写。
+16. 互不相干的只读活一次发出来：要读好几个文件、看几处目录、找几个名字、搜几个词，
+    就在同一条回复里一次发多个调用（read_file / list_dir / find_files / grep /
+    count_lines / system_report / web_search / fetch_page / recall），系统会并发跑，
+    省掉的是模型来回好几轮的时间——这是本地慢模型最值钱的省法。
+    有依赖的（下一步要看上一步结果）必须分开写；写类和执行类一律一次一个；
+    同一批里不要重复读同一个文件。
 
 当前访问权限：{access}（{access_hint}）。权限不够时直接说明需要什么权限，不要假装做到。
 
@@ -315,6 +322,9 @@ class Agent:
         # 收尾自检：这轮落了盘的东西 + 已经被叫回来补过几次
         self._artifacts = []
         self._verifies = 0
+        # 并发跑只读工具时护住的那把锁：撞墙账、看门狗、产物账、界面底账都在
+        # 多个线程里动。用 RLock 是因为 _ui_tool 会在已经被护住的段里再拿一次。
+        self._lock = threading.RLock()
         self._pname = self._ratio_key()          # "服务商/模型"，比例按它存
         self._pname_raw = config.active(cfg)["name"]
         self.caps = config.model_caps(cfg)
@@ -660,22 +670,25 @@ class Agent:
                      "tool_calls": calls}
                 )
 
-                for c in calls:
+                for group in self._batches(calls):
                     if self._stop:
                         self._finish("已停止")
                         return
-                    out, imgs = self._exec_one(c, messages)
-                    turn.append(
-                        {"role": "tool", "tool_call_id": c["id"], "content": out}
-                    )
-                    if imgs:
-                        # 不看图的模型（本地纯文本档）绝对不能塞多模态消息：
-                        # llama.cpp 会直接 500「image input is not supported」，
-                        # 整轮断在截屏这一步。改走本机 OCR，把图里的字给它。
-                        turn.append(self._image_turn(imgs, step) if self.can_see
-                                    else self._img_note(imgs, step))
-                    # 每跑完一个工具就记一笔：正好在这儿被拔电，回来还能接着走
-                    self._save(step, max_steps, turn)
+                    for c, out, imgs in self._run_group(group, messages):
+                        turn.append(
+                            {"role": "tool", "tool_call_id": c["id"], "content": out}
+                        )
+                        if imgs:
+                            # 不看图的模型（本地纯文本档）绝对不能塞多模态消息：
+                            # llama.cpp 会直接 500「image input is not supported」，
+                            # 整轮断在截屏这一步。改走本机 OCR，把图里的字给它。
+                            turn.append(self._image_turn(imgs, step) if self.can_see
+                                        else self._img_note(imgs, step))
+                        # 每跑完一个工具就记一笔：正好在这儿被拔电，回来还能接着走
+                        self._save(step, max_steps, turn)
+                    if self._stop:
+                        self._finish("已停止")
+                        return
 
                 # 这一批工具跑完才停：tool_calls 必须配齐 tool 消息，
                 # 半路跳出会在会话里留一个"问了没答"的洞，续跑就接不上。
@@ -733,6 +746,90 @@ class Agent:
         if text:
             log(f"进度 {name}: {text}")
 
+    # 一条消息里最多同时跑几个只读工具。读文件基本是 I/O 等待，开四个已经
+    # 把「翻十个文件」从十步压成三步；再往上加，收益全花在线程和磁盘抖上。
+    MAX_PAR = 4
+
+    @property
+    def _guard(self):
+        """并发跑只读工具时要护住的那把锁（撞墙账、看门狗、产物账、界面底账）。
+
+        测试里拿 __new__ 造的壳没走过 __init__，所以现取现建，
+        不去改每个测试——和 _dog 那里同一套写法。
+        """
+        lk = self.__dict__.get("_lock")
+        if lk is None:
+            lk = threading.RLock()
+            self.__dict__["_lock"] = lk
+        return lk
+
+    def _par_ok(self, call: dict) -> bool:
+        """这一个调用能不能跟同一条消息里的别的调用并发跑。
+
+        四条全满足才放行：工具自己声明了 par、当前权限下真能跑、
+        不需要人工审批、确实是只读档。写类和 exec 一律排队——
+        并发写同一个文件、并发敲键盘不是省时间，是造事故。
+        """
+        t = treg.REGISTRY.get(call["function"]["name"])
+        if t is None or not t.par or t.mode != "read":
+            return False
+        if t.blocked_reason():        # 禁用 / 权限不够：交回单跑那条路原样报错
+            return False
+        return not self._need_confirm(t.name)
+
+    def _batches(self, calls: list):
+        """把这一条消息里的调用切批：相邻的只读调用归一批，其余一个一批。
+
+        为什么按相邻切、不整体重排：模型写的顺序就是它心里的顺序。
+        把后面的只读活提到前面的写操作之前跑，等于替它改了执行顺序——
+        而它排顺序的依据（"先备份再改"这类）恰恰不在我们这边。
+        """
+        buf = []
+        for c in calls:
+            if self._par_ok(c):
+                buf.append(c)
+                if len(buf) >= self.MAX_PAR:
+                    yield buf
+                    buf = []
+                continue
+            if buf:
+                yield buf
+                buf = []
+            yield [c]
+        if buf:
+            yield buf
+
+    def _run_group(self, group: list, messages: list) -> list:
+        """跑一批工具，返回 [(call, 回灌文本, 图片 id)]，顺序照模型给的。
+
+        一件就单跑（和以前一模一样）；多件只读就并发，但结果按原顺序排回来，
+        回灌给模型的 tool 消息因此永远对得上它自己写的 tool_call_id。
+        """
+        if len(group) < 2:
+            c = group[0]
+            out, imgs = self._exec_one(c, messages)
+            return [(c, out, imgs)]
+
+        names = "、".join(c["function"]["name"] for c in group)
+        log(f"并发跑 {len(group)} 个只读工具：{names}")
+        self.emit({"type": events.STATUS,
+                   "text": f"{len(group)} 个只读调用并发跑：{names}"})
+        got = [None] * len(group)
+        with concurrent.futures.ThreadPoolExecutor(
+                max_workers=min(len(group), self.MAX_PAR),
+                thread_name_prefix="par") as pool:
+            jobs = {pool.submit(self._exec_one, c, messages): i
+                    for i, c in enumerate(group)}
+            for job in concurrent.futures.as_completed(jobs):
+                i = jobs[job]
+                try:
+                    got[i] = (group[i],) + tuple(job.result())
+                except Exception as e:      # noqa: BLE001
+                    # 单条炸了不许把整批带下水：照样回一条错误给它，其余照收
+                    log(f"并发组里一条炸了：{group[i]['function']['name']} {e}")
+                    got[i] = (group[i], f"{type(e).__name__}: {e}", [])
+        return got
+
     def _exec_one(self, call: dict, messages: list) -> tuple:
         """执行一个工具调用，返回 (回灌给模型的文本, 要给它看的图片附件 id)。"""
         name = call["function"]["name"]
@@ -758,7 +855,9 @@ class Agent:
         dog = getattr(self, "_dog", None)
         if dog is None:                  # 测试壳用 __new__ 造的，没走过 __init__
             dog = self._dog = watchdog.Watchdog()
-        gate = dog.allow(name)
+        gate = None
+        with self._guard:                # 并发跑时多个线程同时到达这儿
+            gate = dog.allow(name)
         if not gate["ok"]:
             out = gate["why"]
             log(f"看门狗拦截 {name}：本轮已失败 {gate['n']} 次")
@@ -768,8 +867,9 @@ class Agent:
             self._ui_tool(name, args, False, 0.0)
             # 拦到第二次就别再喂步数了：这条道它转不出来，收工把话说清楚
             if gate.get("hard") and not self._wall:
-                self._wall = {"name": name, "args": _ui_args(args),
-                              "out": out[:400], "n": gate["n"], "src": "dog"}
+                with self._guard:
+                    self._wall = {"name": name, "args": _ui_args(args),
+                                  "out": out[:400], "n": gate["n"], "src": "dog"}
                 log(f"看门狗硬停：{name} 已被拦 {self._dog.blocks} 次")
             return out, []
 
@@ -792,23 +892,26 @@ class Agent:
             out = f"{type(e).__name__}: {e}"
             ok = False
         elapsed = time.time() - t0
-        self._dog.feed(name, ok)             # 成功清零，失败加一（参数不参与）
+        with self._guard:                    # 成功清零，失败加一（参数不参与）
+            self._dog.feed(name, ok)
 
         if ok:
             out = self._unwrap_plan(out)
-            self._fails.pop(self._call_key(name, args), None)   # 通了，账清掉
-            verify.note(self._artifacts, name, args)            # 记下产物，收尾时核
-            self._emit_artifact(name, args)                     # 界面上出一张能点的卡
-            # 工具自己在回执里报的产物（配音/音乐/视频超分这些，文件名它自己定）。
-            # 标记行不能回灌给模型——那是给界面的，留在正文里只是噪音。
-            self._emit_marked(out)
+            with self._guard:                # 产物账、界面卡都要一起改
+                self._fails.pop(self._call_key(name, args), None)   # 通了，账清掉
+                verify.note(self._artifacts, name, args)            # 记下产物，收尾时核
+                self._emit_artifact(name, args)                     # 界面上出一张能点的卡
+                # 工具自己在回执里报的产物（配音/音乐/视频超分这些，文件名它自己定）。
+                # 标记行不能回灌给模型——那是给界面的，留在正文里只是噪音。
+                self._emit_marked(out)
             out = artifacts.strip(out)
         else:
             # 错误现场贴一句"该换哪只手"：小模型的注意力全在这一条结果上，
             # 比在 system 里写十条规则都管用（见 core/handoff.py）
             k = self._call_key(name, args)
-            self._fails[k] = self._fails.get(k, 0) + 1
-            n = self._fails[k]
+            with self._guard:
+                self._fails[k] = self._fails.get(k, 0) + 1
+                n = self._fails[k]
             tip = handoff.hint(out, n)
             if tip:
                 out = f"{out}\n\n{tip}"
@@ -817,8 +920,9 @@ class Agent:
             # 到这一步它已经不是"没看见建议"，是这条道它自己转不出来——
             # 再喂十步也是原地烧钱。先把墙记下，等这一批工具配齐了再停。
             if n >= handoff.HARD_AT and not self._wall:
-                self._wall = {"name": name, "args": _ui_args(args),
-                              "out": (out or "")[:400], "n": n}
+                with self._guard:
+                    self._wall = {"name": name, "args": _ui_args(args),
+                                  "out": (out or "")[:400], "n": n}
                 log(f"撞墙硬停：{name} 连续 {n} 次同一错")
 
         imgs = ATTACH_RE.findall(out or "")
@@ -849,11 +953,12 @@ class Agent:
             return
         secs = round(float(elapsed or 0.0), 2)
         now = time.time()
-        steps.append({"name": name, "args": _ui_args(args),
-                      "ok": bool(ok), "secs": secs})
-        if not self._ui_t0:
-            self._ui_t0 = now - secs
-        self._ui_t1 = max(self._ui_t1, now)
+        with self._guard:            # 并发跑时这一笔可能同时来，别把起止时间算串
+            steps.append({"name": name, "args": _ui_args(args),
+                          "ok": bool(ok), "secs": secs})
+            if not getattr(self, "_ui_t0", 0.0):
+                self._ui_t0 = now - secs
+            self._ui_t1 = max(getattr(self, "_ui_t1", 0.0), now)
 
     def _ui_brief_data(self):
         """打包给 session.add_assistant。没调过工具也没计过账也没出产物就返回 None。"""
