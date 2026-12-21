@@ -2634,7 +2634,7 @@ venv\Scripts\python.exe tests\test_edit.py         # 改片段：CRLF 不改写 
 venv\Scripts\python.exe tests\test_office.py       # 写文档：docx 标题表格 / xlsx 数字与编号 / PDF 中文，29 项
 venv\Scripts\python.exe tests\test_zip.py          # 打包解包：相对路径 / zip-slip 挡下 / 同名跳过 / GBK 名，34 项
 venv\Scripts\python.exe tests\test_patch.py        # 改文档：跨 run 换字保粗体 / 填格子 / 前导零 / 夹心顺序，37 项
-venv\Scripts\python.exe tests\test_av.py           # 音视频：探针字段 / 抽帧不贴边 / 真语音转文字 / 纯音乐不瞎编，35 项
+venv\Scripts\python.exe tests\test_av.py           # 音视频：探针字段 / 竖拍旋转 / 联系表 / 真语音转文字 / 切点落换气处，51 项
 venv\Scripts\python.exe tests\test_conv.py         # 换格式：判类挡越界 / 抽音轨 / 压小 / gif / EXIF 摆正 / 重名不覆盖，45 项
 venv\Scripts\python.exe tests\test_desk.py         # 动手即回图：真开窗真点 / 真打字读回 / 红圈像素 / 越界拒 / 按字点也回图 / 登记 62，28 项
 venv\Scripts\python.exe tests\test_nudge.py        # 劝退手：连看提醒不刷屏 / 满 4 刀硬拦 / 原样重来 / 结果一字不差 / 滚屏豁免 / 报错不抢活，29 项
@@ -2768,8 +2768,15 @@ venv\Scripts\python.exe scripts\stress_save_as.py          # 另存为整条链�
 - `zip_extract` 只认 zip：rar / 7z 会明说解不了；**不处理密码包和分卷包**，
   加密条目会被当成坏条目跳过。
 - 视频 / 音频的活儿**全靠 ffmpeg**：本机 `C:\Users\卷王\FreeDL\tools\ffmpeg\bin` 那套，找不到就明说「没装 ffmpeg」，不会自己下载。
-- `video_frames` 抽的是**静帧**：一帧一秒地摆在那儿，它看得见第 3 秒的画面、看不见「3 秒到 4 秒之间怎么动」；要判断动作连续性，抽密一点（`n` 调大）或者问它具体的时刻。
-- `audio_text` 一次最多听 **10 分钟**（`AUDIO_LIMIT=600`），更长的先切；转写**断句按 25 秒切**，跨越切点的半句话会各认一半。纯音乐段会被挡掉（事件不是 Speech 且只憋出两三个字，判为幻觉）。
+- `video_frames` 抽的是**静帧**：一帧一秒地摆在那儿，它看得见第 3 秒的画面、看不见「3 秒到 4 秒之间怎么动」。
+  所以除了单帧，还会**多附一张并排的联系表**（格子上印序号和时间）——变化看那一张就够，不用模型自己在脑子里排顺序；
+  只想细看某一帧的细节，传 `sheet=false` 就别拼了。真要判断动作连续性，还是抽密一点（`n` 调大）。
+- `audio_text` 一次最多听 **10 分钟**（`AUDIO_LIMIT=600`），更长的先切；分段上限仍是 25 秒（SenseVoice 吃不了太长），
+  但**切点会往前找 3 秒内的换气空隙**，不再一刀切在字中间。真有连着说不带停的地方，还是硬切——
+  回执会明说「有 N 处硬切，那附近可能缺字」，并让你给 `start`/`end` 单独转那一段。
+  纯音乐段会被挡掉（事件不是 Speech 且只憋出两三个字，判为幻觉）。
+- **竖拍的视频**（手机竖着录、带 90° 显示矩阵那种）：`media_probe` 按**转正后**的尺寸报，并说明原始存的是多少；
+  抽帧 ffmpeg 会自动摆正，缩图也按长边算，所以竖着进来的还是竖着出去。
 - 识图是**引擎**的本事，不是壳的：`qwen4-35b-a3b-balanced` 认得出画面里的颜色和数字，换成纯文本模型就只能拿到一句「这儿有张图」。
 - ASR 模型在 `D:\AI-Models\asr\sensevoice\`（`model.int8.onnx` 228MB + `tokens.txt`），不在仓库里；换机器要么带上它，要么设 `SHERPA_ASR_DIR`。
 - `desk_step` 回图**默认截整个虚拟桌面**（多屏时图很大）：只想截某个窗口就传 `window` 关键词，坐标仍按回的那张图报。

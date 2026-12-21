@@ -63,6 +63,10 @@ def media_probe(path: str) -> str:
         lines.append("· ".join(bits))
         lines.append("要看画面里的内容 → video_frames；要听里面说的什么 → audio_text"
                      if info.get("has_audio") else "没有音轨，声音那部分听不了，只能看画面")
+        if info.get("rotation") in (90, 270) and info.get("raw_width"):
+            lines.append(f"这是竖拍：文件里存的是 {info['raw_width']}×{info['raw_height']}，"
+                         f"靠元数据转 {info['rotation']}° 才立起来。上面报的是转正之后的尺寸；"
+                         "抽帧会自动摆正，别自己再转一次")
     elif info.get("kind") == "audio":
         lines.append(f"时长 {_m.human_time(info.get('duration'))} · 码率 "
                      f"{((info.get('abitrate') or 0) / 1000):.0f}kbps；要转文字 → audio_text")
@@ -75,7 +79,8 @@ def media_probe(path: str) -> str:
     "video_frames",
     "从视频里**抽几帧图片给模型看**（按时间均匀取，每张左上角印着时间戳）。"
     "问「这段视频里发生了什么 / 画面怎么变的 / 有没有出现某某」就用它：抽完图会附给你，"
-    "你直接看，别去猜。默认 6 帧；帧和帧之间会标「和上一帧几乎一样 / 明显变了」。"
+    "你直接看，别去猜。默认 6 帧；帧和帧之间会标「和上一帧几乎一样 / 明显变了」，"
+    "另外还会附一张把所有帧并排的联系表——变化看那一张就够，别自己脑补顺序。"
     "只要时长帧率这类数字用 media_probe，别抽帧。",
     {
         "type": "object",
@@ -85,6 +90,7 @@ def media_probe(path: str) -> str:
             "start": {"type": "string", "description": "从第几秒开始，如 12 或 0:12，可省"},
             "end": {"type": "string", "description": "到第几秒结束，可省"},
             "width": {"type": "integer", "description": "每帧长边像素，默认 768（别超 1280）"},
+            "sheet": {"type": "boolean", "description": "要不要多附一张并排联系表，默认要；只想细看单张时设 false"},
         },
         "required": ["path"],
     },
@@ -93,7 +99,7 @@ def media_probe(path: str) -> str:
     par=True,
 )
 def video_frames(path: str, n: int = 6, start: str = "", end: str = "",
-                 width: int = FRAME_W) -> str:
+                 width: int = FRAME_W, sheet: bool = True) -> str:
     f = resolve(path)
     if not f.is_file():
         return f"文件不存在：{f}"
@@ -124,6 +130,16 @@ def video_frames(path: str, n: int = 6, start: str = "", end: str = "",
     diffs = _m.diff_hint(got)
     from ... import attach
     lines = [f"{_m.summary(info)}｜抽了 {len(got)} 帧（长边 {max(320, min(1280, int(width or FRAME_W)))}px）"]
+    if sheet:
+        # 联系表：变化看一张就够。单帧仍照给——认字、看细节还得靠原尺寸。
+        pic = _m.contact_sheet(got, Path(got[0][1]).parent / "sheet.jpg")
+        if pic:
+            try:
+                sid = attach.save_file(str(pic))
+                lines.append(f"整段变化看这张联系表（{len(got)} 帧并排，格子上是序号和时间）"
+                             f"· [[attach:att://{sid}]]")
+            except Exception as e:              # noqa: BLE001
+                lines.append(f"（联系表没附上：{type(e).__name__}）")
     for i, ((t, p), dv) in enumerate(zip(got, diffs), 1):
         mark = ""
         if dv is not None:
@@ -140,7 +156,7 @@ def video_frames(path: str, n: int = 6, start: str = "", end: str = "",
 @tool(
     "audio_text",
     "把音频 / 视频里**说的话转成文字**（本机 SenseVoice，离线、不花钱）。"
-    "视频不用先拆音轨，直接给视频路径就行；长音频自动按段切开、每段带起始时间。"
+    "视频不用先拆音轨，直接给视频路径就行；长音频自动分段，切点会找说话的空隙、尽量不切在字中间，每段带起始时间。"
     "输出是「识别」结果，可能有错字，引用时注明。没有音轨的文件会直接告诉你。",
     {
         "type": "object",
@@ -191,6 +207,9 @@ def audio_text(path: str, start: str = "", end: str = "", limit: int = AUDIO_LIM
 
     head = (f"[转写 {f.name} · 从 {_m.human_time(t0)} 起 {int(res['seconds'])} 秒 · "
             f"耗时 {res['took']:.1f}s · SenseVoice]")
+    if res.get("hard"):
+        head += (f"\n（有 {res['hard']} 处是连着说话硬切的，那附近可能缺一两个字；"
+                 "要精确就给它 start / end 单独转那一段）")
     if dur and t0 + length < dur - 0.5:
         head += f"\n（后面还有 {int(dur - t0 - length)} 秒没转，要就调 start / limit 接着来）"
     if not res["text"].strip():

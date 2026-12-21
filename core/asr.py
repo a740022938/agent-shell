@@ -26,6 +26,8 @@ from pathlib import Path
 
 CHUNK = 25.0              # 每段多少秒。SenseVoice 训练时按段吃，太长了会漏后半段
 SILENT = 0.0016           # 这段平均振幅低于它就算静音（不去认，省时间也不瞎编）
+CUT_SPAN = 3.0            # 分段时往前后找「换气点」的范围（秒）
+CUT_STEP = 0.12           # 找换气点时的分析粒度（秒）
 
 _TAG = re.compile(r"<\|[^|]*\|>")     # SenseVoice 会吐 <|zh|><|NEUTRAL|> 这类标签
 _EV = re.compile(r"<\|([^|]*)\|>")     # 但事件名要从标签里取出来，不能连标签一起删
@@ -94,18 +96,56 @@ def _pcm(path: Path) -> tuple:
     return sr, [x / 32768.0 for x in a]
 
 
+def _quietest(samples, lo: int, hi: int, frame: int):
+    """在 [lo, hi) 里找最安静的一小段，返回 (切点样本下标, 那里的平均振幅)。"""
+    best, at = None, (lo + hi) // 2
+    i = lo - (lo % frame)
+    while i + frame <= hi:
+        seg = samples[i:i + frame:3]          # 每三个取一个就够判断，快三倍
+        e = sum(abs(x) for x in seg) / max(1, len(seg))
+        if best is None or e < best:
+            best, at = e, i + frame // 2
+        i += frame
+    return at, best
+
+
+def _segments(samples, sr: int) -> tuple:
+    """按 CHUNK 秒分段，但切点往最近的「换气点」上挪，别切在字中间。
+
+    为什么不一刀 25 秒：实测切点落在字中间时，那个字两头都没认出来，出来是
+    「……说了」接「们明天……」，读的人还得自己拼。往停顿上挪一下，绝大多数切点
+    能落在换气上。真要连着说不带停，还是按 CHUNK 硬切，但**记账**（hard 计数），
+    回执里明说「这几处可能缺字」——比假装切得漂亮有用。
+    """
+    n = len(samples)
+    step = int(CHUNK * sr)
+    frame = max(1, int(CUT_STEP * sr))
+    segs, hard, cur = [], 0, 0
+    while cur < n:
+        if cur + step >= n:
+            segs.append((cur, n))
+            break
+        lo = max(cur + int(1.0 * sr), cur + step - int(CUT_SPAN * sr))
+        cut, e = _quietest(samples, lo, cur + step, frame)
+        if e is None or e > SILENT * 2:        # 没找到静音量级的地方：这里切不干净
+            cut, hard = cur + step, hard + 1
+        segs.append((cur, cut))
+        cur = cut
+    return segs, hard
+
+
 def text_of_wav(path: Path) -> dict:
-    """整段识别。长音频按 CHUNK 秒切开逐段认，每段带起始时间。"""
+    """整段识别。长音频分段逐段认（切点尽量落在换气处），每段带起始时间。"""
     err = available()
     if err:
         raise RuntimeError(err)
     sr, samples = _pcm(path)
     total = len(samples) / sr if sr else 0.0
     rec = _recognizer()
-    step = int(CHUNK * sr)
+    segs, hard = _segments(samples, sr)
     chunks, noise, t0 = [], 0, time.time()
-    for i in range(0, len(samples), step):
-        part = samples[i:i + step]
+    for i, j in segs:
+        part = samples[i:j]
         if not part:
             continue
         peak = sum(abs(x) for x in part) / len(part)
@@ -129,6 +169,8 @@ def text_of_wav(path: Path) -> dict:
         "text": "\n".join((f"[{int(t // 60)}:{t % 60:04.1f}] {x}" if len(chunks) > 1 else x)
                           for t, x in chunks),
         "chunks": chunks,
+        "cuts": [round(i / sr, 2) for i, _ in segs],   # 每段起点，方便回执里说清「从哪切」
+        "hard": hard,                                 # 有几处是连着说话硬切的
         "noise": noise,
         "took": took,
         "seconds": total,

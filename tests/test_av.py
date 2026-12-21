@@ -90,6 +90,27 @@ def main():
     check("图片说清改用 read_file", "read_file" in r4, r4)
     check("图片报尺寸", "320×200" in r4, r4)
 
+    # 竖拍：靠元数据转 90° 的那种。-display_rotation 是**输入**选项，必须在 -i 前面
+    rot = work / "竖拍.mp4"
+    subprocess.run([FF, "-v", "error", "-y", "-display_rotation", "90", "-i", str(vid),
+                    "-c", "copy", str(rot)], check=True, timeout=60)
+    ri = media.probe(rot)
+    check("竖拍：分辨率按转正后报（640×360 → 360×640）",
+          ri["rotation"] in (90, 270) and (ri["width"], ri["height"]) == (360, 640),
+          (ri["width"], ri["height"], ri["rotation"]))
+    check("竖拍：原始尺寸还留着", (ri["raw_width"], ri["raw_height"]) == (640, 360),
+          (ri["raw_width"], ri["raw_height"]))
+    check("竖拍：summary 明说竖拍", "竖拍" in media.summary(ri), media.summary(ri))
+    rr = call("media_probe", {"path": "竖拍.mp4"})
+    check("竖拍：probe 回执交代「抽帧会自动摆正」",
+          "竖拍" in rr and "自动摆正" in rr, rr)
+    check("旋转元数据：side_data_list 里的 -90 归一成 270（同一件事）",
+          media._rotation({"side_data_list": [{"rotation": -90}]}) in (90, 270),
+          media._rotation({"side_data_list": [{"rotation": -90}]}))
+    check("旋转元数据：老写法 tags.rotate 也认",
+          media._rotation({"tags": {"rotate": "270"}}) == 270)
+    check("旋转元数据：没有就当 0", media._rotation({}) == 0 and media._rotation(None) == 0)
+
     check("文件不存在时说清楚", "不存在" in call("media_probe", {"path": "没有.mp4"}))
     (work / "笔记.txt").write_text("这不是媒体", encoding="utf-8")
     check("不是媒体的文件不冒充成功", "读不了" in call("media_probe", {"path": "笔记.txt"}))
@@ -98,7 +119,10 @@ def main():
     print("2. video_frames")
     r = call("video_frames", {"path": "带声音.mp4", "n": 3})
     print("  ", r.replace("\n", "\n   "))
-    check("抽了 3 帧并附图", r.count("[[attach:att://") == 3, r.count("[[attach:att://"))
+    nframes = sum(1 for ln in r.splitlines() if "第 " in ln and "[[attach" in ln)
+    check("抽了 3 帧并附图", nframes == 3 and r.count("[[attach:att://") == 4,
+          (nframes, r.count("[[attach:att://")))
+    check("先给联系表、再给单帧", "联系表" in r and r.index("联系表") < r.index("第 1 帧"), r[:60])
     fdir = work / ".frames"
     jpgs = sorted(fdir.rglob("f*.jpg"))
     check("帧图真落盘了", len(jpgs) == 3, len(jpgs))
@@ -111,15 +135,34 @@ def main():
         check("帧没超过 768 长边", max(w, h) <= 768, f"{w}×{h}")
         check("左上角印了时间戳（黑底）", darkest < 60, darkest)
     check("每帧带时间", "第 1 帧 · " in r and "第 3 帧 · " in r, r.splitlines()[1:3])
+    sheet_jpg = sorted(fdir.rglob("sheet.jpg"))
+    check("联系表也落盘了", len(sheet_jpg) == 1, len(sheet_jpg))
+    if sheet_jpg:
+        with Image.open(sheet_jpg[0]) as im:
+            sw, sh = im.size
+        check("联系表是并排网格（不是某一张原图）", sw > 2.5 * 300 and sh < sw, f"{sw}×{sh}")
+    r0 = call("video_frames", {"path": "带声音.mp4", "n": 3, "sheet": False})
+    check("sheet=false 就不附联系表", "联系表" not in r0 and r0.count("[[attach:att://") == 3,
+          r0.count("[[attach:att://"))
 
     r = call("video_frames", {"path": "带声音.mp4", "n": 50})
-    check("n 太大被夹到 12 帧", r.count("[[attach:att://") == 12, r.count("[[attach:att://"))
+    n12 = sum(1 for ln in r.splitlines() if "第 " in ln and "[[attach" in ln)
+    check("n 太大被夹到 12 帧", n12 == 12, (n12, r.count("[[attach:att://")))
 
     r = call("video_frames", {"path": "带声音.mp4", "n": 3, "start": "4", "end": "6"})
-    stamps = [ln.split(" · ")[1] for ln in r.splitlines() if "[[attach" in ln]
+    stamps = [ln.split(" · ")[1] for ln in r.splitlines() if "第 " in ln and "[[attach" in ln]
     check("start/end 限定住了范围（都是 4 秒以后）",
           bool(stamps) and all(s[:-1].split(":")[-1].replace("s", "") and
                                (s.startswith("4") or s.startswith("5")) for s in stamps), stamps)
+
+    fr = media.grab_frames(rot, [1.0], work / ".rotcheck", 320)
+    okfr = bool(fr)
+    if okfr:
+        with Image.open(fr[0][1]) as im:
+            fw, fh = im.size
+        okfr = fh > fw and max(fw, fh) <= 320
+    check("竖拍：抽出来的帧也是竖的（自动摆正、长边不超）", okfr,
+          (fr[0][1].name if fr else "没抽出来"))
 
     r = call("video_frames", {"path": "单音.wav"})
     check("纯音频抽不了帧，并指路 audio_text", "抽不了帧" in r and "audio_text" in r, r)
@@ -140,6 +183,22 @@ def main():
         r = call("audio_text", {"path": "单音.wav"})
         check("纯音没人话时不瞎编", "没认出人话" in r, r)
         check("语音引擎就绪", asr.engine_info().startswith("语音：SenseVoice"), asr.engine_info())
+    # 分段切点：60 秒「一直在说话」，只在 22.5s 留 0.4 秒换气
+    S = 16000
+    fake = [0.05] * (S * 60)
+    for a, d in ((22.5, 0.4), (46.8, 1.2)):     # 两处换气，第二处离 25 秒边界稍远
+        for k in range(int(a * S), int((a + d) * S)):
+            fake[k] = 0.0
+    segs, hard = asr._segments(fake, S)
+    cuts = [i / S for i, _ in segs]
+    check("长音频：两处切点都落在换气处，不是一刀 25 秒",
+          any(abs(c - 22.5) < 0.9 for c in cuts) and any(abs(c - 47.5) < 1.0 for c in cuts), cuts)
+    check("长音频：找得到空隙就不记账", hard == 0, hard)
+    check("长音频：切完仍是整段覆盖",
+          segs[0][0] == 0 and segs[-1][1] == len(fake), segs[:2])
+    segs2, hard2 = asr._segments([0.05] * (S * 30), S)
+    check("连着说不带停：按 25 秒硬切但记账", hard2 >= 1 and len(segs2) >= 2, (hard2, len(segs2)))
+
     r = call("audio_text", {"path": "没声音.mp4"})
     check("没音轨的视频明说", "没有音轨" in r, r.splitlines()[0])
     check("转写文件不存在时说清楚", "不存在" in call("audio_text", {"path": "没有.mp3"}))

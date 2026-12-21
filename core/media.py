@@ -98,6 +98,30 @@ def _stderr_tail(err: str, n: int = 3) -> str:
     return " / ".join(keep[-n:])[:200]
 
 
+def _rotation(stream: dict) -> int:
+    """读视频流里的旋转角（0/90/180/270）。
+
+    手机竖着录的视频，容器里存的是横的 4032×2268，再挂一个 rotation=-90 的
+    显示矩阵，播放器照着转过来才是竖的。ffprobe 把它放在 side_data_list（新）
+    或 tags.rotate（老）里，两处都要看。读不到就当 0。
+    """
+    if not stream:
+        return 0
+    raw = None
+    for sd in (stream.get("side_data_list") or []):
+        if isinstance(sd, dict) and "rotation" in sd:
+            raw = sd.get("rotation")
+            break
+    if raw is None:
+        raw = (stream.get("tags") or {}).get("rotate")
+    try:
+        deg = int(round(float(raw)))
+    except (TypeError, ValueError):
+        return 0
+    deg %= 360
+    return deg if deg in (90, 180, 270) else 0
+
+
 def probe(path: Path) -> dict:
     """ffprobe 一遍，返回归一化后的信息。出错抛 RuntimeError（message 给人看）。"""
     exe = _exe("ffprobe")
@@ -138,14 +162,27 @@ def probe(path: Path) -> dict:
     if vs and num(vs, "nb_frames"):
         frames = int(num(vs, "nb_frames"))
 
+    # 竖拍视频要按「显示方向」报尺寸：不读旋转元数据，报出去的就是躺着的横尺寸，
+    # 模型会当成横画面去做剪裁对齐，一步错步步错。
+    rot = _rotation(vs)
+    raw_w = vs.get("width") if vs else None
+    raw_h = vs.get("height") if vs else None
+    if rot % 180 == 90 and raw_w and raw_h:
+        disp_w, disp_h = raw_h, raw_w
+    else:
+        disp_w, disp_h = raw_w, raw_h
+
     kind = "video" if vs and ext in VIDEO_EXT else "audio" if as_ and ext in AUDIO_EXT else (
         "image" if vs and not as_ and dur is None else "video" if vs else "audio" if as_ else "other")
     return {
         "kind": kind,
         "duration": dur,
         "fps": fps,
-        "width": vs.get("width") if vs else None,
-        "height": vs.get("height") if vs else None,
+        "width": disp_w,
+        "height": disp_h,
+        "rotation": rot,
+        "raw_width": raw_w,
+        "raw_height": raw_h,
         "vcodec": vs.get("codec_name") if vs else "",
         "vbitrate": num(vs or {}, "bit_rate"),
         "frames": frames,
@@ -166,6 +203,8 @@ def summary(info: dict) -> str:
         return f"[图片 {info.get('width')}×{info.get('height')} · {info.get('vcodec') or '?'}]"
     if info.get("width"):
         bits.append(f"{info['width']}×{info['height']}")
+        if info.get("rotation") in (90, 270) and info.get("raw_width"):
+            bits.append(f"竖拍·原始 {info['raw_width']}×{info['raw_height']} 转 {info['rotation']}°")
     if info.get("fps"):
         bits.append(f"{info['fps']}fps")
     if info.get("duration"):
@@ -207,7 +246,9 @@ def grab_frames(path: Path, times: list, out_dir: Path, width: int = 768) -> lis
         dst = out_dir / f"f{i:02d}.jpg"
         code, _, err = _run([
             exe, "-v", "error", "-ss", f"{t:.3f}", "-i", str(path),
-            "-frames:v", "1", "-vf", f"scale='min({width},iw)':-2",
+            "-frames:v", "1", "-vf",
+            # 长边按 width 缩：竖拍视频（iw<ih）也得认长边是 height，不然 768 会缩成 1024 高
+            f"scale='if(gte(iw,ih),min({width},iw),-2)':'if(gte(iw,ih),-2,min({width},ih))'",
             "-q:v", "3", "-y", str(dst)], timeout=90)
         if code == 0 and dst.is_file() and dst.stat().st_size > 0:
             got.append((t, dst))
@@ -259,6 +300,47 @@ def diff_hint(frames: list) -> list:
         except Exception:                       # noqa: BLE001
             out.append(None)
     return out
+
+
+def contact_sheet(frames: list, dst: Path, cell: int = 360, cols: int = 3):
+    """把几帧拼成一张「联系表」（并排网格），让变化一眼可见。
+
+    为什么值得多花一张图：模型看六张单帧，得自己在脑子里排顺序、两两比对；
+    拼成一张之后，变化是「横向的差异」，看图就能说出来。每格左上印序号和时间。
+    拼不出来（没 PIL / 图坏了）就返回 None，调用方当没这回事，不影响单帧。
+    """
+    try:
+        from PIL import Image, ImageDraw
+    except ImportError:
+        return None
+    if not frames:
+        return None
+    cols = max(1, min(4, cols, len(frames)))
+    rows = (len(frames) + cols - 1) // cols
+    ims = []
+    for t, p in frames:
+        try:
+            im = Image.open(p).convert("RGB")
+        except Exception:                       # noqa: BLE001
+            return None
+        k = cell / max(1, max(im.size))
+        ims.append((t, im.resize((max(1, int(im.width * k)), max(1, int(im.height * k))))))
+    cw = max(i.width for _, i in ims)
+    ch = max(i.height for _, i in ims)
+    gap, bar = 6, 18
+    W = cols * cw + (cols + 1) * gap
+    H = rows * (ch + bar) + (rows + 1) * gap
+    sheet = Image.new("RGB", (W, H), (18, 18, 20))
+    d = ImageDraw.Draw(sheet)
+    for idx, (t, im) in enumerate(ims):
+        r, c = divmod(idx, cols)
+        x = gap + c * (cw + gap)
+        y = gap + r * (ch + bar + gap)
+        sheet.paste(im, (x, y + bar))
+        d.text((x + 2, y + 3), f"{idx + 1}/{len(ims)}  {human_time(t)}", fill=(255, 255, 255))
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    sheet.save(dst, quality=86)
+    return dst
 
 
 def extract_wav(path: Path, dst: Path, start: float = 0.0, length: float | None = None) -> Path:
