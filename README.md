@@ -2645,6 +2645,7 @@ venv\Scripts\python.exe tests\test_av.py           # 音视频：探针字段 / 
 venv\Scripts\python.exe tests\test_conv.py         # 换格式：判类挡越界 / 抽音轨 / 压小 / gif / EXIF 摆正 / 重名不覆盖，45 项
 venv\Scripts\python.exe tests\test_desk.py         # 动手即回图：真开窗真点 / 真打字读回 / 红圈像素 / 越界拒 / 按字点也回图 / 登记 62，28 项
 venv\Scripts\python.exe tests\test_nudge.py        # 劝退手：连看提醒不刷屏 / 满 4 刀硬拦 / 原样重来 / 结果一字不差 / 滚屏豁免 / 报错不抢活 / 只读命令节流，77 项
+venv\Scripts\python.exe tests\test_limit.py        # 走满步数：不带工具再问一次 / 空回退回说明 / 已说话不多花，13 项
 venv\Scripts\python.exe tests\test_presets.py      # 场景档：十场景认得出 / 组名真存在 / 底座永在 / 不超上限 / 没命中退回基础组 / 少下发六成 / 一句话改档，57 项
 venv\Scripts\python.exe tests\test_sessions.py     # 会话落盘 / 列历史 / 载回 / 删除
 venv\Scripts\python.exe tests\test_sessions_ui.py  # 侧栏列表 / 切换 / 删当前会话
@@ -2802,6 +2803,10 @@ venv\Scripts\python.exe scripts\stress_save_as.py          # 另存为整条链�
 - `webm` 走 VP9，**慢**：一个几分钟的视频可能要好几分钟（x264 快得多）；gif 天生大，12fps、宽 480 起，长片建议先截一段。
 - 图片转 jpg 会把**透明底铺成白底**（不铺就是黑块）；带旋转标记的手机照片会先摆正再转。
 - 目标文件已存在时**自动加 `(2)`**，不覆盖；同格式原地压小会写成 `xxx-压缩.mp4`，源文件永远在。
+
+- 步数用尽时**会再问它一次**：不带工具、关掉推理，让它自己交代「做成了什么 / 停在哪 / 回「继续」从哪接」，
+  拿到就贴进对话并落历史（DONE 里写「· 补了一句交代」）；拿不到（超时 / 空回）才退回我们那句「跑满 N 步」的说明。
+  只有最后一次**没说正文**才会多发这一次——已经说过话就不再花这笔钱。
 
 ## 待接
 

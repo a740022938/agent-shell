@@ -752,13 +752,19 @@ class Agent:
 
             # 跑到上限还没收尾。以前只写状态栏一句话，对话里是一片空白——
             # 上面一串工具流水、下面一行计费，中间什么都没有，看着像两行叠在一起。
-            # 这里补一句说清楚：为什么停、停在哪、下一步能怎么办。
-            if not said.strip():
-                # 但先看这一轮有没有真落盘的东西。有就别说"还没收尾"——
-                # 产物卡已经躺在下面了，再听一句"没做完"，用户只会以为它失败了。
-                # 只认带 path 的产物：run_shell 跑成功也是 opaque，拿它当"做完了"
-                # 就是拿删目录当成产出，骗人。
-                files = [a["path"] for a in self._artifacts if a.get("path")]
+            # 现在先让它自己说两三句人话（不带工具、不许推理），说不出来再补说明。
+            files = [a["path"] for a in self._artifacts if a.get("path")]
+            wrap = ""
+            if not said.strip() and not self._stop:
+                wrap = self._limit_wrap(compose(), max_steps)
+            if wrap:
+                self._said = wrap
+                self.emit({"type": events.DELTA, "text": "\n\n" + wrap})
+            elif not said.strip():
+                # 兜底没出正文，才用我们自己这句。先看这一轮有没有真落盘的东西：
+                # 有就别说"还没收尾"——产物卡已经躺在下面了，再听一句"没做完"，
+                # 用户只会以为它失败了。只认带 path 的产物：run_shell 跑成功也是
+                # opaque，拿它当"做完了"就是拿删目录当成产出，骗人。
                 if files:
                     tail = (f"\n\n> 跑满 {max_steps} 步。该做的做完了——"
                             f"{len(files)} 个文件已经落盘，只是没来得及总结。"
@@ -768,7 +774,8 @@ class Agent:
                             f"说一句「继续」我就接着跑；这件事太大，也可以拆成两件。")
                 self.emit({"type": events.DELTA, "text": tail})
                 self._said = tail            # 历史里要跟着这条说明一起落
-            self._finish(f"已达步数上限 {max_steps}，停在这里")
+            self._finish(f"已达步数上限 {max_steps}，停在这里"
+                         + (" · 补了一句交代" if wrap else ""))
         finally:
             treg.ASK_HANDLER = None         # 线程收工，别留悬挂的回调
             treg.PROGRESS = None
@@ -1319,6 +1326,46 @@ class Agent:
         self.session.add_assistant(text, ui=self._ui_brief_data())
         self._turn_saved = True                  # 这条已经是那一轮的收尾了
         self._finish(why)
+
+    LIMIT_NOTE = (
+        "（系统提示）这一轮的步数预算用完了——现在**不能再调用任何工具**，也不能再要新的东西，"
+        "只能说话。用两三句话交代：①照工具回执看，你实际做成了什么；②停在哪一步、还差什么；"
+        "③如果用户回一句「继续」，你从哪接着做。"
+        "不要复述工具输出，不要道歉，不要把没做成的事说成做成了。"
+    )
+
+    def _limit_wrap(self, messages, max_steps: int) -> str:
+        """走满步数时，再要一句"人话交代"；要不出来回空串。
+
+        为什么值得多花一次调用：走满时真机上最常见的是"一串工具流水 + 我们自己补的一句
+        跑满了"，用户看不出做成了什么、该不该说继续。让它**不带工具、关掉思考**说两三句，
+        比我们替它编一句准。代价有上限：只在"最后一次模型没说正文"时发一次，
+        不重试、不追加第二次；失败就把我们自己那句说明用上。
+
+        输出先攒着、整段拿到再一次性推给界面：中途失败时半句正文已经上了屏，
+        再补一句"跑满了"会像两段自相矛盾的话。
+        """
+        note = self.LIMIT_NOTE.replace("步数预算用完了", f"步数预算用完了（一共 {max_steps} 步）")
+        pieces = []
+        try:
+            text, _calls = self.client.stream(
+                list(messages) + [{"role": "user", "content": note}],
+                [],                              # 不给工具：这一刀只能是"说话"
+                on_delta=pieces.append,
+                thinking=False,                  # 关掉推理：额度再被思考吃掉就白发了
+                on_usage=getattr(self, "_on_usage", None),
+                on_metrics=getattr(self, "_on_metrics", None),
+            )
+        except Exception as e:                    # noqa: BLE001  兜底坏了不许盖住上限这件事
+            log(f"走满兜底：调用失败，用说明顶（{type(e).__name__}: {e}）")
+            return ""
+
+        got = "".join(pieces).strip() or (text or "").strip()
+        if not got:
+            log("走满兜底：模型还是没出正文，用说明顶")
+            return ""
+        log(f"走满兜底：补了一句交代（{len(got)} 字，没带工具、没开推理）")
+        return got
 
     def _close_turn(self, reason: str) -> None:
         """这一轮不管怎么收场，历史里都得留一条。
