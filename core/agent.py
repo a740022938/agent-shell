@@ -20,7 +20,8 @@ import time
 from pathlib import Path
 
 from . import (artifacts, attach, config, context, events, handoff, journal, memory,
-               nudge, ocr, presets, store, toolnames, tools, verify, watchdog)
+               nudge, ocr, presets, secret, store, toolnames, tools, verify,
+               watchdog)
 from .client import LLMClient
 from .logging import log
 from .session import Session
@@ -339,6 +340,8 @@ class Agent:
         # 模型提问：ask_user 工具执行时挂起，等界面把选择送回来
         self._answer_event = threading.Event()
         self._answer = None
+        # 待藏清单：配置里真在用的 key。回执出去之前按原样抹掉（不靠格式猜）
+        self._secrets = secret.known(self.cfg)
         # 十分钟没人理就当跳过。脚本/无人值守的活等不起这十分钟——
         # 真机验证里模型问一句"要不要保存"，整轮就干等了 617 秒。
         self.answer_timeout = float(self.cfg.get("ask_timeout") or 600)
@@ -859,7 +862,7 @@ class Agent:
         if len(group) < 2:
             c = group[0]
             out, imgs = self._exec_one(c, messages)
-            return [(c, out, imgs)]
+            return [(c, self._hide_secrets(out, c["function"]["name"]), imgs)]
 
         names = "、".join(c["function"]["name"] for c in group)
         log(f"并发跑 {len(group)} 个只读工具：{names}")
@@ -879,7 +882,23 @@ class Agent:
                     # 单条炸了不许把整批带下水：照样回一条错误给它，其余照收
                     log(f"并发组里一条炸了：{group[i]['function']['name']} {e}")
                     got[i] = (group[i], f"{type(e).__name__}: {e}", [])
-        return got
+        return [(c, self._hide_secrets(out, c["function"]["name"]), imgs)
+                for c, out, imgs in got]
+
+    def _hide_secrets(self, out: str, name: str = "") -> str:
+        """回执出门前把密钥抹掉：模型在云上，回执一上去就收不回来了。
+
+        只在「看起来像密钥」和「配置里真在用的那把」上动手，正常文本一字不动；
+        抹过就在回执末尾交代一句，免得模型以为文件里写的就是这串。
+        """
+        try:
+            fixed, n = secret.scrub(out, self._secrets)
+        except Exception:                    # noqa: BLE001  打码器坏了不许挡住干活
+            return out
+        if not n:
+            return out
+        log(f"回执里 {n} 处像密钥，已打码：{name}")
+        return f"{fixed}\n（回执里有 {n} 处密钥已打码：只剩前 6 位，别照着抄原文）"
 
     def _exec_one(self, call: dict, messages: list) -> tuple:
         """执行一个工具调用，返回 (回灌给模型的文本, 要给它看的图片附件 id)。"""

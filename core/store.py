@@ -15,7 +15,7 @@ import re
 import time
 from pathlib import Path
 
-from . import config
+from . import config, secret
 from .session import Session, gist_of
 
 SUBDIR = "sessions"
@@ -153,7 +153,10 @@ def save(s: Session) -> Path:
     # 摘要每次落盘都重算：它得跟着最后一句答复走，不能是存进去那天的旧结论
     s.gist = s.auto_gist()
     p = path_of(s.id)
-    p.write_text(json.dumps(s.to_dict(), ensure_ascii=False, indent=2), encoding="utf-8")
+    # 落盘前把密钥抹掉：会话文件会被翻出来、拷走、贴给别人看，
+    # 里面一句「读一下我的配置」就能把整串 key 带进去。抹了照样读得懂在说什么。
+    data = secret.scrub_deep(s.to_dict(), secret.known(config.load()))
+    p.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
     return p
 
 
