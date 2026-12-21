@@ -23,6 +23,7 @@ ZH = {
     "restore_file": "回退文件",
     "edit_file": "改片段",
     "doc_write": "写文档",
+    "doc_patch": "改文档",
     "zip_pack": "打包",
     "zip_extract": "解压",
     "fs_batch": "批量整理",

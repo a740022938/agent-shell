@@ -84,8 +84,8 @@ def main() -> None:
 
     print("\n[1] 事件契约：名字与认账的工具")
     ok(events.ARTIFACT == "artifact", f"events.ARTIFACT = {events.ARTIFACT!r}")
-    ok(set(Agent.ARTIFACT_ARGS) == {"write_file", "edit_file", "doc_write", "zip_pack",
-                                    "restore_file", "download_file"},
+    ok(set(Agent.ARTIFACT_ARGS) == {"write_file", "edit_file", "doc_write", "doc_patch",
+                                    "zip_pack", "restore_file", "download_file"},
        f"认这些落盘工具，实际 {sorted(Agent.ARTIFACT_ARGS)}")
     ok("fs_batch" not in Agent.ARTIFACT_ARGS, "fs_batch 不进（一次几十个，卡片列不下）")
 
@@ -117,7 +117,7 @@ def main() -> None:
     print("\n[2c] 新工具也出卡：edit_file / doc_write / zip_pack")
     ag5 = Agent.__new__(Agent)
     for tool, name in (("edit_file", "报告.md"), ("doc_write", "周报.docx"),
-                       ("zip_pack", "包.zip")):
+                       ("doc_patch", "报价单.docx"), ("zip_pack", "包.zip")):
         p = tmp / name
         p.write_bytes(b"x")
         ag5.__dict__.pop("_out_cards", None)

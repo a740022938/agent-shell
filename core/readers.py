@@ -137,23 +137,38 @@ def read_pdf(f: Path, max_chars: int, offset: int, pages: str = "") -> str:
 
 def read_docx(f: Path, max_chars: int, offset: int) -> str:
     import docx
+    from docx.table import Table
+    from docx.text.paragraph import Paragraph
+
     d = docx.Document(str(f))
-    lines = []
-    for p in d.paragraphs:
-        t = p.text.strip()
-        if t:
+    lines, ti = [], 0
+    # 按正文里的真实顺序走。老写法「段落全读完再补表格」会把夹在中间的表格挪到文末，
+    # 读的人（模型）就分不清这张表说的是哪一段——而「改文档」恰恰最需要知道这个。
+    for child in d.element.body.iterchildren():
+        tag = child.tag.rsplit("}", 1)[-1]
+        if tag == "p":
+            p = Paragraph(child, d)
+            t = p.text.strip()
+            if not t:
+                continue
             style = (p.style.name or "").lower()
             if style.startswith("heading"):
                 lvl = "".join(ch for ch in style if ch.isdigit()) or "1"
                 lines.append("#" * min(int(lvl), 4) + " " + t)
+            elif "list bullet" in style:
+                lines.append("- " + t)      # 记上记号，doc_write 那头认得回来
+            elif "list number" in style:
+                lines.append("1. " + t)
             else:
                 lines.append(t)
-    for ti, table in enumerate(d.tables, 1):
-        lines.append(f"\n[表 {ti}]")
-        for row in table.rows:
-            cells = [c.text.strip().replace("\n", " ") for c in row.cells]
-            if any(cells):
-                lines.append(" | ".join(cells))
+        elif tag == "tbl":
+            ti += 1
+            table = Table(child, d)
+            lines.append(f"[表 {ti}]")
+            for row in table.rows:
+                cells = [c.text.strip().replace("\n", " ") for c in row.cells]
+                if any(cells):
+                    lines.append(" | ".join(cells))
     body = "\n".join(lines)
     if not body.strip():
         return "这个 Word 里没有文字（可能只有图片）。"

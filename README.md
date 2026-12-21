@@ -430,6 +430,7 @@ OpenAI 兼容接口开在某个端口上。这种「别人自己拉起的服务�
 | `write_file` | fs | 写 | 写文本，覆盖前自动备份原文 |
 | `edit_file` | fs | 写 | **按片段改**：只换这一处，别处字节不动，CRLF 不会被改写成 LF；改代码 / 改长文用它，别整篇重写 |
 | `doc_write` | fs | 写 | **生成 .docx / .xlsx / .pdf**：轻标记文本进，Word / Excel / PDF 出；中文字体、页眉页码都处理好 |
+| `doc_patch` | fs | 写 | **改别人给的 .docx / .xlsx**：只换那一处，原字体、表格线、列宽、合并单元格都留着；改完重开核对 |
 | `zip_pack` | fs | 写 | 把一批文件 / 目录打成 zip，包内记相对路径 |
 | `zip_extract` | fs | 写 | 解开 zip：条目先查越界（zip-slip），同名默认跳过 |
 | `restore_file` | fs | 写 | 从备份恢复某次原文 |
@@ -480,6 +481,14 @@ OpenAI 兼容接口开在某个端口上。这种「别人自己拉起的服务�
 真机验证 `scripts\try_newtools_live.py`：一句「改这一行 + 把这张表写成 Word」，
 模型自己走 `read_file → list_dir → edit_file → doc_write → read_file`，**9/9 · 42 秒**，
 落盘后自检回执是「说明.txt 已改（新片段在、旧片段没了）· 三件套.docx 在」。
+
+**别人给的 Word / Excel 要改，是在原文件上改**（`doc_patch`），不是重出一份：换一段文字
+（段落里跨 run 也能换，新字沿用原来那段的字体）、填一个格子、段尾补一段，字体、表格线、
+列宽、合并单元格全留着——`doc_write` 重出等于把人家的排版推倒重来。PDF 不在其列：
+那是排版结果，改不了，得回头改源的 Word / Excel。
+真机验证 `scripts\try_patch_live.py`：一句「报价单里 120 改 150、账目表 B2 改 1500，
+都在原文件上改」，它 `list_dir → doc_patch → doc_patch`，**6/6 · 47 秒**，报价单的标题仍是
+标题样式、表还是 3 行，账目 B2 盘上就是 1500。
 
 ## 让它动手：看屏幕、动鼠标、敲键盘
 
@@ -2130,7 +2139,7 @@ csv 里 2026-12 的金额答对：是　页面认到上传的文件名：是
 |---|---|
 | `write_file` | 文件在不在、**内容逐字比**（大文件只核存在与规模）、报字数和首行 |
 | `edit_file` | **新片段在不在、旧片段还在不在**：说了没改、改到别处去了都抓得出来；大文件只核存在 |
-| `doc_write` / `zip_pack` | 在不在、是不是 0 字节（二进制产物不读首行，报规模） |
+| `doc_write` / `doc_patch` / `zip_pack` | 在不在、是不是 0 字节（二进制产物不读首行，报规模） |
 | `zip_extract` | **核不了，就明说核不了**（解出来的是一目录，条目数没法倒推） |
 | `restore_file` | 在不在、是不是 0 字节（恢复了但内容空 = 没救回来） |
 | `run_shell` / `run_python` / `fs_batch` | **核不了，就明说核不了**，不假装核过 |
@@ -2462,13 +2471,13 @@ csv 里 2026-12 的金额答对：是　页面认到上传的文件名：是
 整个本地组一条命令跑完（**不碰云端、不花一分钱**）：
 
 ```
-pwsh -File tests\regress.ps1            # 94 个脚本，约 180 秒，末行给"全绿"
+pwsh -File tests\regress.ps1            # 95 个脚本，约 180 秒，末行给"全绿"
 pwsh -File tests\regress.ps1 -Only resume,verify   # 只跑指定的几个
 pwsh -File tests\regress.ps1 -Cloud    # 连 *_deepseek* / *_restore_live 一起跑（会烧线上余额，想清楚再敲）
 pwsh -File tests\regress.ps1 -Smoke    # 跑完再补一刀「真机冒烟」：真窗口 + 真模型，只看退出码
 ```
 
-**跑完自己收拾**：94 个脚本里还有不少会在 TEMP 里建临时目录，跑前脚本先记一份名单，跑完只删
+**跑完自己收拾**：95 个脚本里还有不少会在 TEMP 里建临时目录，跑前脚本先记一份名单，跑完只删
 「这一趟新冒出来的」（锁住的跳过、不报错），末行会带一句「清掉 N 项测试残留」。所以要有人
 问「Temp 里怎么几百个空目录」，答案不该是「测试建的、没人管」。
 
@@ -2516,6 +2525,7 @@ venv\Scripts\python.exe tests\test_backup.py       # 备份 / 回退 / 越界，
 venv\Scripts\python.exe tests\test_edit.py         # 改片段：CRLF 不改写 / 多处拒绝 / expect 护栏 / 自检核，24 项
 venv\Scripts\python.exe tests\test_office.py       # 写文档：docx 标题表格 / xlsx 数字与编号 / PDF 中文，29 项
 venv\Scripts\python.exe tests\test_zip.py          # 打包解包：相对路径 / zip-slip 挡下 / 同名跳过 / GBK 名，34 项
+venv\Scripts\python.exe tests\test_patch.py        # 改文档：跨 run 换字保粗体 / 填格子 / 前导零 / 夹心顺序，37 项
 venv\Scripts\python.exe tests\test_sessions.py     # 会话落盘 / 列历史 / 载回 / 删除
 venv\Scripts\python.exe tests\test_sessions_ui.py  # 侧栏列表 / 切换 / 删当前会话
 venv\Scripts\python.exe tests\test_approval.py     # 审批：允许 / 拒绝 / 超时 / 关开关
@@ -2635,6 +2645,12 @@ venv\Scripts\python.exe scripts\stress_save_as.py          # 另存为整条链�
   让它走 `run_python`。老文件要改成 UTF-8 只能另存一份，别指望它顺手转。
 - `doc_write` 只做「文本 → 版式」这一件事：**不改已有文档的样式、图表、批注**，
   PDF 里也没有图片和公式（要图就先生成图，再用别的工具拼）。生成失败会明说缺哪个库。
+- `doc_patch` 改的只是**文字和格子**：Word 的文本框里、页眉页脚里、批注里的字扫不到，
+  跨段落的替换不做（一段一条）；Excel 走一遍 openpyxl 存回去，**这一版库会丢一部分
+  手画的图表/图片**，纯数据表最稳（要保图表就用 Excel 自己改）。
+- `read_file` 读 Word 已经**保序**（段落、表格按正文里的真实顺序出，表格不会被挪到文末），
+  但**页眉页脚、脚注、批注不进来**；扫描版 PDF 靠本机 OCR，错字难免，回执会标「OCR 识别」。
+  老 `.doc` / `.xls` 二进制格式读不了，会明说要另存为 docx / xlsx。
 - `zip_extract` 只认 zip：rar / 7z 会明说解不了；**不处理密码包和分卷包**，
   加密条目会被当成坏条目跳过。
 

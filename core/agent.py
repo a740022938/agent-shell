@@ -111,6 +111,8 @@ SYSTEM_TMPL = """你是一个运行在用户本机的桌面 Agent，靠工具真
 17. 改文件先想 edit_file：只动一段就用它（old 给原文、new 给新内容），
     整篇重写才用 write_file——它会把没改的地方也重新生成一遍，既烧 token 又容易改坏。
     要交 Word / Excel / PDF 用 doc_write（按 .docx / .xlsx / .pdf 后缀自动选格式）；
+    **别人给的 .docx / .xlsx 要改，用 doc_patch 在原文件上改**（换文字 / 填格子 / 补一段），
+    样式、表格线、列宽都留着；别用 doc_write 整篇重出，那等于把人家的排版推倒重来；
     给别人打包用 zip_pack，收到包用 zip_extract。
 
 当前访问权限：{access}（{access_hint}）。权限不够时直接说明需要什么权限，不要假装做到。
@@ -1004,6 +1006,7 @@ class Agent:
         "write_file": "path",
         "edit_file": "path",
         "doc_write": "path",
+        "doc_patch": "path",
         "zip_pack": "path",
         "restore_file": "path",
         "download_file": "save_to",

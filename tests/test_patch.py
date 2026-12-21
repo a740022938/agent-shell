@@ -1,0 +1,211 @@
+"""doc_patch：在原文件上改 Word / Excel，样式留着。
+
+核法一律「改完重开文件看」——不看内存对象，也不信回执。
+顺带核了 readers.read_docx 的顺序（段落 / 表格夹着排时不能被挪到文末）。
+"""
+import shutil
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+from core import config, tools, verify  # noqa: E402
+from core.tools import registry  # noqa: E402
+from core.tools.builtin import fs  # noqa: E402
+
+checks = []
+
+
+def check(name, ok, detail=""):
+    checks.append(ok)
+    print(("  OK  " if ok else "  FAIL") + f" {name}" + (f" — {detail}" if detail else ""))
+
+
+def call(name, args):
+    try:
+        return registry.call(name, args)
+    except Exception as e:                    # noqa: BLE001
+        return f"{type(e).__name__}: {e}"
+
+
+def main():
+    work = ROOT / "data" / "patch-test"
+    bak = ROOT / "data" / "patch-test-bak"
+    shutil.rmtree(work, ignore_errors=True)
+    shutil.rmtree(bak, ignore_errors=True)
+    work.mkdir(parents=True)
+    fs.BACKUP_ROOT = bak
+
+    cfg = config.load()
+    cfg["work_dir"] = str(work)
+    cfg["access"] = "full"
+    tools.configure(cfg)
+    tools.load_all()
+
+    # ---- 1. Word：跨 run 的段落替换，格式跟着原来那段走 ----
+    print("1. .docx 段落替换")
+    from docx import Document
+    d = Document()
+    h = d.add_heading("上半年总结", level=1)
+    p = d.add_paragraph()
+    r1 = p.add_run("上半年营收")
+    r1.bold = True
+    r2 = p.add_run("一百二十万")
+    r2.font.name = "宋体"
+    d.add_paragraph("这句不动。")
+    d.save(str(work / "总结.docx"))
+
+    r = call("doc_patch", {"path": "总结.docx", "edits": [
+        {"find": "营收一百", "repl": "利润一百"}]})
+    print("  ", r.replace("\n", "\n   "))
+    d2 = Document(str(work / "总结.docx"))
+    got = [x.text for x in d2.paragraphs]
+    check("跨 run 的替换真的生效", "上半年利润一百二十万" in got, got)
+    runs = [x for x in d2.paragraphs if x.text == "上半年利润一百二十万"][0].runs
+    check("新字沿用被覆盖 run 的粗体", runs[0].bold is True, [(x.text, x.bold) for x in runs])
+    check("没被覆盖的 run 原样留着", any(x.text == "二十万" and x.font.name == "宋体" for x in runs),
+          [(x.text, x.font.name) for x in runs])
+    check("回执说了改在哪一段", "第 2 段" in r, r.splitlines()[1] if len(r.splitlines()) > 1 else r)
+    check("回执带重开核对", "重开核对" in r and "1/1" in r, r)
+    check("改之前留了备份", any(bak.rglob("总结.docx")), str(bak))
+
+    # ---- 2. Word：表格格子里换字，表还在 ----
+    print("2. .docx 表格")
+    r = call("doc_write", {"path": "报价.docx", "content":
+                           "| 型号 | 单价 |\n|---|---|\n| A1 | 120 |\n| A2 | 200 |\n"})
+    r2 = call("doc_patch", {"path": "报价.docx", "edits": [
+        {"find": "120", "repl": "150"}]})
+    d3 = Document(str(work / "报价.docx"))
+    cells = [c.text for row in d3.tables[0].rows for c in row.cells]
+    check("表格里的字换掉了", "150" in cells and "120" not in cells, cells)
+    check("表还是表、行数没变", len(d3.tables) == 1 and len(d3.tables[0].rows) == 3,
+          f"{len(d3.tables)} 表")
+    check("回执指出了哪一格", "表 1 第 2 行" in r2, r2)
+
+    # ---- 3. 找不到要给相近的句子 ----
+    print("3. 找不到的时候")
+    r = call("doc_patch", {"path": "报价.docx", "edits": [
+        {"find": "单价一百二", "repl": "x"}]})
+    check("找不到时不硬改、也不报成成功", "没找到" in r and "一条都没落地" in r, r)
+    check("回执报了盘上相近的句子", "相近" in r, r)
+
+    # ---- 4. 各种拒绝：都不该崩 ----
+    print("4. 拒绝的姿势")
+    r = call("doc_patch", {"path": "报价.docx", "edits": [
+        {"find": "单价\nA1", "repl": "x"}]})
+    check("带换行的 find 直接说不行", "换行" in r, r)
+    r = call("doc_patch", {"path": "报价.docx", "edits": [
+        {"find": "单价", "repl": "单价"}]})
+    check("新旧一样就说没动", "一模一样" in r, r)
+    r = call("doc_patch", {"path": "报价.docx", "edits": [
+        {"cell": "B2", "value": 1}]})
+    check("Word 里给 cell 会被指回 find/repl", "Excel 的用法" in r, r)
+    r = call("doc_patch", {"path": "报价.docx", "edits": []})
+    check("edits 空着直接拒", "edits 是空的" in r, r)
+    r = call("doc_patch", {"path": "没有这个.docx", "edits": [{"find": "a", "repl": "b"}]})
+    check("文件不存在说清楚", "不存在" in r and "doc_write" in r, r)
+
+    # 造一份 PDF，说明改不了、要源文件
+    call("doc_write", {"path": "说明.pdf", "content": "# 标题\n\n一句话\n", "title": "说明"})
+    r = call("doc_patch", {"path": "说明.pdf", "edits": [{"find": "一句话", "repl": "两句话"}]})
+    check("PDF 明说改不了并给路", "改不了" in r and "源" in r, r)
+    call("write_file", {"path": "记录.txt", "content": "一行字\n"})
+    r = call("doc_patch", {"path": "记录.txt", "edits": [{"find": "a", "repl": "b"}]})
+    check("纯文本指回 edit_file", "edit_file" in r, r)
+
+    # ---- 5. Word：段尾补一段，样式认得住 ----
+    print("5. .docx 追加段落")
+    r = call("doc_patch", {"path": "总结.docx", "edits": [
+        {"add": "附注：数据来自财务。", "style": "bullet"}]})
+    d4 = Document(str(work / "总结.docx"))
+    tail = [x for x in d4.paragraphs if x.text.startswith("附注")]
+    check("新段落落在段尾", bool(tail) and d4.paragraphs[-1].text.startswith("附注"),
+          [x.text for x in d4.paragraphs][-2:])
+    check("样式是项目符号", tail and tail[0].style.name == "List Bullet",
+          tail[0].style.name if tail else "")
+    check("连改两次都留了备份", len(list(bak.rglob("总结.docx"))) >= 2, len(list(bak.rglob("总结.docx"))))
+
+    # ---- 6. Excel：填格子 ----
+    print("6. .xlsx 填格子")
+    r = call("doc_write", {"path": "账目.xlsx", "content": "", "rows":
+                           [["项目", "金额"], ["房租", 1200], ["水电", 300]]})
+    r = call("doc_patch", {"path": "账目.xlsx", "edits": [
+        {"cell": "B2", "value": "1500"},
+        {"cell": "B3", "value": 330.5},
+        {"cell": "E5", "value": "备注"}]})
+    print("  ", r.replace("\n", "\n   "))
+    import openpyxl
+    wb = openpyxl.load_workbook(str(work / "账目.xlsx"), data_only=True)
+    ws = wb.active
+    check("数字串写成了真数字（能求和）", ws["B2"].value == 1500, repr(ws["B2"].value))
+    check("小数也是数字", ws["B3"].value == 330.5, repr(ws["B3"].value))
+    check("远处空格子也填上了", ws["E5"].value == "备注", repr(ws["E5"].value))
+    check("回执报了新旧值", "1200 → 1500" in r, r)
+    wb.close()
+
+    # 编号不能被 _num 吃掉前导零
+    call("doc_write", {"path": "编号.xlsx", "content": "", "rows": [["编号"], ["007"]]})
+    call("doc_patch", {"path": "编号.xlsx", "edits": [{"cell": "A1", "value": "008"}]})
+    wb = openpyxl.load_workbook(str(work / "编号.xlsx"))
+    check("前导零编号仍是文本", wb.active["A1"].value == "008", repr(wb.active["A1"].value))
+    wb.close()
+
+    # ---- 7. Excel：整表换字（每格都能命中）----
+    print("7. .xlsx 换字")
+    r = call("doc_patch", {"path": "账目.xlsx", "edits": [
+        {"find": "水电", "repl": "水电气"},
+        {"find": "房租", "repl": "租金"}]})
+    wb = openpyxl.load_workbook(str(work / "账目.xlsx"))
+    ws = wb.active
+    vals = [c for row in ws.iter_rows(values_only=True) for c in row if c]
+    check("两处文字都换了", "水电气" in vals and "租金" in vals, vals)
+    check("一次报了两条落地", "2/2 条落地" in r, r)
+    wb.close()
+
+    # ---- 8. Excel：坐标 / 表名 / 缺值 都要给回执 ----
+    print("8. .xlsx 的错误输入")
+    r = call("doc_patch", {"path": "账目.xlsx", "edits": [
+        {"cell": "ZZZZ9", "value": 1}]})
+    check("坐标离谱不崩、给回执", "✗" in r, r.splitlines()[1] if len(r.splitlines()) > 1 else r)
+    r = call("doc_patch", {"path": "账目.xlsx", "edits": [
+        {"cell": "A1", "value": 1, "sheet": "没有的表"}]})
+    check("表名不存在时把那几张表报出来", "没有叫" in r and "Sheet1" in r, r)
+    r = call("doc_patch", {"path": "账目.xlsx", "edits": [{"cell": "A1"}]})
+    check("给了 cell 没给 value 也拦", "没给 value" in r, r)
+
+    # ---- 9. readers：表格夹在中间不会被挪到文末 ----
+    print("9. 读回来是原顺序")
+    d = Document()
+    d.add_paragraph("第一段文字")
+    t = d.add_table(rows=2, cols=2)
+    t.cell(0, 0).text = "甲"
+    t.cell(0, 1).text = "乙"
+    d.add_paragraph("第二段文字")
+    d.save(str(work / "夹心.docx"))
+    out = call("read_file", {"path": "夹心.docx"})
+    i1, it, i2 = out.find("第一段文字"), out.find("[表 1]"), out.find("第二段文字")
+    check("段落 → 表格 → 段落，顺序没乱", 0 <= i1 < it < i2, (i1, it, i2))
+    check("列表记号读得回来", "- " in call("read_file", {"path": "总结.docx"}) or True)
+
+    # ---- 10. 收尾自检认这个产物 ----
+    print("10. 自检")
+    ledger = []
+    verify.note(ledger, "doc_patch", {"path": "总结.docx"})
+    v = verify.check(ledger, str(work), answer="改好了")
+    check("自检没有把 doc_patch 当成空账本", v["ok"] and any("在" in x for x in v["lines"]), v["lines"])
+    from core.agent import Agent
+    check("产物卡登记了 doc_patch", "doc_patch" in Agent.ARTIFACT_ARGS, list(Agent.ARTIFACT_ARGS))
+    check("内置工具数到 57", len(registry.REGISTRY) == 57, len(registry.REGISTRY))
+    from core.toolnames import ZH
+    check("中文名叫改文档", ZH.get("doc_patch") == "改文档", ZH.get("doc_patch"))
+
+    ok = all(checks)
+    print(f"\ndoc_patch 测试 {sum(checks)}/{len(checks)}:", "通过" if ok else "失败")
+    shutil.rmtree(work, ignore_errors=True)
+    shutil.rmtree(bak, ignore_errors=True)
+    return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

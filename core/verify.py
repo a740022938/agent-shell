@@ -18,7 +18,7 @@ RETRY = 2
 
 # 只核这几类"落了盘、且参数里能推出预期结果"的工具。
 # 别的工具（run_shell / run_python / fs_batch / zip_extract）效果不透明，一律记为"没核"。
-VERIFIABLE = ("write_file", "restore_file", "edit_file", "doc_write", "zip_pack")
+VERIFIABLE = ("write_file", "restore_file", "edit_file", "doc_write", "doc_patch", "zip_pack")
 
 # 改跨会话记忆的这几个：也落盘（data/memory.md），但不是"写一段我指定的内容"，
 # 得换一种核法——remember/forget 的参数里就带着那句话，直接去文件里找它还在不在。
@@ -292,8 +292,8 @@ def check(artifacts: list, work_dir: str, answer: str = "", ask: str = "") -> di
             msg = f"{f.name} 是 0 字节（恢复了但内容空）"
             lines.append("✗ " + msg)
             bad.append(msg)
-        elif a.get("tool") in ("doc_write", "zip_pack"):
-            # 这两类产物是二进制（docx/xlsx/pdf/zip），读首行只会读出乱码——报规模就够了
+        elif a.get("tool") in ("doc_write", "doc_patch", "zip_pack"):
+            # 这几类产物是二进制（docx/xlsx/pdf/zip），读首行只会读出乱码——报规模就够了
             lines.append(f"✓ {f.name} 在（{size} 字节）")
         else:
             try:
