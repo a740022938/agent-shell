@@ -242,6 +242,22 @@ chk("tidy 的 brief 说清是整理记忆", "整理记忆" in v["brief"], v["bri
 arts = []
 verify.note(arts, "find_sessions", {"query": "x"})
 chk("查会话不记账（只是读）", arts == [], arts)
+
+arts = []
+verify.note(arts, "desk_step", {"action": "click", "x": 1, "y": 2})
+v = verify.check(arts, str(work), answer="已点开菜单，选好了")
+chk("桌面动作记成「动了屏幕、没法核」，不判空口说完成", v["ok"] and v["desk"] == 1, v)
+chk("桌面动作的 brief 说清是动了屏幕", "动了屏幕" in v["brief"], v["brief"])
+chk("桌面动作的留档话也不冒充核过", "动了屏幕" in verify.note_text(v), verify.note_text(v))
+
+arts = []
+verify.note(arts, "click_text", {"text": "保存"})
+v = verify.check(arts, str(work), answer="已保存")
+chk("按字点同样记账（click_text 也算动手）", v["ok"] and v["desk"] == 1, v)
+
+arts = []
+v = verify.check(arts, str(work), answer="已保存")
+chk("真一次没动手却宣称做完了，仍然判假账", not v["ok"], v)
 memmod.PATH = real_mem
 
 print(f"\n收尾自检测试 {ok}/{ok + bad_n}" + ("：通过" if bad_n == 0 else "：有失败"))

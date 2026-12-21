@@ -192,12 +192,15 @@ def test_live():
         app.processEvents()
         time.sleep(0.05)
     check("点到了（标签收到一次按下）", win.hits == 1, f"hits={win.hits} / {out[:90]}")
-    check("返回里给了坐标", "@(" in out, out[:100])
+    # 第一百一十一刀起：点完直接回一张红圈图，回执是「[动手 …] 刚才：点了「xx」 (x,y) · 前台：…」
+    import re as _re
+    _m = _re.search(r"\((\d+),(\d+)\)", out)
+    check("返回里给了坐标", bool(_m), out[:100])
+    check("点完还回了一张图", "[[attach:" in out and "新图" in out, out.splitlines()[0])
 
     # --- 点得准不准：拿返回的坐标核对标签的屏幕矩形 ---
-    import re
     from PySide6.QtCore import QPoint
-    m = re.search(r"@\((\d+),(\d+)\)", out)
+    m = _m
     g = win.lab.geometry()
     # mapToGlobal 要的是**相对这个控件自己**的坐标，(0,0) 才是左上角；
     # 传 g.topLeft() 是相对父窗口的，会多叠一次偏移（这里踩过）

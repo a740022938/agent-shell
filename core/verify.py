@@ -27,6 +27,11 @@ VERIFIABLE = ("write_file", "restore_file", "edit_file", "doc_write", "doc_patch
 # 回答里一句「已删除」就被判成"空口说完成"，白叫回来补两步还留了个"自检没过"。
 MEMORY_TOOLS = ("remember", "forget")
 
+# 桌面动作：改了屏幕、不留文件。核不了「点对没点对」，但**必须记一笔**——
+# 否则账本空着，收尾会把「接管电脑干完了」判成"这一轮没调过工具"，白叫回来补一遍。
+DESK_TOOLS = ("desk_step", "click_text", "mouse_act", "key_input", "ui_click", "ui_type",
+              "ui_value", "flow_run", "flow_batch", "write_clipboard")
+
 # 太大的文件不逐字比，只核存在和规模（避免把几 MB 读进内存）
 BIG = 512 * 1024
 
@@ -97,6 +102,11 @@ def note(artifacts: list, name: str, args: dict) -> None:
     if name == "tidy_memory":
         # 合并/淘汰的结果没法从参数推出来，只能记"动过记忆"，明说没核
         artifacts.append({"tool": name, "opaque": True, "kind": "memory"})
+        return
+    if name in DESK_TOOLS:
+        # 桌面动作：改了屏幕，不留产物。不记这一笔，收尾会把「接管电脑干完了」
+        # 当成"这轮没调过工具"，白叫回来补一遍（真机上真误伤过一整轮）。
+        artifacts.append({"tool": name, "opaque": True, "kind": "desk"})
         return
     if name not in VERIFIABLE:
         if name in ("run_shell", "run_python", "fs_batch", "zip_extract"):
@@ -214,6 +224,7 @@ def check(artifacts: list, work_dir: str, answer: str = "", ask: str = "") -> di
     """
     lines, bad, opaque = [], [], 0
     memo = 0                    # 动了记忆但核不了的步数（tidy_memory）
+    desk = 0                    # 桌面动作的步数（改了屏幕，核不了，但得记账）
     # 同一个文件写了几次，按**最后一次**说（前面的都被后面覆盖了）
     last = {}
 
@@ -221,6 +232,8 @@ def check(artifacts: list, work_dir: str, answer: str = "", ask: str = "") -> di
         if a.get("opaque"):
             if a.get("kind") == "memory":
                 memo += 1
+            elif a.get("kind") == "desk":
+                desk += 1
             else:
                 opaque += 1
             continue
@@ -316,19 +329,19 @@ def check(artifacts: list, work_dir: str, answer: str = "", ask: str = "") -> di
             lines.append(f"✓ {f.name} 在（{size} 字节，首行「{_first_line(head)}」）")
 
     # 账本空、却说做完了：这不是"没东西可核"，这是最典型的假账
-    if not lines and not opaque and not memo and claims_done(answer):
+    if not lines and not opaque and not memo and not desk and claims_done(answer):
         msg = ("它说完成了，但这一轮没调过工具、也没有任何落盘动作"
                "（空口说完成）")
         lines.append("✗ " + msg)
         bad.append(msg)
     # 更狠的一种：人让它动手，它一件都没动，照样给结论
-    elif not lines and not opaque and not memo and asked_to_act(ask):
+    elif not lines and not opaque and not memo and not desk and asked_to_act(ask):
         msg = ("这条是让你动手的活，可这一轮一次工具都没调"
                "（没下载、没安装、没跑过任何东西）")
         lines.append("✗ " + msg)
         bad.append(msg)
 
-    if not lines and not opaque and not memo:
+    if not lines and not opaque and not memo and not desk:
         brief = "这轮没有落盘产物"
     elif bad:
         brief = f"{len(bad)} 项没核过"
@@ -340,9 +353,12 @@ def check(artifacts: list, work_dir: str, answer: str = "", ask: str = "") -> di
     if memo:
         brief += f"（另有 {memo} 步整理记忆，效果没法机核）" if brief else \
             f"{memo} 步整理记忆，效果没法机核"
+    if desk:
+        brief += f"（另有 {desk} 步动了屏幕，效果没法机核）" if brief else \
+            f"{desk} 步动了屏幕，效果没法机核"
 
     return {"ok": not bad, "lines": lines, "bad": bad,
-            "opaque": opaque, "memo": memo, "brief": brief}
+            "opaque": opaque, "memo": memo, "desk": desk, "brief": brief}
 
 
 def note_text(v: dict, exhausted: bool = False) -> str:
@@ -359,11 +375,15 @@ def note_text(v: dict, exhausted: bool = False) -> str:
             s += f"（另有 {v['opaque']} 步跑命令，效果没法机核）"
         if v.get("memo"):
             s += f"（另有 {v['memo']} 步整理记忆，效果没法机核）"
+        if v.get("desk"):
+            s += f"（另有 {v['desk']} 步动了屏幕，效果没法机核）"
         return s
     if v["opaque"]:
         return f"自检：这轮没走可核的落盘工具，{v['opaque']} 步命令的效果没法机核"
     if v.get("memo"):
         return f"自检：{v['memo']} 步整理记忆（合并/淘汰），结果没法机核"
+    if v.get("desk"):
+        return f"自检：这轮没落盘，{v['desk']} 步动了屏幕（点/打字/跑流程），结果没法机核"
     return ""
 
 
