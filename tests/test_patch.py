@@ -295,6 +295,9 @@ def main():
     ws.merge_cells("A6:A8")
     ws["B3"] = "上跨"
     ws.merge_cells("B3:B4")
+    ws["A10"] = "合计"
+    ws.merge_cells("A10:B10")        # 横向一格两列：删行后该整体上移，不能拆
+    ws["A11"] = "底注"
     wb.save(str(work / "删行合并.xlsx"))
     r = call("doc_patch", {"path": "删行合并.xlsx", "edits": [{"del_row": "待删这行"}]})
     wb2 = load_workbook(str(work / "删行合并.xlsx"))
@@ -307,6 +310,8 @@ def main():
     check("下面的数据都往上顶了一格",
           (ws2["A3"].value, ws2["A4"].value, ws2["A5"].value) == ("甲", "乙", "合并块"),
           (ws2["A3"].value, ws2["A4"].value, ws2["A5"].value))
+    check("横向合并的一行也整体上移（A10:B10 → A9:B9）",
+          "A9:B9" in got, got)
     check("回执报了挪了几处", "合并单元格跟着挪" in r, r)
     wb2.close()
 

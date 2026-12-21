@@ -503,6 +503,11 @@ Excel 行，下面的往上顶）、**只改第 N 处**（`find` 配 `nth`），
 都在原文件上改」，它 `list_dir → doc_patch → doc_patch`，**6/6 · 47 秒**，报价单的标题仍是
 标题样式、表还是 3 行，账目 B2 盘上就是 1500。
 
+真机验收 `scripts\try_office_live.py`：造一份「同事发来的」周报（页眉 / 居中标题 / 宋体小四 /
+表格）和一张月表（合并大标题 / 合并合计行 / 列宽 / 千分位），让它 `doc_patch` 改——删一行、
+填金额和备注、段尾补一句、改页眉，改完重开文件逐条核，**15/15**。这一步抓出了单测抓不到的
+一个真 bug：横向合并的合计行（`A8:B8`）删掉上面一行后会被当成「只剩一格」直接拆平。
+
 ### 一百多件工具，它每轮只看得到一组
 
 内置 62 件 + MCP 40 件 = 102 件。全摊在模型面前，光说明书就约 20K token——云模型只是费钱，
@@ -2640,7 +2645,7 @@ venv\Scripts\python.exe tests\test_backup.py       # 备份 / 回退 / 越界，
 venv\Scripts\python.exe tests\test_edit.py         # 改片段：CRLF 不改写 / 多处拒绝 / expect 护栏 / 自检核，24 项
 venv\Scripts\python.exe tests\test_office.py       # 写文档：docx 标题表格 / xlsx 数字与编号 / PDF 中文，29 项
 venv\Scripts\python.exe tests\test_zip.py          # 打包解包：相对路径 / zip-slip 挡下 / 同名跳过 / GBK 名，34 项
-venv\Scripts\python.exe tests\test_patch.py        # 改文档：跨 run 换字保粗体 / 填格子 / 前导零 / 夹心顺序 / 删段删行 / 第N处 / 页眉 / 合并格 / 删行挪合并区 / 补段落抄格式，77 项
+venv\Scripts\python.exe tests\test_patch.py        # 改文档：跨 run 换字保粗体 / 填格子 / 前导零 / 夹心顺序 / 删段删行 / 第N处 / 页眉 / 合并格 / 删行挪合并区 / 补段落抄格式 / 横向合并删行，78 项
 venv\Scripts\python.exe tests\test_av.py           # 音视频：探针字段 / 竖拍旋转 / 联系表 / 真语音转文字 / 切点落换气处，51 项
 venv\Scripts\python.exe tests\test_conv.py         # 换格式：判类挡越界 / 抽音轨 / 压小 / gif / EXIF 摆正 / 重名不覆盖，45 项
 venv\Scripts\python.exe tests\test_desk.py         # 动手即回图：真开窗真点 / 真打字读回 / 红圈像素 / 越界拒 / 按字点也回图 / 登记 62，28 项

@@ -122,7 +122,7 @@ def _unmerge_for_delete(ws, rn: int) -> tuple:
     也不行——delete_rows 会把框和值错开（实测 A5:A7 的合并块删掉上面一行后值丢了）。
     只有「先拆 / 删行 / 再按新坐标挂回」三步走，值和框才一起上移。
 
-    整块在上面 → 原样；整块在下面 → 上移一行；跨过这一行 → 缩掉一行；只剩一格 → 就拆开。
+    整块在上面 → 原样；整块在下面 → 上移一行；跨过这一行 → 缩掉一行；缩成单格才拆开（横向一格的不拆）。
     返回 (计划, 被挪动几处)。计划里是 (列起点, 列终点, 行起点, 行终点)。
     """
     plan, moved = [], 0
@@ -145,8 +145,10 @@ def _remount_merges(ws, plan, rn: int) -> None:
             lo, hi = lo - 1, hi - 1
         else:                                # 跨过被删的这行：缩掉一格
             hi = hi - 1
-        if hi <= lo:                         # 只剩一行，没有合并的必要
+        if hi <= lo and c1 == c2:            # 只剩一格（单格合并），没有合并的必要
             continue
+        # 注：hi <= lo 但横向跨了列（A8:B8 这种一行两格）**不是**"只剩一格"，
+        # 删掉上面一行后它该变成 A7:B7，别一并拆掉。
         a = f"{get_column_letter(c1)}{lo}"
         b = f"{get_column_letter(c2)}{hi}"
         try:
