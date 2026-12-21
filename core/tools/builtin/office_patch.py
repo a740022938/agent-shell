@@ -20,6 +20,7 @@
 改完**重新打开核一遍**：改没改成从盘上的文件看，不看内存里的对象。
 """
 import difflib
+import os
 import re
 from pathlib import Path
 
@@ -155,6 +156,29 @@ def _remount_merges(ws, plan, rn: int) -> None:
             ws.merge_cells(f"{a}:{b}")
         except Exception:                    # noqa: BLE001  挂不上就当没这块，别把整条改动弄挂
             pass
+
+
+def _cant_write(f: Path) -> str:
+    """动手之前先问一句：这份文件现在让不让我写。
+
+    用户最常撞的两堵墙不是代码 bug，是环境：
+      ① Word / Excel 正开着这份文件——Windows 下它是独占的，写进去直接
+         `PermissionError: [Errno 13]`，用户看到一串英文等于"程序坏了"；
+      ② 文件被设成只读（从别人那拷来的、从光盘/压缩包里解出来的很常见）。
+    这两种都能用一句人话讲清、并且给一条出路，所以先探一下，别等异常。
+    """
+    tip = ("两个办法：① 先把这份文件关掉，再让我改一次；"
+           "② 我另存一份副本改，原件一个字节都不碰。")
+    if not os.access(f, os.W_OK):                 # 只读属性 / 没有写权限
+        return f"这份文件是只读的，写不进去（{f}）。{tip}"
+    try:
+        with open(f, "r+b"):                      # 能拿到写句柄就说明没被独占
+            pass
+    except PermissionError:
+        return f"这份文件现在被别的程序占着（Word / Excel 开着它就会这样）。{tip}"
+    except OSError:                               # 其他毛病交给真正的改动去报
+        pass
+    return ""
 
 
 def _skel_docx(d) -> dict:
@@ -650,6 +674,9 @@ def doc_patch(path: str, edits, sheet: str = "") -> str:
     if not edits:
         return "edits 是空的：至少给一条改法（find/repl、cell/value、add、del、del_row 之一）"
 
+    why = _cant_write(f)
+    if why:
+        return why
     before = f.stat().st_size
     sk_before = _skeleton_of(f, ext)
     bak = _fs._backup(f)
@@ -660,6 +687,10 @@ def doc_patch(path: str, edits, sheet: str = "") -> str:
             done = _patch_xlsx(f, edits, sheet)
     except ImportError as e:
         return f"本机缺依赖（{e.name}），{ext} 改不了；可以先用 run_python 装：pip install {e.name}"
+    except PermissionError:
+        return (f"写不进去：文件在这一瞬间被别的程序拿走了（多半是刚打开 Word / Excel）。"
+                f"关掉它再让我改一次；备份在批次 "
+                f"{Path(bak).relative_to(_fs.BACKUP_ROOT).parts[0] if bak else '无'}")
     except Exception as e:                  # noqa: BLE001  库里抛什么就让人看见什么
         return f"改 {ext} 失败了（文件没动过，备份在批次 {Path(bak).relative_to(_fs.BACKUP_ROOT).parts[0] if bak else '无'}）：{type(e).__name__}: {e}"
 

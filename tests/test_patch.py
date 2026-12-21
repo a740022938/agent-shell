@@ -372,8 +372,43 @@ def main():
           "页眉 0" in r and "页脚 0" in r,
           [x for x in r.split("\n") if "骨架" in x])
 
-    # ---- 18. 收尾自检认这个产物 ----
-    print("18. 自检")
+    # ---- 18. 文件被占着 / 只读：给人话，不甩英文异常 ----
+    print("18. 被占着 / 只读")
+    import ctypes
+    import os
+    from ctypes import wintypes
+
+    locked = work / "占用中.docx"
+    shutil.copy2(work / "格式.docx", locked)
+    size_before = locked.stat().st_size
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.CreateFileW.restype = wintypes.HANDLE
+    h = k32.CreateFileW(str(locked), 0x80000000, 0, None, 3, 0x80, None)   # 独占读
+    try:
+        r = call("doc_patch", {"path": "占用中.docx", "edits": [{"add": "占着也改不了。"}]})
+        check("被独占时认出是「被占着」", "被别的程序占着" in r, r[:120])
+        check("回执给了出路（关掉 / 另存副本）", "关掉" in r and "副本" in r, r[:160])
+        check("没说成英文异常", "PermissionError" not in r and "Errno" not in r, r[:120])
+        check("文件一个字节没动", locked.stat().st_size == size_before, locked.stat().st_size)
+    finally:
+        k32.CloseHandle(h)
+
+    ro = work / "只读.docx"
+    shutil.copy2(work / "格式.docx", ro)
+    os.chmod(ro, 0o444)                     # Windows 上等价于勾了「只读」
+    try:
+        r = call("doc_patch", {"path": "只读.docx", "edits": [{"add": "只读也改不了。"}]})
+        check("只读时认出是「只读」", "只读" in r, r[:120])
+        check("只读也给同一条出路", "关掉" in r and "副本" in r, r[:160])
+    finally:
+        os.chmod(ro, 0o666)
+
+    r = call("doc_patch", {"path": "只读.docx", "edits": [{"add": "放开就能改了。"}]})
+    check("放开以后照样能改", r.startswith("已改") and "放开就能改了" in
+          Document(str(ro)).paragraphs[-1].text, r[:80])
+
+    # ---- 19. 收尾自检认这个产物 ----
+    print("19. 自检")
     ledger = []
     verify.note(ledger, "doc_patch", {"path": "总结.docx"})
     v = verify.check(ledger, str(work), answer="改好了")
