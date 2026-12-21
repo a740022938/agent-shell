@@ -279,7 +279,7 @@ def main():
     check("合并区没被拆掉", "B2:D2" in {str(x) for x in ws2.merged_cells.ranges},
           [str(x) for x in ws2.merged_cells.ranges])
     r = call("doc_patch", {"path": "合并.xlsx", "edits": [{"cell": "B2", "value": 42}]})
-    check("写左上角本来就行，不多嘴", "合并区" not in r, r)
+    check("写左上角本来就行，不多嘴", "是合并区" not in r, r.split("\n")[:2])
     wb2.close()
 
     # ---- 15. 删行：合并区得跟着挪，不能留个空框钉在原地 ----
@@ -351,8 +351,29 @@ def main():
     check("显式给了样式就照样式（不抄正文）", d3.paragraphs[-1].style.name.startswith("Heading"),
           d3.paragraphs[-1].style.name)
 
-    # ---- 17. 收尾自检认这个产物 ----
-    print("17. 自检")
+    # ---- 17. 骨架回执：把"工具到底动了什么"摊开，别让它嘴上多编一个 ----
+    print("17. 骨架回执")
+    r = call("doc_patch", {"path": "格式.docx", "edits": [{"add": "再来一句。"}]})
+    check("回执里有骨架这一行", "骨架：" in r, r[-200:])
+    check("Word 骨架报了段落 / 表格 / 页眉 / 页脚 / 图片",
+        all(k in r for k in ("段落", "表格", "页眉", "页脚", "图片")), r[-200:])
+    check("加了段就说段落 +1", "段落 +1" in r, r[-160:])
+    check("页脚数照实说是 0（它想编「加了个页脚」都没处落脚）",
+        "页脚 0" in r, [x for x in r.split("\n") if "页脚" in x])
+    r = call("doc_patch", {"path": "格式.docx",
+                          "edits": [{"find": "补的一段", "repl": "补的那段"}]})
+    check("只换几个字不动骨架，回执说无增减", "无增减" in r, r[-160:])
+    r = call("doc_patch", {"path": "合并.xlsx", "edits": [{"cell": "A1", "value": "新标题"}]})
+    check("Excel 骨架报工作表 / 行 / 合并区",
+        "工作表" in r and "合并区" in r, r[-200:])
+    r = call("doc_patch", {"path": "格式.docx", "edits": [{"del": "再来一句。"}]})
+    check("删了一段就说段落 -1", "段落 -1" in r, r[-160:])
+    check("删整段没给文档平白添页眉页脚（真机上它就是这么冒出来的）",
+          "页眉 0" in r and "页脚 0" in r,
+          [x for x in r.split("\n") if "骨架" in x])
+
+    # ---- 18. 收尾自检认这个产物 ----
+    print("18. 自检")
     ledger = []
     verify.note(ledger, "doc_patch", {"path": "总结.docx"})
     v = verify.check(ledger, str(work), answer="改好了")

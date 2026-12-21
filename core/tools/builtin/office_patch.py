@@ -157,6 +157,60 @@ def _remount_merges(ws, plan, rn: int) -> None:
             pass
 
 
+def _skel_docx(d) -> dict:
+    """数一数这份 Word 的骨架：有字的段落、表格、表行、页眉、页脚、图片。
+
+    为什么要数：模型会替工具**编副作用**。真机上就有一次，它回话说
+    「doc_patch 会自动加一个空页脚，现已删掉」——而实测部件清单一个没增、一个没减。
+    收尾自检只核「产物在不在」，管不到「它嘴上多说的那一句」。
+    回执里把骨架摊开，「加了个页脚」这种话当场没处落脚。
+    """
+    names = [str(p.partname) for p in d.part.package.iter_parts()]
+    return {
+        "段落": sum(1 for p in d.paragraphs if (p.text or "").strip()),
+        "表格": len(d.tables),
+        "表行": sum(len(t.rows) for t in d.tables),
+        "页眉": sum(1 for n in names if "/header" in n),
+        "页脚": sum(1 for n in names if "/footer" in n),
+        "图片": sum(1 for n in names if "/media/" in n),
+    }
+
+
+def _skel_xlsx(wb) -> dict:
+    """Excel 的骨架：工作表、行、合并区（这三样最容易被改花）。"""
+    return {
+        "工作表": len(wb.sheetnames),
+        "行": sum(ws.max_row for ws in wb.worksheets),
+        "合并区": sum(len(ws.merged_cells.ranges) for ws in wb.worksheets),
+    }
+
+
+def _skeleton_of(f, ext) -> dict:
+    """从**盘上**重新读一份来数（不信内存对象），数不出来就返回空，不拦改动。"""
+    try:
+        if ext == DOCX:
+            from docx import Document
+            return _skel_docx(Document(str(f)))
+        from openpyxl import load_workbook
+        wb = load_workbook(str(f))
+        sk = _skel_xlsx(wb)
+        wb.close()
+        return sk
+    except Exception:                        # noqa: BLE001  数骨架失败不该影响改文件
+        return {}
+
+
+def _skel_line(before: dict, after: dict) -> str:
+    """把"改前 → 改后"的骨架压成一句：没变就直说没变，变了就说哪样变了几。"""
+    if not before or not after:
+        return ""
+    bits = " · ".join(f"{k} {v}" for k, v in after.items())
+    diff = [f"{k} {after[k] - before.get(k, after[k]):+d}"
+            for k in after if k in before and after[k] != before[k]]
+    return (f"骨架：{bits}（与改前相比：" + ("、".join(diff) if diff else "无增减")
+            + "；工具只动上面这几条说的内容，没说的一律没发生）")
+
+
 def _add_like_body(d, text: str, style) -> tuple:
     """段尾补一段，**格式跟着正文走**。
 
@@ -213,6 +267,11 @@ def _docx_spots(d):
                         out.append((f"表 {ti} 第 {ri} 行第 {ci} 格", p, "table"))
     for si, sec in enumerate(d.sections, 1):
         for kind, part in (("页眉", sec.header), ("页脚", sec.footer)):
+            # 关键：这个文档本来没有页眉/页脚时，`part.paragraphs` 会**现场造一个空的出来**
+            # （python-docx 的 _add_definition），于是"只删了一段"的文档改完平白多出空页眉空页脚。
+            # 真机上模型看见了，如实回了句「doc_patch 会自动加一个空页脚」——当时我们以为它在编。
+            if part.is_linked_to_previous:      # 没这个部件，别为了找字把它造出来
+                continue
             tag = kind if len(d.sections) == 1 else f"{kind} {si}"
             for p in part.paragraphs:
                 if (p.text or "").strip():
@@ -592,6 +651,7 @@ def doc_patch(path: str, edits, sheet: str = "") -> str:
         return "edits 是空的：至少给一条改法（find/repl、cell/value、add、del、del_row 之一）"
 
     before = f.stat().st_size
+    sk_before = _skeleton_of(f, ext)
     bak = _fs._backup(f)
     try:
         if ext == DOCX:
@@ -623,4 +683,7 @@ def doc_patch(path: str, edits, sheet: str = "") -> str:
     okn = len(re_lines) - len(bad)
     body += f"\n重开核对：{okn}/{len(re_lines)} 条对得上" + ("（对不上的标了 ✗）" if bad else "")
     body += "\n" + "\n".join("  " + x for x in re_lines)   # 每条都摊开：只说"N/N"等于让人信我
+    sk = _skel_line(sk_before, _skeleton_of(f, ext))
+    if sk:
+        body += "\n" + sk
     return body
