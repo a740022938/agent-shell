@@ -143,6 +143,13 @@ class _Composer(QPlainTextEdit):
             self._ime_commit = time.monotonic()     # 刚刚上屏完
         super().inputMethodEvent(event)
 
+    def canInsertFromMimeData(self, src) -> bool:
+        """粘贴前的闸门：默认实现只认文字 / HTML，纯截图会被判成 False，
+        直接拦下——下面的 insertFromMimeData 压根收不到。有图就放行，收图在那边。"""
+        if src.hasImage():
+            return True
+        return super().canInsertFromMimeData(src)
+
     def insertFromMimeData(self, src) -> None:
         """粘贴：图就收进附件条，别让它变成一段二进制垃圾文字。
 

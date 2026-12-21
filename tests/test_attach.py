@@ -133,6 +133,7 @@ chk("只发图也能组出数组",
 print("— 界面：粘贴 / 拖入 / 发送 / 恢复 —")
 from PySide6.QtWidgets import QApplication               # noqa: E402
 from PySide6.QtGui import QImage                          # noqa: E402
+from PySide6.QtCore import QMimeData                     # noqa: E402
 
 app = QApplication.instance() or QApplication([])
 
@@ -143,12 +144,23 @@ w = MainWindow()
 w.input.clear()
 chk("一开始没有附件", w._atts == [] and not w.att_bar.isVisible())
 
-# 粘贴：走 _Composer 的真入口
-src = QImage(40, 40, QImage.Format_RGB32)
-src.fill(0x3366CC)
-w.input.image_pasted.emit(src)
-chk("粘贴后进了附件条", len(w._atts) == 1, w._atts)
+# 粘贴闸门：纯截图也要放行。QTextEdit 默认 canInsert 只认文字/HTML，纯图会被
+# 判 False 直接拦下，收图逻辑根本收不到——这条回归盯的就是这道闸。
+shot = QImage(40, 40, QImage.Format_RGB32)
+shot.fill(0x3366CC)
+md_img = QMimeData()
+md_img.setImageData(shot)
+chk("纯图能过粘贴闸门（canInsert）", w.input.canInsertFromMimeData(md_img) is True)
+
+md_txt = QMimeData()
+md_txt.setText("hello")
+chk("纯文字闸门照常放行", w.input.canInsertFromMimeData(md_txt) is True)
+
+# 真走收图入口（不再直接 emit 信号），图进附件条
+w.input.insertFromMimeData(md_img)
+chk("粘贴纯图后进了附件条", len(w._atts) == 1, w._atts)
 chk("附件条露出来了", not w.att_bar.isHidden())
+chk("纯图不往文本框写字", w.input.toPlainText() == "", w.input.toPlainText())
 
 tmp = os.path.join(tempfile.gettempdir(), "attach-drop-test.png")
 with open(tmp, "wb") as f:
@@ -215,7 +227,7 @@ chk("重开会话缩略图还在", len(thumbs2) >= 1, len(thumbs2))
 
 # 只发图不写字
 w.input.clear()
-w.input.image_pasted.emit(src)
+w.input.image_pasted.emit(shot)
 n_before = len(w.chat.findChildren(CV.UserBubble))
 n_msgs = len(w.agent.session.messages)
 w._send()
