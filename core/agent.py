@@ -20,8 +20,8 @@ import time
 from pathlib import Path
 
 from . import (artifacts, attach, config, context, events, handoff, journal, memory,
-               nudge, ocr, presets, secret, store, toolnames, tools, verify,
-               watchdog)
+               nudge, ocr, presets, secret, smalltalk, store, toolnames, tools,
+               verify, watchdog)
 from .client import LLMClient
 from .logging import log
 from .session import Session
@@ -144,6 +144,19 @@ SYSTEM_TMPL = """你是一个运行在用户本机的桌面 Agent，靠工具真
 单次任务最多 {max_steps} 步。{pending}
 
 {memory}"""
+
+# 寒暄那一轮的提示词：就这几句。
+# 整篇干活规矩（列计划 / 留痕 / 表格 / 21 条规则）一句都不给它看——
+# 它看不到"表格"和"计划"，就没有条件把它们搬出来。
+SMALL_TMPL = """你是一个运行在用户本机的桌面助手。
+这一轮用户只是打招呼、道谢或确认一句，**不是任务**。
+
+像人一样回：一两句话，说完就停。
+- 不要列计划，不要开表格，不要分点；
+- 不要介绍你有什么能力、能干什么；
+- 不要主动问"需要我帮你做什么"，也不要顺手给三条建议；
+- 不用调用工具（这一轮也没有工具给你）。
+"""
 
 # 不支持工具调用的模型走这一套：不给它幻想"我能读文件"，不然它会一本正经地编
 SYSTEM_CHAT_TMPL = """你是一个运行在用户本机的桌面助手。注意：当前使用的模型不支持工具调用，
@@ -519,6 +532,7 @@ class Agent:
         self._artifacts = []                # 收尾自检要核的产物
         self._verifies = 0
         self._empty_retries = 0             # 空回已补几次（见 EMPTY_RETRY）
+        self._small = False                 # 这一轮是不是寒暄（见 core/smalltalk.py）
         self._open = {}                     # 上一轮"跑满待续"的账（有就在提示里给它接上）
         self._keep_open = False             # 这一轮走满，账要留给下一条「继续」，别销
         self._open_step = 0
@@ -538,6 +552,20 @@ class Agent:
         max_steps = int(self.cfg.get("max_steps", 8))
         if not self.has_tools:
             max_steps = 1                       # 没工具就没有第两步
+
+        # 寒暄闸：先认来意，再决定进不进工具循环。
+        # 一句话招呼被当成活干，根子在"整篇提示词都是给干活写的"——
+        # 它照着规矩列计划、开表格、问要不要帮忙，不是它不听话，是我们没给它分路。
+        # 这里认出寒暄就换一套极短提示、一个工具表都不发、只走一步（见 core/smalltalk.py）。
+        _last_user = next((m for m in reversed(self.session.messages)
+                           if m.get("role") == "user"), {}) or {}
+        _attach = bool(_last_user.get("images")) or bool(
+            ATTACH_RE.search(str(_last_user.get("content") or "")))
+        self._small = bool(self.has_tools and smalltalk.is_smalltalk(
+            str(_last_user.get("content") or ""), has_attach=_attach))
+        if self._small:
+            max_steps = 1
+            log("这一轮是寒暄，不进工具循环：只回一句话")
         cs = context.settings(self.cfg)
 
         # 工具懒加载：先认这轮像什么活（core/presets.py），挂相应的几组，其余挂起，
@@ -552,6 +580,8 @@ class Agent:
         # schemas / extra / system 三者都必须每步现算：模型中途 enable_group 挂上
         # 一组后，这一步的工具表、预算、以及「还有哪些没挂」那段话全都要跟着变。
         def schemas_now() -> list:
+            if self._small:
+                return []                   # 寒暄不需要扳手，给了它就想拧
             return tools.schemas() if self.has_tools else []
 
         def pending_text() -> str:
@@ -586,6 +616,8 @@ class Agent:
 
         def system_now() -> dict:
             ident = _local_identity()
+            if self._small:
+                return {"role": "system", "content": SMALL_TMPL}
             text = (SYSTEM_TMPL if self.has_tools else SYSTEM_CHAT_TMPL).format(
                 work_dir=tools.WORK_DIR, max_steps=max_steps,
                 art_dir=artifacts.dir_of(self.session.id),
@@ -756,6 +788,13 @@ class Agent:
                     self._said = text
 
                 if not calls:
+                    if self._small:
+                        # 寒暄没有产物，也没有假账可查：直接收尾。
+                        # 让自检在这儿插一句"没核实"，只会把一句招呼变成一段报告。
+                        self.session.add_assistant(text, ui=self._ui_brief_data())
+                        self._turn_saved = True
+                        self._finish("完成")
+                        return
                     # 它准备收尾。先核一遍这轮落盘的东西——不核上就不让它收工，
                     # 免得"写好了"只是它以为写好了（小模型最常见的假账）。
                     v = verify.check(self._artifacts, tools.WORK_DIR, answer=text,
