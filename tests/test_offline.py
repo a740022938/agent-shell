@@ -39,13 +39,14 @@ class _Srv(BaseHTTPRequestHandler):
 
 
 def cfg_with(local_url: str, provider: str = "deepseek",
-             cloud_url: str = "http://127.0.0.1:9/v1") -> dict:
+             cloud_url: str = "http://127.0.0.1:9/v1",
+             strata_url: str = "http://127.0.0.1:9/v1") -> dict:
     return {
         "provider": provider,
         "providers": {
             "local": {"label": "本地 llama.cpp", "base_url": local_url,
                       "model": "qwen4", "api_key": "sk-local"},
-            "strata": {"label": "Strata（本机 8080）", "base_url": "http://127.0.0.1:8080/v1",
+            "strata": {"label": "Strata（本机 8080）", "base_url": strata_url,
                        "model": "qwen4-35b-a3b-balanced", "api_key": "sk-strat"},
             "deepseek": {"label": "DeepSeek", "base_url": cloud_url,
                          "model": "deepseek-flash", "api_key": "sk-x"},
@@ -70,6 +71,8 @@ def main():
         got = offline.classify(text)
         chk(f"{text[:38] or '（空）'} → {want}", got == want, got)
 
+    # 本机地址一律给死端口（9 号从来没人听）：测试自己造"都没起"，不借这台机器的现状——
+    # 演练当晚 Strata 真起着，这三条立刻挂过。
     print("\n2. 本机没起时，提示指向启动器")
     c = cfg_with("http://127.0.0.1:8686/v1")
     say = offline.hint(c, "deepseek", "<urlopen error [Errno 11001] getaddrinfo failed>")
