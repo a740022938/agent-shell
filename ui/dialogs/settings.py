@@ -218,6 +218,13 @@ class SettingsDialog(QDialog):
             "开了它，模型才看得见 run_shell 这个工具。\n"
             "标准档下每次执行都会问你；完全档直接跑")
 
+        notify = self.cfg.get("notify") or {}
+        self.notify_tray = QCheckBox("后台任务弹托盘气泡")
+        self.notify_tray.setChecked(bool(notify.get("tray", True)))
+        self.notify_sound = QCheckBox("后台任务提示音")
+        self.notify_sound.setChecked(bool(notify.get("sound", True)))
+        self.notify_sound.setToolTip("跑完 / 失败 / 盯出结论时响一声；不想被叮就关掉")
+
         ctx = self.cfg.get("context") or {}
         self.ctx_max = QSpinBox()
         self.ctx_max.setRange(8, 512)
@@ -268,6 +275,8 @@ class SettingsDialog(QDialog):
         form.addRow("跨会话记忆", self.mem_mode)
         form.addRow("", mem_hint)
         form.addRow("", self.shell)
+        form.addRow("托盘气泡", self.notify_tray)
+        form.addRow("提示音", self.notify_sound)
 
         # --- 模型页专属的动作：接管 / 探测 / 测试，留在这一页里 ---
         #     放页签外面会在「工具」页也杵着，跟那一页毫无关系
@@ -787,6 +796,8 @@ class SettingsDialog(QDialog):
             "max_steps": self.max_steps.value(),
             "context": ctx,
             "enable_shell": self.shell.isChecked(),
+            "notify": {"tray": self.notify_tray.isChecked(),
+                       "sound": self.notify_sound.isChecked()},
             "memory": config.set_memory_mode(
                 self.cfg, self.mem_mode.currentData(),
                 name=self.combo.currentData()),

@@ -44,6 +44,37 @@ def is_image(path: str) -> bool:
     return Path(str(path)).suffix.lower() in MIME
 
 
+# 认粘贴进来的本地文件路径：先吃带引号的整体，再吃不带引号到空白为止。
+# 只认图片后缀、且文件真实存在；认不出的（目录、别的类型）原样留在正文。
+_PATH_RE = re.compile(r'"[A-Za-z]:\\[^"]*"|[A-Za-z]:\\[^\s"]+')
+
+
+def extract_attached(text: str) -> tuple[str, list[str]]:
+    """把文本里的本地图片路径抽成附件。返回 (剩余正文, 附件 id 列表)。
+
+    三种传文件习惯里，拖入和截图粘贴已经直接进附件条；这条补的是
+    「复制文件地址再粘贴」——地址落在输入框文字里，不抽出来的话模型
+    只会看到一串路径字符串，看不到图。
+    """
+    if not text:
+        return text, []
+    atts: list[str] = []
+
+    def _pick(m: re.Match) -> str:
+        raw = m.group(0).strip().strip('"').strip("'")
+        if is_image(raw) and Path(raw).is_file():
+            try:
+                atts.append(save_file(raw))
+                return ""          # 抽走，不留进正文
+            except OSError:
+                return m.group(0)
+        return m.group(0)
+
+    out = _PATH_RE.sub(_pick, text)
+    out = "\n".join(line.rstrip() for line in out.splitlines()).strip()
+    return out, atts
+
+
 def save_bytes(data: bytes, ext: str = ".png") -> str:
     """存一张图，返回 id（同内容同 id，自动去重）。"""
     ext = ext.lower() if ext else ".png"

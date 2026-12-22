@@ -552,6 +552,9 @@ def main() -> int:
             def _update_info(self):
                 pass
 
+            def _push_notification(self, *a, **k):
+                pass
+
         body = "$ ffmpeg -i a.mp4\n帧 1\n帧 2\n帧 3\n压完了：a-out.mp4 18MB"
         MainWindow._on_job_done(FakeSelf(), "run", "压 4K", body)
         text, ok = got[-1]

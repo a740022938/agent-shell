@@ -23,7 +23,7 @@ import time
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from . import desktop, flows, logging as logmod
+from . import desktop, flows, logging as logmod, probes
 
 ROOT = Path(__file__).resolve().parents[1]
 # 测试期间（回归脚本设了 AGENT_LOG_DIR）任务账和跑批产物也一起改道，
@@ -222,15 +222,31 @@ def failure_brief(job: dict, tail_lines: int = 30) -> str:
 
 
 def add(kind: str, **kw) -> dict:
-    """加一条任务，next_ts 立刻算好。"""
-    if kind not in ("flow", "watch", "run"):
-        raise ValueError(f"不认识的任务类型 {kind}，只有 flow / watch / run")
+    """加一条任务，next_ts 立刻算好。
+
+    kind:
+      flow  到点跑一份存好的流程
+      run   后台跑一条命令
+      watch 盯画面（旧）或非画面信号，命中只通知
+      wait  等一个事件信号，命中后跑绑定的动作（flow / run），一次性
+
+    向后兼容：retries / retry_delay / next / attempt 这些新字段不给就走旧行为——
+    不重试、不接力、从零开始。
+    """
+    if kind not in ("flow", "watch", "run", "wait"):
+        raise ValueError(f"不认识的任务类型 {kind}，只有 flow / watch / run / wait")
     items = load()
     n = 1
     while any(j.get("id") == f"j{n}" for j in items):
         n += 1
     job = {"id": f"j{n}", "kind": kind, "enabled": True, "created": time.time()}
     job.update(kw)
+    # 重试与接力的默认值：缺省即旧行为（不重试、不接力）
+    job.setdefault("retries", 0)
+    job.setdefault("retry_delay", 30)
+    job.setdefault("next", "")
+    job.setdefault("attempt", 0)
+
     if kind == "flow":
         if not str(job.get("flow") or "").strip():
             raise ValueError("flow 任务要给 flow（流程名）")
@@ -243,9 +259,17 @@ def add(kind: str, **kw) -> dict:
         job.setdefault("verify", "")
         job["state"] = "pending"
         job["log"] = str(LOG_DIR / f"{job['id']}.log")
+    elif kind == "wait":
+        cond = job.get("cond") or {}
+        if not str(cond.get("type") or "").strip():
+            raise ValueError("wait 任务要给 cond（事件条件，见 probes）")
+        action = job.get("action") or {}
+        if action.get("kind") not in ("flow", "run"):
+            raise ValueError("wait 任务要给 action（flow 或 run 动作）")
+        job.setdefault("interval", 5)
     else:
-        if not str(job.get("window") or "").strip():
-            raise ValueError("watch 任务要给 window（窗口标题关键词）")
+        if not str(job.get("window") or "").strip() and not job.get("cond"):
+            raise ValueError("watch 任务要给 window（窗口关键词）或 cond（非画面条件）")
         job.setdefault("mode", "change")
         job.setdefault("interval", 2)
         job.setdefault("settle", 3)
@@ -350,6 +374,33 @@ def _as_bat(cmd: str, jid: str) -> tuple[str, str]:
     return f'cmd /c "{bat}"', f"（多行命令，已存成 {bat} 再跑）"
 
 
+_COND_ZH = {
+    "window_present": "窗口出现", "window_gone": "窗口消失",
+    "proc_present": "进程在跑", "proc_gone": "进程退出",
+    "port_open": "端口通了", "port_closed": "端口断开",
+    "file_exists": "文件出现", "file_changed": "文件改动",
+    "dir_idle": "目录不再增长",
+}
+
+
+def _cond_text(cond: dict) -> str:
+    cond = cond or {}
+    kind = str(cond.get("type") or "")
+    tgt = str(cond.get("target") or cond.get("path") or cond.get("port") or "")
+    zh = _COND_ZH.get(kind, kind)
+    return f"{zh}「{tgt}」" if tgt else zh
+
+
+def _tail_extras(job: dict) -> str:
+    """重试 / 接力这两条附加说明，拼在描述尾巴上。"""
+    bits = []
+    if int(job.get("retries") or 0) > 0:
+        bits.append(f"失败重试 {int(job['retries'])} 次")
+    if str(job.get("next") or "").strip():
+        bits.append(f"成了接力 {job['next']}")
+    return ("（" + " · ".join(bits) + "）") if bits else ""
+
+
 def describe(job: dict) -> str:
     """给界面/模型看的一行说明。"""
     kind = job.get("kind")
@@ -365,7 +416,7 @@ def describe(job: dict) -> str:
             when = "一次 @" + datetime.fromtimestamp(float(w.get("ts") or 0)).strftime("%m-%d %H:%M")
         else:
             when = "时间没设对"
-        return f"{when} 跑流程「{job.get('flow')}」"
+        return f"{when} 跑流程「{job.get('flow')}」{_tail_extras(job)}"
     if kind == "run":
         # 名字要在前面：任务是「装 某某」「压 4K」这种，命令一长就全被截掉，
         # 只剩一串路径，界面上根本分不清哪条是哪条。
@@ -375,7 +426,17 @@ def describe(job: dict) -> str:
         state = {"pending": "等着起跑", "running": "在跑",
                  "done": "跑完了", "failed": "跑失败了",
                  "lost": "重启前就在跑，结果没接住"}.get(str(job.get("state") or ""), "状态不明")
-        return f"{name}（{state}）：{cmd}"
+        return f"{name}（{state}）：{cmd}{_tail_extras(job)}"
+    if kind == "wait":
+        act = job.get("action") or {}
+        if act.get("kind") == "flow":
+            what = f"跑流程「{act.get('flow')}」"
+        else:
+            what = "跑后台命令"
+        return f"等 {_cond_text(job.get('cond'))}，就{what}（每 {job.get('interval', 5)} 秒看一眼）{_tail_extras(job)}"
+    # watch：有 cond 走非画面信号，否则是旧的盯窗口画面
+    if job.get("cond"):
+        return f"盯 {_cond_text(job.get('cond'))}（每 {job.get('interval')} 秒看一眼）"
     mode = "变了就叫" if job.get("mode") == "change" else f"连续 {job.get('settle')} 次不变就叫"
     return f"盯「{job.get('window')}」{mode}（每 {job.get('interval')} 秒看一眼）"
 
@@ -437,6 +498,7 @@ class Scheduler:
         self._thread = None
         self._state: dict[str, dict] = {}      # job id → {hash, same}
         self._runs: dict[str, threading.Thread] = {}   # job id → 正在跑命令的线程
+        self._armed: dict[str, float] = {}     # 接力待启用：job id → 起跑时刻
 
     def start(self) -> None:
         if self._thread and self._thread.is_alive():
@@ -480,13 +542,64 @@ class Scheduler:
                 dirty |= self._watch(j, now)
             elif j.get("kind") == "run":
                 dirty |= self._run_cmd(j, now)
+            elif j.get("kind") == "wait":
+                dirty |= self._wait(j, now)
         if dirty:
+            # 接力待启用的任务，在本轮快照里一并拉起，再随快照落盘
+            for x in items:
+                if x.get("id") in self._armed:
+                    x["enabled"] = True
+                    x["next_ts"] = self._armed.pop(x["id"])
             # temp 的任务（面板上点「跑一次」排的）跑完就不留痕，
             # 不然点十次就攒十条「停 · 成」的残行，还得手删
             keep = [j for j in items if not j.get("_gone")]
             for j in keep:
                 j.pop("_gone", None)
             save_all(keep)
+
+    def _trigger_next(self, j: dict) -> None:
+        """当前任务成了，把接力的下一条拉起来。
+
+        被接力的那条建好时是停用挂起的；这里只启用、排到马上起跑。
+        接力只是启动另一条后台任务，不替你给模型发消息（那条分界线见 ask_about_job）。
+        """
+        nid = str(j.get("next") or "").strip()
+        if not nid:
+            return
+        # 先登记到本轮快照（tick 末尾存盘时一并落下，不被开头快照覆盖）；
+        # 同时直接改盘，让立刻下一次扫描也能看到。
+        self._armed[nid] = time.time() + MIN_GAP
+        items = load()
+        for nxt in items:
+            if nxt.get("id") == nid:
+                nxt["enabled"] = True
+                nxt["next_ts"] = self._armed[nid]
+                save_all(items)
+                logmod.log(f"任务 {j.get('id')} 成了，接力 {nid}")
+                return
+
+    def _retry_or_stop(self, j: dict, now: float, ok: bool, out: str) -> bool:
+        """动作失败后的重试判定。返回 True 表示这一轮要按「还会再试」留着。
+
+        有额度：attempt 加一、排 retry_delay 后再跑，记 last 但不外送（不吵）；
+        没额度：停用，交给调用方 emit fail。
+        """
+        if ok:
+            j["attempt"] = 0
+            return False
+        attempt = int(j.get("attempt") or 0)
+        retries = int(j.get("retries") or 0)
+        if attempt < retries:
+            j["attempt"] = attempt + 1
+            j["enabled"] = True
+            j["next_ts"] = now + max(MIN_GAP, int(j.get("retry_delay") or 30))
+            j["last"] = {"ts": now, "ok": False,
+                         "text": f"第 {attempt + 1} 次没成，{j['next_ts'] - now:.0f} 秒后重试："
+                                 + out[:TEXT_KEEP]}
+            logmod.log(f"任务 {j.get('id')} 第 {attempt + 1}/{retries} 次失败，待重试")
+            return True
+        j["attempt"] = attempt
+        return False
 
     def _run_flow(self, j: dict, now: float) -> bool:
         name = j.get("flow") or ""
@@ -499,6 +612,12 @@ class Scheduler:
             ok = False
         j["last"] = {"ts": now, "ok": ok, "text": out[:TEXT_KEEP]}
         when = j.get("when") or {}
+
+        if self._retry_or_stop(j, now, ok, out):
+            return True          # 还会重试，这轮不外送
+
+        if ok:
+            self._trigger_next(j)
         if j.get("temp"):
             j["_gone"] = True          # 面板上点的一次，跑完就别留行
         elif str(when.get("type") or "") == "once":
@@ -608,8 +727,25 @@ class Scheduler:
         text = err or (tail_text_.strip() or "（命令没说任何话）")
         if check_note:
             text = f"{text}\n\n{check_note}"
+
+        # 失败重试：还有额度就排一次重跑，记 last 但不外送（不吵）；不替你找模型诊断。
+        attempt = int(j.get("attempt") or 0)
+        retries = int(j.get("retries") or 0)
+        if not ok and attempt < retries:
+            patch(jid, state="pending", enabled=True,
+                  next_ts=time.time() + max(MIN_GAP, int(j.get("retry_delay") or 30)),
+                  attempt=attempt + 1, code=code, seconds=secs,
+                  last={"ts": time.time(), "ok": False,
+                        "text": f"第 {attempt + 1} 次没成，稍后重试：{text[:TEXT_KEEP]}"})
+            self._runs.pop(jid, None)
+            logmod.log(f"后台命令「{title}」第 {attempt + 1}/{retries} 次失败，待重试")
+            return
+
+        if ok:
+            j["attempt"] = 0
+            self._trigger_next(j)
         patch(jid, state=("done" if ok else "failed"), enabled=False, next_ts=0,
-              ended=time.time(), code=code, seconds=secs,
+              ended=time.time(), code=code, seconds=secs, attempt=attempt,
               last={"ts": time.time(), "ok": ok, "text": text[:TEXT_KEEP]})
         # 线程跑完了就把登记撤掉：不撤的话每个跑过的任务都留一条死线程在字典里，
         # 跑一天下来几十条，还会让「同 id 再起一次」判成「已经在跑」。
@@ -617,12 +753,35 @@ class Scheduler:
         logmod.log(f"后台命令「{title}」{'OK' if ok else 'FAIL'} code={code} {secs}s")
         self._emit("run" if ok else "fail", title, text[:TEXT_KEEP])
 
+    def _probe(self, j: dict) -> tuple[bool, str]:
+        """跑一次非画面探测。返回 (是否命中, 说明)；基线存在 _state 里。"""
+        jid = j.get("id") or ""
+        st = self._state.setdefault(jid, {})
+        baseline = st.get("probe")
+        try:
+            hit, detail, new_base = probes.evaluate(j.get("cond") or {}, baseline)
+        except Exception as e:                           # noqa: BLE001
+            return False, f"探测没跑成：{type(e).__name__}: {e}"
+        st["probe"] = new_base
+        return hit, detail
+
     def _watch(self, j: dict, now: float) -> bool:
         jid = j.get("id") or ""
-        title = j.get("title") or f"盯「{j.get('window')}」"
         interval = max(MIN_GAP, float(j.get("interval") or 2))
         j["next_ts"] = now + interval
 
+        # 非画面信号：窗口/进程/端口/文件/目录，走 probes 判定，命中即通知并自停
+        if j.get("cond"):
+            title = j.get("title") or f"盯 {_cond_text(j.get('cond'))}"
+            hit, detail = self._probe(j)
+            if hit:
+                j["enabled"] = False
+                j["next_ts"] = 0
+                j["last"] = {"ts": now, "ok": True, "text": detail}
+                self._emit("watch", title, f"{detail}。盯梢到此结束。")
+            return True
+
+        title = j.get("title") or f"盯「{j.get('window')}」"
         try:
             im, real = grab_window(j.get("window") or "")
             sig = signature(im)
@@ -663,4 +822,44 @@ class Scheduler:
                 self._emit("watch", title,
                            f"「{real}」已经连续 {st['same']} 次没变化，应该跑完了。")
                 return True
+        return True
+
+    def _wait(self, j: dict, now: float) -> bool:
+        """事件触发：条件命中后跑绑定的动作（flow / run），一次性，跑完结自停。"""
+        jid = j.get("id") or ""
+        interval = max(MIN_GAP, float(j.get("interval") or 5))
+        j["next_ts"] = now + interval
+        title = j.get("title") or f"等 {_cond_text(j.get('cond'))}"
+
+        hit, detail = self._probe(j)
+        if not hit:
+            return True
+
+        # 条件命中：wait 自己停掉，动作交给对应执行路径
+        j["enabled"] = False
+        j["next_ts"] = 0
+        j["last"] = {"ts": now, "ok": True, "text": detail}
+        action = j.get("action") or {}
+
+        if action.get("kind") == "flow":
+            self._emit("watch", title, f"{detail}，开始跑流程「{action.get('flow')}」。")
+            # 直接复用流程执行：把动作包成一条临时 flow 任务交给 _run_flow
+            flow_job = {"id": f"{jid}-act", "kind": "flow", "flow": action.get("flow"),
+                        "vars": action.get("vars") or {}, "title": title,
+                        "when": {"type": "once"}, "temp": True,
+                        "retries": j.get("retries", 0), "retry_delay": j.get("retry_delay", 30),
+                        "next": j.get("next", ""), "attempt": 0, "enabled": True}
+            self._run_flow(flow_job, now)
+            return True
+
+        # run 动作：落一条临时 run 任务起跑，跑完按现有 _gone 清理
+        act = dict(action)
+        act.update({"title": title, "temp": True, "retries": j.get("retries", 0),
+                    "retry_delay": j.get("retry_delay", 30), "next": j.get("next", ""),
+                    "attempt": 0})
+        sub = add("run", **{k: v for k, v in act.items()
+                            if k in ("cmd", "cwd", "timeout", "verify", "title", "temp",
+                                     "retries", "retry_delay", "next", "attempt")})
+        self._emit("watch", title, f"{detail}，已启动后台命令。")
+        self._run_cmd(sub, now)
         return True

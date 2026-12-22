@@ -15,6 +15,7 @@
 ZH = {
     # ---- 内置 ----
     "ask_user": "让你选",
+    "authorize_path": "目录授权",
     "find_files": "找文件",
     "list_dir": "列目录",
     "lnk_target": "解快捷方式",
@@ -64,7 +65,8 @@ ZH = {
     "flow_batch": "批量跑",
     # ---- 后台任务（core/tools/builtin/jobs.py）----
     "job_flow": "定时跑流程",
-    "job_watch": "盯窗口",
+    "job_watch": "盯梢",
+    "job_wait": "等事件跑动作",
     "job_run": "后台跑命令",
     "job_tail": "看跑到哪了",
     "job_list": "看任务",

@@ -16,7 +16,7 @@ from PySide6.QtGui import (QImage, QKeySequence, QPixmap, QShortcut,
 from PySide6.QtWidgets import (
     QApplication, QComboBox, QDialog, QHBoxLayout, QLabel, QMainWindow,
     QMenu, QMessageBox, QPlainTextEdit, QPushButton, QScrollArea, QSplitter,
-    QStackedWidget, QVBoxLayout, QWidget,
+    QStackedWidget, QSystemTrayIcon, QVBoxLayout, QWidget,
 )
 
 from core import (artifacts, attach, config, context, discover, engine, events,
@@ -276,6 +276,58 @@ class MainWindow(QMainWindow):
         self.task_timer = QTimer(self)
         self.task_timer.timeout.connect(self._poll_tasks)
         self.task_timer.start(3000)
+
+        # 托盘驻留：关窗不退出，后台任务继续跑、能弹气泡；真退出走托盘菜单
+        self._quitting = False
+        self._setup_tray()
+
+    # ---------- 托盘 / 外送通知 ----------
+
+    def _setup_tray(self) -> None:
+        from PySide6.QtGui import QIcon
+
+        self.tray = None
+        if not QSystemTrayIcon.isSystemTrayAvailable():
+            return
+        ico = config.ROOT / "assets" / "app.ico"
+        icon = QIcon(str(ico)) if ico.exists() else self.windowIcon()
+        self.tray = QSystemTrayIcon(icon, self)
+        self.tray.setToolTip("Agent Shell · 后台任务在跑")
+        menu = QMenu()
+        act_show = menu.addAction("显示主窗口")
+        act_show.triggered.connect(self._show_from_tray)
+        act_quit = menu.addAction("退出")
+        act_quit.triggered.connect(self._quit_app)
+        self.tray.setContextMenu(menu)
+        self.tray.activated.connect(self._tray_activated)
+        self.tray.show()
+
+    def _tray_activated(self, reason) -> None:
+        # 双击（或点托盘图标）把主窗口叫回来
+        if reason in (QSystemTrayIcon.DoubleClick, QSystemTrayIcon.Trigger):
+            self._show_from_tray()
+
+    def _show_from_tray(self) -> None:
+        self.showNormal()
+        self.raise_()
+        self.activateWindow()
+
+    def _notify_cfg(self) -> dict:
+        return self.cfg.get("notify") or {}
+
+    def _push_notification(self, kind: str, title: str, body: str) -> None:
+        """外送通道：托盘气泡 + 提示音。核心事件已经进了对话，这里只是兜底提醒。"""
+        cfg = self._notify_cfg()
+        if self.tray is not None and cfg.get("tray", True):
+            icon = (QSystemTrayIcon.Warning if kind == "fail"
+                    else QSystemTrayIcon.Information)
+            self.tray.showMessage(title, body[:200], icon, 4000)
+        if cfg.get("sound", True):
+            QApplication.beep()
+
+    def _quit_app(self) -> None:
+        self._quitting = True
+        self.close()
 
     # ---------- MCP 预热 ----------
 
@@ -1348,6 +1400,7 @@ class MainWindow(QMainWindow):
         body = "\n".join(keep[:5]) or "（没有输出）"
         # 跑成了就用正常字色（左边一道竖线标出来），红色只留给真出事
         self.chat.append_notice(f"{head} {title}\n{body}", ok=(kind != "fail"))
+        self._push_notification(kind, title, body)
         self._poll_tasks()
         self._update_info()
 
@@ -1577,6 +1630,12 @@ class MainWindow(QMainWindow):
         self._refresh_status()
 
     def closeEvent(self, event) -> None:
+        # 托盘驻留：不是从托盘菜单点「退出」，就只藏窗口不退出——后台任务继续跑、
+        # 还能弹托盘气泡。真退出走 _quit_app（置 _quitting）再到这里。
+        if not getattr(self, "_quitting", False) and getattr(self, "tray", None):
+            event.ignore()
+            self.hide()
+            return
         # 关窗前把右栏宽度落一次：拖完 400ms 内就关掉的话，那次拖动本来会丢
         if getattr(self, "_width_timer", None):
             self._width_timer.stop()
@@ -1592,6 +1651,8 @@ class MainWindow(QMainWindow):
             except Exception:                 # noqa: BLE001  关窗口别为了它报错
                 pass
         self._save_session()
+        if getattr(self, "tray", None):
+            self.tray.hide()
         super().closeEvent(event)
 
     def ask_about_job(self, text: str) -> None:
@@ -1612,7 +1673,9 @@ class MainWindow(QMainWindow):
         if self._busy():
             return
         text = self.input.toPlainText().strip()
-        if not text and not self._atts:      # 光贴一张图不发字也算数
+        # 复制文件地址粘贴进来的图片路径，在这里抽成附件；抽不走的留在正文
+        text, path_atts = attach.extract_attached(text)
+        if not text and not self._atts and not path_atts:  # 光贴一张图不发字也算数
             return
 
         # 云端没 Key：干脆不发。发出去就是 401，白烧一轮上下文，屏幕上还留
@@ -1626,7 +1689,7 @@ class MainWindow(QMainWindow):
         self._probe_served()                 # 开工前对一次账：8686 上现在是谁
 
         self.input.clear()
-        atts = list(self._atts)
+        atts = list(self._atts) + path_atts
         self._atts = []
         self._render_atts()
         self._send_text(text, atts)
@@ -1851,6 +1914,10 @@ class MainWindow(QMainWindow):
             self._ask_approval(ev)
             return
 
+        if t == events.GRANT:
+            self._ask_grant(ev)
+            return
+
         if t == events.QUESTION:
             self.status.setText("等你选一个")
             self.chat.append_question(
@@ -1954,6 +2021,17 @@ class MainWindow(QMainWindow):
         """用户在提问卡片上选完了，叫醒还在等的执行线程。"""
         self.agent.resolve_answer(call_id, picks)
         self.status.setText("已提交你的选择：" + "、".join(picks))
+
+    def _ask_grant(self, ev: dict) -> None:
+        """目录授权确认：复用审批弹窗样式，问是否放行该目录。"""
+        action = ev.get("action", "grant")
+        path = ev.get("path", "")
+        verb = "放行" if action == "grant" else "移除"
+        name = f"目录授权 · {verb}"
+        dlg = build_approval(self, name, {"path": path, "action": action})
+        dlg.exec()
+        self.agent.resolve_grant(ev.get("call_id", ""), dlg.allowed)
+        print(f"[授权] {action} {path} {'允许' if dlg.allowed else '拒绝'}")
 
 
 def main():

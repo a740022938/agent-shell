@@ -18,6 +18,34 @@ import time
 from ... import jobs
 from ..registry import tool
 
+# 非画面信号：跟 core/probes.py 的类型一一对应。
+SIGNALS = (
+    "window_present", "window_gone", "proc_present", "proc_gone",
+    "port_open", "port_closed", "file_exists", "file_changed", "dir_idle",
+)
+# 哪些信号要带路径 / 进程名 / 端口
+_TARGET_SIGNALS = {"window_present", "window_gone", "proc_present", "proc_gone",
+                   "file_exists", "file_changed", "dir_idle"}
+_PORT_SIGNALS = {"port_open", "port_closed"}
+
+
+def _build_cond(signal: str, target: str, host: str, port: int) -> dict:
+    """把工具参数拼成 probes 条件 dict；对不上号就抛 ValueError。"""
+    sig = str(signal or "").strip()
+    if sig not in SIGNALS:
+        raise ValueError(f"signal 只能是：{', '.join(SIGNALS)}")
+    cond: dict = {"type": sig}
+    if sig in _TARGET_SIGNALS:
+        if not str(target or "").strip():
+            raise ValueError(f"{sig} 要给 target（窗口关键词 / 进程名 / 路径）")
+        cond["target"] = str(target).strip()
+    elif sig in _PORT_SIGNALS:
+        if not port:
+            raise ValueError(f"{sig} 要给 port（端口号）")
+        cond["host"] = str(host or "127.0.0.1").strip() or "127.0.0.1"
+        cond["port"] = int(port)
+    return cond
+
 
 def _when_at(at: str, every_minutes: int, once_in_minutes: int) -> dict:
     picked = [bool(at.strip()), int(every_minutes or 0) > 0, int(once_in_minutes or 0) > 0]
@@ -44,6 +72,9 @@ def _when_at(at: str, every_minutes: int, once_in_minutes: int) -> dict:
             "once_in_minutes": {"type": "integer", "description": "多少分钟后跑一次"},
             "vars": {"type": "object", "description": "流程里 {{变量}} 的值"},
             "title": {"type": "string", "description": "给这个任务起个名，方便认"},
+            "retries": {"type": "integer", "description": "失败后自动重跑几次，默认 0 不重试"},
+            "retry_delay": {"type": "integer", "description": "重试间隔秒数，默认 30"},
+            "next": {"type": "string", "description": "本条成功后自动接力拉起的下一个任务 id（先建好、停用挂起）"},
         },
         "required": ["flow"],
     },
@@ -51,7 +82,8 @@ def _when_at(at: str, every_minutes: int, once_in_minutes: int) -> dict:
     mode="write",
 )
 def job_flow(flow: str, at: str = "", every_minutes: int = 0,
-             once_in_minutes: int = 0, vars: dict = None, title: str = "") -> str:
+             once_in_minutes: int = 0, vars: dict = None, title: str = "",
+             retries: int = 0, retry_delay: int = 30, next: str = "") -> str:
     if not any([at.strip(), int(every_minutes or 0), int(once_in_minutes or 0)]):
         return ("没说什么时候跑。三选一：at=\"09:00\" / every_minutes=30 / "
                 "once_in_minutes=10。")
@@ -61,7 +93,10 @@ def job_flow(flow: str, at: str = "", every_minutes: int = 0,
         return str(e)
     try:
         job = jobs.add("flow", flow=flow, when=when, vars=vars or {},
-                       title=title or f"跑流程「{flow}」")
+                       title=title or f"跑流程「{flow}」",
+                       retries=max(0, int(retries or 0)),
+                       retry_delay=max(1, int(retry_delay or 30)),
+                       next=str(next or "").strip())
     except Exception as e:                              # noqa: BLE001
         return f"建不了任务：{e}"
     nxt = time.strftime("%m-%d %H:%M", time.localtime(job["next_ts"]))
@@ -71,38 +106,120 @@ def job_flow(flow: str, at: str = "", every_minutes: int = 0,
 
 @tool(
     "job_watch",
-    "盯住某个窗口的画面，有结论就告诉你。"
-    "mode=change：画面一变就报（盯盘、等下载条动起来），报完自动停；"
-    "mode=settle：连续几次没变化才报（等编译结束、等安装完），不会因为动画一直刷。"
-    "后台直接按窗口矩形截图，**不会激活窗口**，不会打断你打字。",
+    "盯住一件事，有结论就通知你。两种盯法二选一：\n"
+    "① 盯窗口画面：给 window，mode=change 画面一变就报；mode=settle 连续几次没变才报"
+    "（等编译/安装完）。后台按窗口矩形截图，**不激活窗口**，不打断打字。\n"
+    "② 盯非画面信号：给 signal + target（或 port），不等画面——"
+    "窗口出现/消失、进程在/不在、端口通/断、文件出现/改动、目录不再增长，命中就报。",
     {
         "type": "object",
         "properties": {
-            "window": {"type": "string", "description": "窗口标题的关键词，如「Visual Studio」"},
+            "window": {"type": "string", "description": "窗口标题关键词，盯画面时用，如「Visual Studio」"},
+            "signal": {"type": "string", "enum": list(SIGNALS),
+                       "description": "非画面信号类型；给了它就不走画面盯梢"},
+            "target": {"type": "string", "description": "信号目标：窗口关键词 / 进程名 / 文件或目录路径"},
+            "host": {"type": "string", "description": "端口信号用，默认 127.0.0.1"},
+            "port": {"type": "integer", "description": "端口信号用，端口号"},
             "mode": {"type": "string", "enum": ["change", "settle"],
-                     "description": "change 变了就报 / settle 安静下来才报"},
+                     "description": "仅画面盯梢：change 变了就报 / settle 安静下来才报"},
             "settle": {"type": "integer", "description": "mode=settle 时连续几次不变算结束，默认 3"},
-            "interval": {"type": "integer", "description": "几秒看一眼，默认 2，最快 5"},
+            "interval": {"type": "integer", "description": "几秒看一眼，默认 5，最快 5"},
             "title": {"type": "string", "description": "任务名"},
         },
-        "required": ["window"],
+        "required": [],
     },
     group="job",
     mode="write",
 )
-def job_watch(window: str, mode: str = "change", settle: int = 3,
-              interval: int = 2, title: str = "") -> str:
+def job_watch(window: str = "", signal: str = "", target: str = "",
+              host: str = "127.0.0.1", port: int = 0, mode: str = "change",
+              settle: int = 3, interval: int = 5, title: str = "") -> str:
     m = (mode or "change").strip().lower()
     if m not in ("change", "settle"):
         return "mode 只能是 change 或 settle。"
     try:
-        job = jobs.add("watch", window=window, mode=m, settle=int(settle or 3),
-                       interval=max(5, int(interval or 5)),
-                       title=title or f"盯「{window}」")
+        if str(signal or "").strip():
+            cond = _build_cond(signal, target, host, port)
+            job = jobs.add("watch", cond=cond,
+                           interval=max(5, int(interval or 5)),
+                           title=title or f"盯 {jobs._cond_text(cond)}")
+        else:
+            if not str(window or "").strip():
+                return "要么给 window（盯画面），要么给 signal + target（盯非画面信号）。"
+            job = jobs.add("watch", window=window, mode=m, settle=int(settle or 3),
+                           interval=max(5, int(interval or 5)),
+                           title=title or f"盯「{window}」")
     except Exception as e:                              # noqa: BLE001
         return f"建不了任务：{e}"
     return (f"开始盯（{job['id']}）：{jobs.describe(job)}。"
             "有结论会直接出现在对话里。窗口不能被别的窗口完全挡住，不然看到的是挡它的那个画面。")
+
+
+@tool(
+    "job_wait",
+    "等一个事件发生，再自动跑一个动作——不靠定时。比如：等某进程退出后清理、"
+    "等某个端口通了再连、等下载目录不再增长后整理、等某窗口出现后操作。\n"
+    "命中后动作只跑一次，跑完自动停。动作是流程给 action_kind=flow + flow；"
+    "是命令给 action_kind=run + cmd。",
+    {
+        "type": "object",
+        "properties": {
+            "signal": {"type": "string", "enum": list(SIGNALS), "description": "要等的信号类型"},
+            "target": {"type": "string", "description": "信号目标：窗口关键词 / 进程名 / 文件或目录路径"},
+            "host": {"type": "string", "description": "端口信号用，默认 127.0.0.1"},
+            "port": {"type": "integer", "description": "端口信号用，端口号"},
+            "action_kind": {"type": "string", "enum": ["flow", "run"],
+                            "description": "命中后跑流程还是跑命令"},
+            "flow": {"type": "string", "description": "action_kind=flow 时的流程名"},
+            "cmd": {"type": "string", "description": "action_kind=run 时要跑的命令行"},
+            "vars": {"type": "object", "description": "流程里 {{变量}} 的值（flow 用）"},
+            "cwd": {"type": "string", "description": "命令在哪个目录跑（run 用）"},
+            "timeout": {"type": "integer", "description": "命令最多跑多少秒（run 用），默认 3600"},
+            "interval": {"type": "integer", "description": "几秒看一眼条件，默认 5"},
+            "title": {"type": "string", "description": "任务名"},
+            "retries": {"type": "integer", "description": "动作失败后自动重跑几次，默认 0"},
+            "retry_delay": {"type": "integer", "description": "重试间隔秒数，默认 30"},
+            "next": {"type": "string", "description": "动作成功后接力的下一个任务 id"},
+        },
+        "required": ["signal", "action_kind"],
+    },
+    group="job",
+    mode="write",
+)
+def job_wait(signal: str, action_kind: str, target: str = "", host: str = "127.0.0.1",
+             port: int = 0, flow: str = "", cmd: str = "", vars: dict = None,
+             cwd: str = "", timeout: int = 3600, interval: int = 5, title: str = "",
+             retries: int = 0, retry_delay: int = 30, next: str = "") -> str:
+    kind = str(action_kind or "").strip().lower()
+    if kind not in ("flow", "run"):
+        return "action_kind 只能是 flow 或 run。"
+    try:
+        cond = _build_cond(signal, target, host, port)
+    except ValueError as e:
+        return str(e)
+    action: dict = {"kind": kind}
+    if kind == "flow":
+        if not str(flow or "").strip():
+            return "action_kind=flow 要给 flow（流程名）。"
+        action["flow"] = str(flow).strip()
+        action["vars"] = vars or {}
+    else:
+        if not str(cmd or "").strip():
+            return "action_kind=run 要给 cmd（命令行）。"
+        action["cmd"] = cmd.strip()
+        action["cwd"] = (cwd or "").strip()
+        action["timeout"] = max(1, int(timeout or 3600))
+    try:
+        job = jobs.add("wait", cond=cond, action=action,
+                       interval=max(5, int(interval or 5)),
+                       title=title or f"等 {jobs._cond_text(cond)}",
+                       retries=max(0, int(retries or 0)),
+                       retry_delay=max(1, int(retry_delay or 30)),
+                       next=str(next or "").strip())
+    except Exception as e:                              # noqa: BLE001
+        return f"建不了任务：{e}"
+    return (f"已排上（{job['id']}）：{jobs.describe(job)}。"
+            "条件命中后自动跑动作，结果会出现在对话里；不想等了用 job_remove 删掉。")
 
 
 @tool(
@@ -122,6 +239,9 @@ def job_watch(window: str, mode: str = "change", settle: int = 3,
                        "description": "跑完还要核一遍什么，一行一条，可多条："
                                       "file:C:\\路径\\程序.exe / cmd:程序 --version / "
                                       "reg:HKLM\\SOFTWARE\\...\\Uninstall\\某软件。不想核就留空"},
+            "retries": {"type": "integer", "description": "失败后自动重跑几次，默认 0 不重试"},
+            "retry_delay": {"type": "integer", "description": "重试间隔秒数，默认 30"},
+            "next": {"type": "string", "description": "本条成功后自动接力拉起的下一个任务 id（先建好、停用挂起）"},
         },
         "required": ["cmd"],
     },
@@ -129,7 +249,8 @@ def job_watch(window: str, mode: str = "change", settle: int = 3,
     mode="exec",
 )
 def job_run(cmd: str, title: str = "", cwd: str = "", timeout: int = 3600,
-            verify: str = "") -> str:
+            verify: str = "", retries: int = 0, retry_delay: int = 30,
+            next: str = "") -> str:
     if not str(cmd or "").strip():
         return "没给命令。cmd 要写整条命令行，比如 python D:\\脚本.py --all"
     text = cmd.strip()
@@ -141,7 +262,10 @@ def job_run(cmd: str, title: str = "", cwd: str = "", timeout: int = 3600,
         job = jobs.add("run", cmd=text, cwd=(cwd or "").strip(),
                        timeout=max(1, int(timeout or 3600)),
                        verify=(verify or "").strip(),
-                       title=title.strip() or "后台命令")
+                       title=title.strip() or "后台命令",
+                       retries=max(0, int(retries or 0)),
+                       retry_delay=max(1, int(retry_delay or 30)),
+                       next=str(next or "").strip())
     except Exception as e:                               # noqa: BLE001
         return f"起不了这个后台任务：{e}"
     extra = "，跑完还要核一遍你写的那些" if (verify or "").strip() else ""
@@ -309,8 +433,8 @@ def _hms(secs: float) -> str:
 def job_list() -> str:
     items = jobs.load()
     if not items:
-        return ("现在没有后台任务。定时跑流程用 job_flow，盯窗口用 job_watch，"
-                "后台跑命令用 job_run。")
+        return ("现在没有后台任务。定时跑流程用 job_flow，盯梢用 job_watch，"
+                "等事件再跑用 job_wait，后台跑命令用 job_run。")
     lines = [f"[{len(items)} 个任务]"]
     for j in items:
         if j.get("kind") == "run":

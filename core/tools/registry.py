@@ -26,6 +26,9 @@ ALWAYS_GROUPS = {"meta"}
 ACCESS = "standard"          # read / standard / full
 SETTINGS: dict = {}          # 工具自己的配置段（web 等），configure 时现取
 EXTRA_ROOTS: list = []       # 工作目录之外还允许碰的目录（下载夹等），configure 时现取
+# 会话级临时放行：模型经用户当场授权加进来的目录，只活在本次进程里，
+# 不写 config.json，重启/重开即失效；configure() 重新加载长期名单时不重置它。
+SESSION_ROOTS: list = []
 ASK_HANDLER = None           # agent 每轮挂上：模型要问用户时走这个回调
 PROGRESS = None              # agent 每轮挂上：工具执行中上报进度，界面上要看得到
 
@@ -143,15 +146,72 @@ def set_access(level: str) -> str:
     return ACCESS
 
 
+def _norm_root(path_str: str) -> Path | None:
+    """归一化一个授权目录：展开环境变量 / 用户目录，解析成绝对路径。
+
+    解析失败或路径不存在（只是个文件）返回 None——授权目录只认已存在的文件夹。
+    """
+    try:
+        p = Path(os.path.expandvars(str(path_str))).expanduser().resolve()
+    except Exception:                    # noqa: BLE001
+        return None
+    if not p.is_dir():
+        return None
+    return p
+
+
+def list_roots() -> list[str]:
+    """当前放行的额外目录（长期名单 + 会话临时放行，去重保序）。"""
+    out, seen = [], set()
+    for r in list(EXTRA_ROOTS) + list(SESSION_ROOTS):
+        key = str(r)
+        if key not in seen:
+            seen.add(key)
+            out.append(key)
+    return out
+
+
+def grant_root(path_str: str) -> tuple[bool, str]:
+    """把一个目录加进会话临时放行名单（内存，不写配置）。
+
+    返回 (是否新增, 说明)。已在名单里返回 (False, 原话)；非法路径返回 (False, 原因)。
+    重启或重开会话后失效，长期放行仍要去 设置 → 额外目录 加。
+    """
+    p = _norm_root(path_str)
+    if p is None:
+        return False, f"路径不存在或不是文件夹，没放行：{path_str}"
+    target = str(p)
+    for r in EXTRA_ROOTS + SESSION_ROOTS:
+        if str(r) == target:
+            return False, f"已经在放行名单里：{target}"
+    # 工作目录本身也不必重复加
+    if str(WORK_DIR) == target:
+        return False, "工作目录本来就放行，不用再加。"
+    SESSION_ROOTS.append(p)
+    return True, f"本次会话临时放行：{target}（重启/重开后失效，不写进设置）"
+
+
+def revoke_root(path_str: str) -> tuple[bool, str]:
+    """从会话临时放行名单移除（长期名单不动，那是用户在设置里配的）。"""
+    p = _norm_root(path_str)
+    target = str(p) if p else str(path_str).strip()
+    before = len(SESSION_ROOTS)
+    kept = [r for r in SESSION_ROOTS if str(r) != target and str(r) != str(path_str).strip()]
+    SESSION_ROOTS[:] = kept
+    if len(kept) == before:
+        return False, f"本次会话名单里没有这个目录：{target or path_str}"
+    return True, f"已移除本次会话临时放行：{target}"
+
+
 def resolve(path_str: str) -> Path:
     """相对路径按工作目录解析；越界直接拒绝（文件类工具的公共闸门）。
-    「越界」以 WORK_DIR 为准，例外目录（EXTRA_ROOTS）同样放行——
-    浏览器的下载夹就是这样，否则模型下完文件读不了自己下的东西。"""
+    「越界」以 WORK_DIR 为准，例外目录（长期名单 EXTRA_ROOTS + 会话临时放行
+    SESSION_ROOTS）同样放行——浏览器的下载夹就是这样，否则模型下完文件读不了自己下的东西。"""
     p = Path(os.path.expandvars(str(path_str))).expanduser()
     if not p.is_absolute():
         p = WORK_DIR / p
     p = p.resolve()
-    roots = [WORK_DIR] + list(EXTRA_ROOTS)
+    roots = [WORK_DIR] + list(EXTRA_ROOTS) + list(SESSION_ROOTS)
     for r in roots:
         if p == r or r in p.parents:
             return p

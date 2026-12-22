@@ -24,3 +24,4 @@ ARTIFACT = "artifact"        # 落盘产物，界面出一张能点的卡：{"pa
 # 预留：未来加多步任务编排、人工审批、子 Agent 时的事件位
 STEP = "step"                # 第几轮：{"index": int, "of": int}
 APPROVAL = "approval"        # 需要用户确认：{"call_id", "name", "args"}
+GRANT = "grant"               # 目录授权待确认：{"call_id", "path", "action"}

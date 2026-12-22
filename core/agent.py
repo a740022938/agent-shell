@@ -356,6 +356,9 @@ class Agent:
         # 模型提问：ask_user 工具执行时挂起，等界面把选择送回来
         self._answer_event = threading.Event()
         self._answer = None
+        # 目录授权：grant/revoke 待用户确认，界面回话后叫醒
+        self._grant_event = threading.Event()
+        self._grant = None
         # 待藏清单：配置里真在用的 key。回执出去之前按原样抹掉（不靠格式猜）
         self._secrets = secret.known(self.cfg)
         # 十分钟没人理就当跳过。脚本/无人值守的活等不起这十分钟——
@@ -405,6 +408,7 @@ class Agent:
         self._stop = True
         self._approval_event.set()       # 叫醒可能正在等确认的执行流
         self._answer_event.set()         # 也叫醒可能在等选择的
+        self._grant_event.set()          # 同样叫醒授权等待流
 
     def resolve_approval(self, call_id: str, allow: bool) -> None:
         """界面调用：用户点了允许或拒绝。"""
@@ -415,6 +419,11 @@ class Agent:
         """界面调用：用户选完了，picks 是选中的 label 列表。"""
         self._answer = {"call_id": call_id, "picks": list(picks or [])}
         self._answer_event.set()
+
+    def resolve_grant(self, call_id: str, allow: bool) -> None:
+        """界面调用：用户确认了目录授权（允许/拒绝）。"""
+        self._grant = {"call_id": call_id, "allow": bool(allow)}
+        self._grant_event.set()
 
     def add_user(self, text: str, images: list = None) -> None:
         self.session.add_user(text, images)
@@ -1104,6 +1113,18 @@ class Agent:
 
         t0 = time.time()
         try:
+            # 目录授权类工具：grant/revoke 先挂起等用户确认，通过后再真正改名单
+            if name == "authorize_path":
+                act = str(args.get("action") or "list").lower()
+                if act in ("grant", "revoke"):
+                    if not self._confirm_grant(act, str(args.get("path") or ""), call["id"]):
+                        out = ("用户拒绝了这次目录授权，名单没有改动。"
+                               "可以换个不需要该目录的做法，或等用户在设置里手动放行。")
+                        self.emit({"type": events.TOOL_RESULT, "name": name,
+                                   "call_id": call["id"], "ok": False, "output": out,
+                                   "elapsed": 0.0, "args": args})
+                        self._ui_tool(name, args, False, 0.0)
+                        return out, []
             out = tools.call(name, args)
             ok = True
         except Exception as e:
@@ -1369,6 +1390,26 @@ class Agent:
 
         if not answered:
             log(f"审批超时 {name}，按拒绝处理")
+            return False
+        if self._stop:
+            return False
+        return bool(res.get("allow")) and res.get("call_id") == call_id
+
+    def _confirm_grant(self, action: str, path: str, call_id: str) -> bool:
+        """目录授权挂起等用户确认；超时 / 中断 / 拒绝都视为不放行。"""
+        if not str(path).strip():
+            return False
+        self._grant = None
+        self._grant_event.clear()
+        self.emit({"type": events.GRANT, "call_id": call_id,
+                   "action": action, "path": path})
+
+        answered = self._grant_event.wait(timeout=self.approval_timeout)
+        res = self._grant or {}
+        self._grant = None
+
+        if not answered:
+            log(f"授权超时 {action} {path}，按拒绝处理")
             return False
         if self._stop:
             return False

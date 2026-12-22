@@ -143,6 +143,25 @@ def main():
     else:
         os.environ["LOCALAPPDATA"] = old_local
 
+    print("— 会话级临时放行：只活在本次进程，不落配置 —")
+    tmp3 = Path(tempfile.mkdtemp(prefix="xsession-"))
+    sess_dir = tmp3 / "SessionOnly"
+    sess_dir.mkdir()
+    tools.configure(cfg_for(work))
+    treg.SESSION_ROOTS[:] = []          # 清掉别的用例可能留下的临时放行
+    ok, msg = treg.grant_root(str(sess_dir))
+    chk("会话授权放行成功", ok, msg)
+    chk("只进会话临时名单", any(str(sess_dir) == str(r) for r in treg.SESSION_ROOTS))
+    chk("没混进长期名单", not any(str(sess_dir) == str(r) for r in treg.EXTRA_ROOTS))
+    chk("临时放行后能解析",
+        tools.resolve(str(sess_dir / "x.txt")) == (sess_dir / "x.txt").resolve())
+    tools.configure(cfg_for(work))      # 模拟换模型/切档重载，会话放行不该被冲掉
+    chk("重载后会话放行仍在",
+        any(str(sess_dir) == str(r) for r in treg.SESSION_ROOTS))
+    ok2, msg2 = treg.revoke_root(str(sess_dir))
+    chk("revoke 撤掉会话放行", ok2, msg2)
+    chk("会话名单清空", len(treg.SESSION_ROOTS) == 0)
+
     print(f"\n额外目录测试 {sum(checks)}/{len(checks)}:",
           "通过" if all(checks) else "失败")
     return 0 if all(checks) else 1

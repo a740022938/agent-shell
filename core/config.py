@@ -141,6 +141,8 @@ DEFAULTS = {
         "show_engine": True,
     },
     "ui": {"font_size": 13, "window": [1240, 780], "thinking": False},
+    # 后台任务外送通知：托盘气泡 + 提示音。tray/sound 各管一路，设置里可关。
+    "notify": {"tray": True, "sound": True},
 }
 
 # 工具懒加载的默认基础组：一轮里最常动的几组。

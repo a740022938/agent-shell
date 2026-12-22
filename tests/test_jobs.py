@@ -15,7 +15,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from core import jobs                                   # noqa: E402
+from core import jobs, probes                              # noqa: E402
 from core.tools.builtin import jobs as jtools           # noqa: E402
 
 
@@ -194,6 +194,141 @@ def main() -> int:
         out = jtools.job_remove("j1")
         check("删掉报成功", "已删掉" in out, out)
         check("删完列表空了", "没有后台任务" in jtools.job_list())
+
+        out = jtools.job_watch(signal="proc_gone", target="zzz_nope")
+        check("非画面 watch 建账", "j" in out and "盯" in out, out)
+        out = jtools.job_wait(signal="port_closed", action_kind="run", port=59999,
+                              cmd="echo hi")
+        check("wait 事件触发建账", "j" in out and "等" in out, out)
+        out = jtools.job_wait(signal="file_exists", action_kind="")
+        check("wait 动作类型乱写被拦", "flow 或 run" in out, out)
+        jtools.job_run("echo hi", retries=2, retry_delay=10, next="j9")
+        r = jobs.load()[-1]
+        check("run 重试次数与接力落账", r["retries"] == 2 and r["next"] == "j9", r)
+
+        print("== 9. 探测器：非画面信号 ==")
+        import socket
+        # 文件出现 / 改动
+        f = tmp / "probe.txt"
+        hit, detail, _ = probes.evaluate({"type": "file_exists", "target": str(f)}, None)
+        check("文件还没出现 → 不命中", not hit, detail)
+        f.write_text("hello", encoding="utf-8")
+        hit, _, _ = probes.evaluate({"type": "file_exists", "target": str(f)}, None)
+        check("文件出现 → 命中", hit, detail)
+        hit, _, base = probes.evaluate({"type": "file_changed", "target": str(f)}, None)
+        check("file_changed 第一轮只记基线", not hit and base, (hit, base))
+        f.write_text("hello-world-longer", encoding="utf-8")
+        hit, detail, _ = probes.evaluate({"type": "file_changed", "target": str(f)}, base)
+        check("文件改动 → 命中", hit, detail)
+
+        # 目录不再增长（下载/拷贝完）
+        d = tmp / "probe_dir"
+        d.mkdir(exist_ok=True)
+        hit, _, base = probes.evaluate({"type": "dir_idle", "target": str(d)}, None)
+        check("dir_idle 第一轮只记基线", not hit and base, (hit, base))
+        hit, _, _ = probes.evaluate({"type": "dir_idle", "target": str(d)}, base)
+        check("没再涨 → 安静下来命中", hit, "")
+        (d / "new.bin").write_bytes(b"x" * 10)
+        hit, _, base2 = probes.evaluate({"type": "dir_idle", "target": str(d)}, base)
+        check("还在涨 → 不命中", not hit, "")
+        hit, _, _ = probes.evaluate({"type": "dir_idle", "target": str(d)}, base2)
+        check("新一轮不再涨 → 命中", hit, "")
+
+        # 端口：起一个临时监听口测 open；closed 用一个保证空闲的端口
+        ls = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        ls.bind(("127.0.0.1", 0))
+        ls.listen(1)
+        port = ls.getsockname()[1]
+        hit, _, _ = probes.evaluate({"type": "port_open", "port": port}, None)
+        check("监听端口 open 命中", hit, "")
+        ls.close()
+        hit, _, _ = probes.evaluate({"type": "port_closed", "port": 59999}, None)
+        check("空闲端口 closed 命中", hit, "")
+        hit, _, _ = probes.evaluate({"type": "port_open", "port": 59999}, None)
+        check("空闲端口 open 不命中", not hit, "")
+
+        # 进程：一个肯定不存在的名字
+        hit, _, _ = probes.evaluate({"type": "proc_gone", "target": "zzz_no_such_proc_xyz"}, None)
+        check("不存在的进程 gone 命中", hit, "")
+        hit, _, _ = probes.evaluate({"type": "proc_present", "target": "zzz_no_such_proc_xyz"}, None)
+        check("不存在的进程 present 不命中", not hit, "")
+
+        # 窗口探测走 desktop.find_window，打桩不依赖真实桌面
+        real_find = probes.desktop.find_window
+        probes.desktop.find_window = lambda needle, exact=False: None
+        hit, _, _ = probes.evaluate({"type": "window_present", "target": "记事本"}, None)
+        check("窗口找不到 present 不命中", not hit, "")
+        hit, _, _ = probes.evaluate({"type": "window_gone", "target": "记事本"}, None)
+        check("窗口找不到 gone 命中", hit, "")
+        probes.desktop.find_window = real_find
+
+        hit, detail, _ = probes.evaluate({"type": "???"}, None)
+        check("未知类型不命中且不炸", not hit and "不认识" in detail, detail)
+
+        print("== 10. 失败重试判定 ==")
+        sc = jobs.Scheduler()
+        j = {"id": "jx", "retries": 2, "attempt": 0, "retry_delay": 30, "last": {}}
+        again = sc._retry_or_stop(j, time.time(), False, "崩了")
+        check("还有额度 → 待重试", again and j["attempt"] == 1 and j["enabled"], j)
+        again = sc._retry_or_stop(j, time.time(), False, "崩了")
+        check("第二次仍有待重试", again and j["attempt"] == 2, j)
+        again = sc._retry_or_stop(j, time.time(), False, "崩了")
+        check("到上限不再重试", not again, j)
+        again = sc._retry_or_stop(j, time.time(), True, "成了")
+        check("成功清零重试次数", again is False and j["attempt"] == 0, j)
+
+        print("== 11. 任务接力：成了拉起下一条 ==")
+        saved_flows2 = flows.DIR
+        flows.DIR = tmp / "flows2"
+        flows.save("接力流程", [{"do": "note"}])
+        b = jobs.add("flow", flow="接力流程", when={"type": "once"}, enabled=False, title="乙")
+        a = jobs.add("flow", flow="接力流程", when={"type": "once"}, next=b["id"], title="甲")
+        ev = []
+        sc2 = jobs.Scheduler(lambda k, t, x: ev.append((k, t, x)))
+        pending = jobs.load()
+        for it in pending:
+            it["next_ts"] = 0
+        jobs.save_all(pending)
+        sc2.tick()
+        b2 = next(x for x in jobs.load() if x["id"] == b["id"])
+        check("甲成功后乙被启用", b2["enabled"] is True, b2)
+        check("乙排到马上起跑", b2["next_ts"] <= time.time() + jobs.MIN_GAP + 1, b2)
+        flows.DIR = saved_flows2
+
+        print("== 12. wait 事件触发 / 非画面 watch ==")
+        jobs.save_all([])
+        act = {"kind": "flow", "flow": "接力流程", "vars": {}}
+        jobs.add("wait", cond={"type": "proc_gone", "target": "zzz_nope"},
+                 action=act, interval=5)
+        ev = []
+        sc3 = jobs.Scheduler(lambda k, t, x: ev.append((k, t, x)))
+        pending = jobs.load()
+        for it in pending:
+            it["next_ts"] = 0
+        jobs.save_all(pending)
+        sc3.tick()
+        check("wait 命中后停用", not jobs.load()[0]["enabled"], jobs.load()[0])
+        check("wait 发了通知事件", any(e[0] == "watch" for e in ev), ev)
+
+        jobs.save_all([])
+        jobs.add("watch", cond={"type": "proc_gone", "target": "zzz_nope"}, interval=5)
+        ev = []
+        sc4 = jobs.Scheduler(lambda k, t, x: ev.append((k, t, x)))
+        pending = jobs.load()
+        for it in pending:
+            it["next_ts"] = 0
+        jobs.save_all(pending)
+        sc4.tick()
+        check("非画面 watch 命中停用", not jobs.load()[0]["enabled"], jobs.load()[0])
+        check("非画面 watch 发了事件", any(e[0] == "watch" for e in ev), ev)
+
+        print("== 13. 旧账目兼容（无新字段）==")
+        jobs.save_all([{"id": "j9", "kind": "run", "title": "老任务",
+                        "cmd": "echo hi", "state": "done"}])
+        legacy = jobs.load()[0]
+        d = jobs.describe(legacy)
+        check("老账目 describe 不炸且带名字", "老任务" in d, d)
+        check("老账目缺省不重试", int(legacy.get("retries", 0)) == 0, legacy)
 
     finally:
         jobs.FILE = saved
