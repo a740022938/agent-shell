@@ -36,7 +36,8 @@ def _plan_tool_allow() -> set[str]:
 _PLAN_PROMPT = (
     "这是一个需要你独立完成的自治长任务。\n"
     "目标：{goal}\n"
-    "请先给出完成这个目标的步骤计划；最后用一两句话说明「怎样算做成」"
+    "请只输出编号步骤条目（第一步做什么、第二步做什么）；不要写开场白、"
+    "结束语或额外总结句。最后用一两句话说明「怎样算做成」"
     "（比如跑哪条命令、看什么输出、落哪个文件）。不要现在就动手改，先把计划说清楚。"
 )
 
@@ -46,6 +47,18 @@ _TABLE_SEP = re.compile(r"^\|?[\s:|-]+\|?$")
 _HR = re.compile(r"^([-*_])\1{2,}$")
 # 行首 Markdown 装饰：标题/引用/列表符/序号/加粗斜体星号下划线反引号波浪线。
 _LEAD_DECOR = re.compile(r"^[\s#>*+\-`~_]*(?:\d+[.)、])?[\s*_~`]*")
+
+# 引导句 / 收尾总结句：不是可执行步骤，规划回复里常混在步骤前后。
+# 只剥强模式（特定开头/结尾的判断句），祈使动词开头的真步骤不动。
+_LEAD_IN_RE = re.compile(
+    r"^\s*(下面是|以下是|完成这个|这个任务|该任务|为完成|目标|计划|步骤|方案|安排|"
+    r"我将|我们将|可以|这是|这是一份).{0,24}"
+    r"(计划|步骤|方案|安排|部分|如下|计划如下|步骤如下)[:：]\s*$")
+_TAIL_RE = re.compile(
+    r"^\s*(以上|按照以上|按以上|综上|按此|按照此|按照这个|按这个|这个计划|本计划|"
+    r"整个计划|整体计划|计划)"
+    r".{0,30}(即可|就能|就可以|即可完成|就能完成|即可交付|就能交付|达成目标|完成目标|"
+    r"完成任务|达成|做完|收尾)")
 
 
 def _bare(t: str) -> str:
@@ -67,7 +80,10 @@ def clean_plan(text: str) -> list[str]:
             continue
         if _TABLE_SEP.match(t) or _HR.match(t):   # 纯分隔线
             continue
-        if _bare(t).startswith(_PLAN_SKIP_PREFIXES):  # 验收描述，不算步骤
+        bare = _bare(t)
+        if bare.startswith(_PLAN_SKIP_PREFIXES):  # 验收描述，不算步骤
+            continue
+        if _LEAD_IN_RE.match(bare) or _TAIL_RE.match(bare):  # 引导句/收尾总结
             continue
         out.append(t)
     if not out and text.strip():

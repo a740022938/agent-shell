@@ -99,6 +99,25 @@ def main() -> int:
         check("剥掉带装饰的验收句",
               lines == ["1. 先写回文判断函数"], lines)
 
+        # 引导句 / 收尾总结句不是步骤，也要剥；祈使动词开头的真步骤留着
+        lead_tail = (
+            "下面是完成这个任务的计划：\n"
+            "1. 先写回文判断函数\n"
+            "2. 再补 pytest 测试\n"
+            "按照以上步骤执行，即可完成任务。\n"
+        )
+        lines = clean_plan(lead_tail)
+        check("剥掉引导句/收尾总结句",
+              lines == ["1. 先写回文判断函数", "2. 再补 pytest 测试"], lines)
+
+        overview = (
+            "完成这个目标的步骤如下：\n"
+            "1. 写回文判断函数\n"
+            "以上安排即可达成目标。\n"
+        )
+        lines = clean_plan(overview)
+        check("剥掉概述引导句/总结句", lines == ["1. 写回文判断函数"], lines)
+
         # ── 0.1 规划轮只读白名单 ──
         print("== 0.1 规划轮工具白名单 ==")
         allow = _plan_tool_allow()
