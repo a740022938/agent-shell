@@ -20,7 +20,7 @@ import time
 from pathlib import Path
 
 from . import (artifacts, attach, config, context, events, handoff, journal, memory,
-               nudge, ocr, presets, secret, smalltalk, store, toolnames, tools,
+               nudge, ocr, presets, secret, smalltalk, store, summary, toolnames, tools,
                verify, watchdog)
 from .client import LLMClient
 from .logging import log
@@ -735,13 +735,24 @@ class Agent:
             裁的是"这次带什么"，会话文件不动，所以旧内容不会丢。
             工具表也在这里现取——模型上一步可能刚 enable_group 挂了一组，
             这一步的说明书和上下文预算都得跟着变。
+
+            被裁掉的早期消息不直接丢：压成一段阶段小结（目标 / 产物 / 要点），
+            追加在主 system 末尾（和前情、自治要求同一位置，不新增第二条 system
+            消息，规避各家模板对多 system 的拼接差异），免得长任务中段忘了最初要干什么。
             """
             self._sch = schemas_now()
             extra = len(json.dumps(self._sch, ensure_ascii=False))
-            msgs = [system_now()] + [wire(m) for m in history] + turn
+            system_msg = system_now()
+            msgs = [system_msg] + [wire(m) for m in history] + turn
             trimmed, dropped = context.fit(
                 msgs, cs["budget"], extra,
                 self.session.ctx_ratio, cs["min_keep"])
+            if dropped:
+                # rest = history + turn；被裁的只可能在 history 前段，turn 在末尾
+                lost = history[:min(dropped, len(history))]
+                brief_text = summary.brief(lost)
+                if brief_text:
+                    system_msg["content"] += "\n\n" + brief_text
             est = context.estimate(trimmed, extra, self.session.ctx_ratio)
             self._est = est
             self._dropped = dropped
