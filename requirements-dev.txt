@@ -1,0 +1,4 @@
+# 仅开发 / 验收用依赖：自治任务的 pytest 验收、本地测试
+# 运行时本身是纯标准库 + PySide6 + Pillow，不依赖下列包；
+# 重建 venv 后，跑测试或自治验收前再装：python -m pip install -r requirements-dev.txt
+pytest==9.2.0

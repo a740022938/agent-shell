@@ -44,6 +44,23 @@ def _ephemeral() -> bool:
     return os.environ.get("AGENT_SHELL_EPHEMERAL") == "1"
 
 
+def _child_env() -> dict:
+    """子进程环境：把项目 venv 的 Scripts 前置进 PATH。
+
+    app 本身是用 venv python 起的，但启动脚本没把 venv\\Scripts 加进 PATH，
+    子进程里裸 `python` / `pytest` 会落到 PATH 上另一个解释器（沙箱 3.13），
+    那边没装项目依赖（pytest 等），验收命令直接 ModuleNotFoundError。这里对齐
+    成跟 app 同一个 venv；venv 不存在就退回原样环境，不强加。
+    """
+    env = dict(os.environ)
+    venv = config.ROOT / "venv"
+    scripts = venv / "Scripts"
+    if scripts.is_dir():
+        env["VIRTUAL_ENV"] = str(venv)
+        env["PATH"] = str(scripts) + os.pathsep + env.get("PATH", "")
+    return env
+
+
 def _pick_shell(cands) -> str:
     """从候选里挑第一个真实存在的；都不在就退到系统自带的 Windows PowerShell 5.1。
 
@@ -111,6 +128,7 @@ class _Session:
                 stderr=subprocess.STDOUT,          # 终端里 stderr 也是混着看的
                 bufsize=0,                         # 二进制自己管编码，见 _write / _read
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                env=_child_env(),
             )
         except (FileNotFoundError, OSError) as e:
             self.p = None
@@ -328,6 +346,7 @@ def exec_once(command: str, cwd: str = "", timeout: int = 120) -> dict:
             errors="replace",
             timeout=timeout,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            env=_child_env(),
         )
         out = p.stdout or ""
         if p.stderr:
