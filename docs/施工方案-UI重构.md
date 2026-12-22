@@ -256,6 +256,12 @@
 - 出问题优先 `git revert` 那一刀，而不是回滚到备份
 - 备份只兜底「实在收拾不了」的情况
 
+### 二期：界面-内核门面收口（2026-12-23 拍板，接自治方案 §10.4 U1）
+
+现状摸底（真机核对）：UI 30 文件 / 7185 行，`main_window.py` 1884 行是接线中枢；事件输出契约已成型（内核 `emit` → worker `Signal` → 集中 `_on_event` 按类型分支，`events.py` 定字段），但**命令 / 状态读取层没收口**——`main_window` 直接持有并戳 `Agent / Runtime / Session`（读写 `agent.cfg`、`agent.session`、`agent.client.cfg`，调 `use_session / resolve_approval / answer / grant`），各面板直接 `import core` 读写配置 / 会话 / 工具 / 流程。
+
+二期第一刀：抽一层薄门面（`ui/controller.py` 或视图模型），把上面这些直接戳内核对象的地方收口到门面方法里；事件订阅保持原样。**内核一行不动**。这步既是给现有 `main_window` 减负，也是将来任何换皮的前提。门面收口完成前，不重写前端、不套第三方壳。
+
 ---
 
 ## 六、风险清单（都是踩过的）
