@@ -1634,7 +1634,7 @@ class MainWindow(QMainWindow):
             self, "确认验收标准",
             "这条命令在工作目录跑通、收集到本轮测试且全绿，才算完成（可改）。"
             "后续回炉沿用同一套，不放宽。",
-            "python -m pytest test_*.py -q")
+            "python -m pytest -q")
         cmd = (cmd or "").strip()
         if not ok or not cmd:
             # 取消：不硬跑，拦在这一步交人
