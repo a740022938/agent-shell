@@ -244,6 +244,11 @@ def main() -> int:
             {"path": "sum.py", "name": "sum.py", "tool": "edit_file"},
         ])
         rt = Runtime(fake, emit=lambda e: evs.append(e), limits=limits)
+        check("Runtime 兜底置自治会话模式", fake.session.mode == "autonomous", fake.session.mode)
+        # 调用方先前误置普通聊天，Runtime 接管后也应覆盖成自治（ask_user 短路才命中）
+        fake.session.mode = "chat"
+        Runtime(fake, emit=lambda e: None, limits=limits)
+        check("覆盖误置的普通聊天模式", fake.session.mode == "autonomous", fake.session.mode)
         rt.start("写一个求和脚本", "s1")
         check("启动后规划中", rt.task["state"] == taskmod.PLANNING, rt.task["state"])
 

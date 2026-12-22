@@ -68,6 +68,9 @@ class Runtime:
     def __init__(self, agent, emit, limits: dict = None, work_dir: str = None):
         self.agent = agent
         self.emit = emit
+        # 自治模式兜底：不依赖调用方（GUI / 无头脚本）提前置会话模式。
+        # 否则规划轮模型一个反问，_ask_user 短路分支不命中，自治线程会挂到超时。
+        self.agent.session.mode = "autonomous"
         self.work_dir = work_dir or config.load().get("work_dir")
         self.limits = {**(config.load().get("autonomous") or {}), **(limits or {})}
         self.guard = Guard(self.limits)
