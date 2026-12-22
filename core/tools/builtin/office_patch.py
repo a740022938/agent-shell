@@ -656,7 +656,7 @@ def _recheck(f, ext: str, edits: list, sheet: str = "") -> list:
         },
         "required": ["path", "edits"],
     },
-    group="fs",
+    group="doc",
     mode="write",
 )
 def doc_patch(path: str, edits, sheet: str = "") -> str:

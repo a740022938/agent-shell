@@ -306,7 +306,7 @@ def _pdf_head(title: str, font: str):
         },
         "required": ["path", "content"],
     },
-    group="fs",
+    group="doc",
     mode="write",
 )
 def doc_write(path: str, content: str, title: str = "", rows=None,

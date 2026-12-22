@@ -40,7 +40,7 @@ def _pct(before: int, after: int) -> str:
         },
         "required": ["path", "to"],
     },
-    group="fs",
+    group="av",
     mode="write",
 )
 def convert_media(path: str, to: str, out: str = "", quality: str = "medium",

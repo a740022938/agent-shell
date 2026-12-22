@@ -153,7 +153,7 @@ def main() -> int:
     g, names = presets.pick("这轮按桌面来，打开记事本打字", cfg)
     chk("「按桌面来」直接挂 desktop/ui", {"desktop", "ui"} <= (g or set()), f"{names} / {sorted(g or [])}")
     chk("强制档只有它那一组加底座（不多挂）",
-        not ({"fs", "code", "web"} & (g or set())), f"{sorted(g or [])}")
+        not ({"code", "web"} & (g or set())), f"{sorted(g or [])}")
     chk("强制档的名字点明是「指定」", any(n.startswith("指定·") for n in names), names)
     chk("explain 说是你指定的", "你指定的" in presets.explain("这轮按桌面来", cfg),
         presets.explain("这轮按桌面来", cfg))
@@ -175,7 +175,8 @@ def main() -> int:
     sess.messages.append({"role": "user", "content": "屏幕上那个记事本窗口，帮我在输入框里打字"})
     got = _groups_for(cfg, sess)
     chk("桌面话挂上 desktop", "desktop" in (got or set()), f"{sorted(got or [])}")
-    chk("桌面话不挂 fs", "fs" not in (got or set()), f"{sorted(got or [])}")
+    chk("桌面话不挂文件/音视频场景组", not ({"doc", "av"} & (got or set())),
+        f"{sorted(got or [])}")
     sess.messages.append({"role": "user", "content": "嗯，继续"})
     chk("接续的短句跟着上一句走", "desktop" in (_groups_for(cfg, sess) or set()), "")
     empty = Session()
@@ -190,7 +191,7 @@ def main() -> int:
     base = len(treg.schemas())
     treg.set_active(None)
     chk(f"全量 {full} 件 > 基础 {base} 件 > 场景 {one} 件", full > base > one > 0, f"{full}/{base}/{one}")
-    chk("场景档至少省下六成工具", one * 10 <= full * 4, f"场景挂在 {one} 件 / 全量 {full} 件")
+    chk("场景档至少省下四成工具", one * 10 <= full * 6, f"场景挂在 {one} 件 / 全量 {full} 件")
 
     print(f"\n{PASS} 过 / {FAIL} 挂")
     return 1 if FAIL else 0

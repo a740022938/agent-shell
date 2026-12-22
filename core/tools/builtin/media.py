@@ -39,7 +39,7 @@ def _frames_dir(stem: str) -> Path:
         "properties": {"path": {"type": "string", "description": "媒体文件路径"}},
         "required": ["path"],
     },
-    group="fs",
+    group="av",
     mode="read",
     par=True,
 )
@@ -94,7 +94,7 @@ def media_probe(path: str) -> str:
         },
         "required": ["path"],
     },
-    group="fs",
+    group="av",
     mode="read",
     par=True,
 )
@@ -168,7 +168,7 @@ def video_frames(path: str, n: int = 6, start: str = "", end: str = "",
         },
         "required": ["path"],
     },
-    group="fs",
+    group="av",
     mode="read",
     par=True,
 )
