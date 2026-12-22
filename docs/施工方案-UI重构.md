@@ -262,6 +262,8 @@
 
 二期第一刀：抽一层薄门面（`ui/controller.py` 或视图模型），把上面这些直接戳内核对象的地方收口到门面方法里；事件订阅保持原样。**内核一行不动**。这步既是给现有 `main_window` 减负，也是将来任何换皮的前提。门面收口完成前，不重写前端、不套第三方壳。
 
+**闭环（`d173926`）**：门面落为 `ui/controller.py`，会话读取/切换/对话/三回调/配置同步/自治任务动作全部收口；`main_window` 直戳 `agent.session/cfg/client/use_session/resolve_*` 已清零，runtime 引用统一走门面；事件订阅、worker 构造与信号接线按边界保留在窗口侧。契约测试 `tests/test_controller.py` 10/10，全量 114 脚本绿。面板侧仍直接 `import core` 的部分留待 U2 精修时一并梳理。
+
 ---
 
 ## 六、风险清单（都是踩过的）
