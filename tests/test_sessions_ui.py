@@ -46,10 +46,22 @@ def main():
     check("启动载入最近那个", w.agent.session.id == b.id, w.agent.session.title)
     check("对话已铺回界面", "会话乙的问题" in w.chat._md)
 
+    # 伪造一张没发出去的附件、半截草稿、一句常驻提示，看换场会不会带走
+    w._atts = ["att-fake"]
+    w._render_atts()
+    w.input.setPlainText("半截草稿")
+    w._note("上一场的常驻提醒", hold=0)
+
     w._switch_session(a.id)
     check("切换后换成甲的内容",
           "会话甲的问题" in w.chat._md and "会话乙的问题" not in w.chat._md)
     check("切换后侧栏选中跟得上", w.sidebar.current_id() == a.id)
+    check("待发附件不跨会话带走", not w._atts and w._att_row.count() == 0,
+          f"{w._atts} / 格数 {w._att_row.count()}")
+    check("输入草稿不跨会话保留", w.input.toPlainText() == "",
+          repr(w.input.toPlainText()))
+    check("常驻提示换场后清掉", "常驻提醒" not in w.composer_hint.text(),
+          repr(w.composer_hint.text()))
 
     # 删掉当前会话（确认框直接按"是"）
     QMessageBox.question = staticmethod(lambda *args, **kwargs: QMessageBox.Yes)

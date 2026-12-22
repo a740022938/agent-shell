@@ -1535,7 +1535,19 @@ class MainWindow(QMainWindow):
         self.plan.clear()
         self.progress_panel.set_badge("")
         self._reset_preview()
+        self._reset_input_drafts()
         self._ctx = {}
+
+    def _reset_input_drafts(self) -> None:
+        """换场时清掉还没发出去的东西：输入草稿、待发附件、控制条提示。
+
+        附件是看得见的待发物，跨会话挂着会被当成这场要发的；半截指令留在
+        输入框，下次点发送容易误触发带副作用的工具。文字草稿不跨场保留。
+        """
+        self._atts = []
+        self._render_atts()
+        self.input.clear()
+        self._clear_note()
 
     def _reset_preview(self) -> None:
         """右栏回默认态：显示进度、预览清空、这一轮的让位记录也归零。
@@ -1671,6 +1683,7 @@ class MainWindow(QMainWindow):
         self.plan.clear()
         self.progress_panel.set_badge("")
         self._reset_preview()
+        self._reset_input_drafts()
         self._ctx = {}
         self._refresh_sidebar()
         self._refresh_status()
