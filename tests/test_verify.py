@@ -92,6 +92,8 @@ chk("「已完成」也算断言", not v["ok"], v)
 
 chk("认得出 已创建", verify.claims_done("已创建 a.md"))
 chk("认得出 写好了", verify.claims_done("写好了"))
+chk("认得出 已落盘", verify.claims_done("已落盘 R3-汇总.md"))
+chk("认得出 合并好了", verify.claims_done("合并好了"))
 chk("不会把 完成度 当断言", not verify.claims_done("这个任务的完成度取决于你"))
 chk("不会把纯寒暄当断言", not verify.claims_done("早上好"))
 
@@ -112,6 +114,8 @@ chk("问「怎么装」不算断言", not verify.claims_done("安装的步骤如
 print("— 用户让干活、它一件没干：不看措辞，看有没有动手 —")
 chk("「帮我下载…装到…」是命令", verify.asked_to_act(
     "从 https://x 下载安装包到 D:\\dl，然后把它装到 D:\\dl\\py"), "下载/装到")
+chk("「合并成一份」是命令", verify.asked_to_act("把两份合并成一份汇总.md"), "合并")
+chk("「怎么合并」仍是提问", not verify.asked_to_act("怎么合并这两份？"))
 chk("「怎么安装 Python？」是提问", not verify.asked_to_act("怎么安装 Python？"))
 chk("「能不能卸载它？」是提问", not verify.asked_to_act("能不能卸载它？"))
 chk("纯闲聊不是命令", not verify.asked_to_act("今天天气不错"))
@@ -124,6 +128,11 @@ chk("说的是「一次工具都没调」", "一次工具都没调" in v["bad"][
 v = verify.check([], str(work), answer="怎么装 Python 我来说一下：先下安装包。",
                  ask="怎么安装 Python？")
 chk("问做法 → 不算没动手", v["ok"], v)
+
+v = verify.check([], str(work),
+                 answer="已落盘并回读核对一致，R3-汇总.md 两节齐全",
+                 ask="把 R1 和 R2 合并成一份 R3-汇总.md")
+chk("零工具 + 合并声称 → 判假账", not v["ok"], v)
 
 v = verify.check([{"tool": "run_shell", "path": "", "opaque": True}], str(work),
                  answer="装好了", ask="帮我装一下 Python")
