@@ -654,7 +654,10 @@ class Agent:
                     f"- 待命令验收的源码、测试等文件，落在工作目录 {tools.WORK_DIR}；"
                     "会话产物目录只放图片/音视频这类成品。\n"
                     "- 验收命令要在工作目录直接跑通，写明具体测试文件名，"
-                    "不要只跑裸 pytest。"
+                    "不要只跑裸 pytest。\n"
+                    "- 这是无人值守的长任务：不要调用 ask_user 反问用户，"
+                    "也不要停下来等人回复；方案取舍你自己按首选决定，"
+                    "需要人拍板的节点由系统在验收环节统一收口。"
                 )
             # Qwen3 系默认先写一大段推理再动手，每一步都要多等好几秒。
             # 这个软开关挂在 system 末尾就整轮生效，只在配置明确要求时加（见 config.no_think）
@@ -1427,6 +1430,16 @@ class Agent:
     def _ask_user(self, question: str, options: list, multi: bool = False,
                   hint: str = "") -> str:
         """ask_user 工具的落地：把选项交给界面，挂起等用户点。"""
+        # 自治长任务：模型没有反问用户的资格，唯一等人的节点是运行时
+        # 验收标准确认（Runtime AWAITING）。这里直接按首选选项自行决策，
+        # 不挂起等界面——否则规划轮一个反问就能把自治线程一直挂到超时。
+        if getattr(self.session, "mode", "chat") == "autonomous":
+            opts = options or []
+            first = opts[0] if opts else {}
+            label = first.get("label", "") if isinstance(first, dict) else str(first)
+            log(f"自治任务：ask_user 短路，按首选「{label}」自行决策")
+            return (f"这是自治任务，不需要停下来询问用户。请按推荐方案"
+                    f"「{label}」自行决策并继续推进，不要再反问用户。")
         self._answer = None
         self._answer_event.clear()
         call_id = f"ask_{int(time.time() * 1000)}"

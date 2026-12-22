@@ -85,7 +85,6 @@ def main():
     holder["agent"] = agent
     agent.add_user("改一下配置文件")
     agent.run()
-    srv.shutdown()
 
     types = [e["type"] for e in got]
     checks = []
@@ -110,6 +109,28 @@ def main():
     checks.append(("字符串选项兼容", _norm(["甲", "乙"]) == [
         {"label": "甲", "description": ""}, {"label": "乙", "description": ""}]))
     checks.append(("选项上限 8 个", len(_norm([f"选项{i}" for i in range(20)])) == 8))
+
+    # ── 自治模式：ask_user 直接短路，不发提问、不挂起，按首选自行决策 ──
+    auto_got = []
+
+    def emit_auto(ev):
+        auto_got.append(ev)
+
+    agent2 = Agent(cfg, emit_auto)
+    agent2.session.mode = "autonomous"
+    agent2.add_user("做个回文函数")
+    agent2.run()
+
+    types2 = [e["type"] for e in auto_got]
+    res2 = [e for e in auto_got if e["type"] == events.TOOL_RESULT]
+    checks.append(("自治不发提问事件", events.QUESTION not in types2))
+    checks.append(("ask_user 有结果回灌", bool(res2)))
+    checks.append(("结果按首选自行决策",
+                   bool(res2) and "自行决策" in res2[0]["output"]))
+    checks.append(("自治轮次走完", events.DONE in types2))
+    from core.tools import registry as treg2
+    checks.append(("自治没留悬挂回调", treg2.ASK_HANDLER is None))
+    srv.shutdown()
 
     bad = [n for n, ok in checks if not ok]
     for e in got:
