@@ -151,14 +151,18 @@ class McpDialog(QDialog):
         tip.setObjectName("muted")
         root.addWidget(tip)
         body = QHBoxLayout()
+        body.setSpacing(10)
         root.addLayout(body, 1)
 
         # --- 左：清单
         left = QVBoxLayout()
         self.list = QListWidget()
+        self.list.setObjectName("mcpList")
         self.list.setMinimumWidth(200)
         self.list.currentItemChanged.connect(self._on_pick)
-        left.addWidget(QLabel("已插上的"))
+        left_title = QLabel("已插上的")
+        left_title.setObjectName("sideTitle")
+        left.addWidget(left_title)
         left.addWidget(self.list, 1)
         brow = QHBoxLayout()
         add = QPushButton("＋ 添加插头")
@@ -264,7 +268,9 @@ class McpDialog(QDialog):
         # 权限列：按钮铺满格子，给到刚好放下「标准」就行，别占说明的地
         self.table.setColumnWidth(1, 92)
         h.setMinimumSectionSize(60)
-        right.addWidget(QLabel("工具权限（和默认档一样的不单独记）"))
+        table_title = QLabel("工具权限（和默认档一样的不单独记）")
+        table_title.setObjectName("sideTitle")
+        right.addWidget(table_title)
         right.addWidget(self.table, 1)
         body.addLayout(right, 1)
 

@@ -190,6 +190,11 @@ QListWidget#sessionList {{ background:transparent; border:none; outline:none; }}
 QListWidget#sessionList::item {{ padding:7px 8px; border-radius:6px; color:{c['fg']}; }}
 QListWidget#sessionList::item:selected {{ background:{c['ghost_hover']}; color:{c['accent']}; }}
 
+QListWidget#mcpList {{ background:transparent; border:none; outline:none; }}
+QListWidget#mcpList::item {{ padding:7px 8px; border-radius:6px; color:{c['fg']}; }}
+QListWidget#mcpList::item:hover {{ background:{c['ghost_bg']}; }}
+QListWidget#mcpList::item:selected {{ background:{c['ghost_hover']}; color:{c['accent']}; }}
+
 QFrame#panel {{ background:{c['panel']}; border:1px solid {c['border']};
                border-radius:8px; }}
 QFrame#panelHeader {{ background:transparent; border:none; border-radius:7px; }}
@@ -291,6 +296,8 @@ QDoubleSpinBox {{ background:{c['input_bg']}; color:{c['fg']};
                  border:1px solid {c['input_border']}; border-radius:6px; padding:4px 6px; }}
 QComboBox {{ background:{c['input_bg']}; color:{c['fg']};
             border:1px solid {c['input_border']}; border-radius:6px; padding:5px 8px; }}
+QComboBox:hover {{ border-color:{c['accent']}; }}
+QComboBox:focus {{ border-color:{c['accent']}; }}
 QComboBox::drop-down {{ border:none; width:22px; }}
 /* QSS 一旦接管 QComboBox，自带箭头就不再画了，得自己给一张（QSS 的 border 拼三角会渲染成小方块） */
 QComboBox::down-arrow {{ image:url("{arrow}"); width:10px; height:10px; }}
@@ -353,8 +360,8 @@ QComboBox#accessBox::drop-down {{ width:18px; }}
 QComboBox#modelBox {{ font-size:12px; padding:3px 8px; border-radius:13px; }}
 QComboBox#modelBox::drop-down {{ width:18px; }}
 QComboBox#modelBox:disabled {{ color:{c['muted']}; }}
-QComboBox#modeBox {{ font-size:12px; padding:3px 8px; border-radius:13px; }}
-QComboBox#modeBox::drop-down {{ width:16px; }}
+QComboBox#modeBox {{ font-size:12px; padding:5px 10px; border-radius:13px; }}
+QComboBox#modeBox::drop-down {{ width:18px; }}
 QComboBox#modeBox:disabled {{ color:{c['muted']}; }}
 QLabel#composerHint {{ color:{c['warn']}; font-size:11px; }}
 
