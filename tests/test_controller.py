@@ -62,6 +62,16 @@ def main():
     # 自治任务：未启动时 task 为 None
     check("未启动自治时 runtime_task 为 None", ctl.runtime_task() is None)
 
+    # 门面起 runtime：task 落位；确认 / 停止回调只转发、不抛（不起线程）
+    ctl.start_autonomous("验收用目标", "sess-x")
+    task = ctl.runtime_task()
+    check("start_autonomous 落位 task",
+          task is not None and task.get("goal") == "验收用目标", str(task))
+    ctl.confirm_acceptance([{"kind": "tests", "cmd": "pytest -q"}])
+    check("confirm_acceptance 非等待态不抛", True)
+    ctl.stop_autonomous()
+    check("stop_autonomous 不抛", True)
+
     ok = all(checks)
     print(f"\n门面契约测试 {sum(checks)}/{len(checks)}:", "通过" if ok else "失败")
     return 0 if ok else 1
