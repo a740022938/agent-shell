@@ -161,7 +161,7 @@ def main():
         check("按键走通了", "按了 ctrl+a" in r, r.splitlines()[0])
         r = call("desk_step", {"action": "scroll", "x": bx, "y": by, "n": -2, "wait": 0.2})
         check("滚轮走通了", "滚了" in r, r.splitlines()[0])
-        r = call("desk_step", {"action": "spawn"})
+        r = dt.desk_step("spawn")
         check("不认识的动作列出可用的", "不认识" in r and "click" in r, r[:80])
         r = call("desk_step", {"action": "click", "x": -50, "y": -50})
         check("坐标跑出屏幕时点都不点", "跑出屏幕" in r, r[:90])

@@ -13,6 +13,8 @@
 import os
 from pathlib import Path
 
+from .validate import validate
+
 REGISTRY: dict = {}
 WORK_DIR = Path.cwd()
 SHELL_ALLOWED = False
@@ -229,6 +231,9 @@ def call(name: str, args: dict) -> str:
     why = t.blocked_reason()
     if why:
         raise PermissionError(why)
+    errs = validate(t.parameters, args)
+    if errs:
+        raise ValueError("工具参数校验未通过：" + "；".join(errs))
     out = t.func(**(args or {}))
     return out if isinstance(out, str) else str(out)
 

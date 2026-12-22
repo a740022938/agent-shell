@@ -32,7 +32,6 @@ PARAMS = {
             "description": "要放行/移除的目录绝对路径；action=list 时留空",
         },
     },
-    "required": ["action"],
 }
 
 
