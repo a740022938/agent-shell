@@ -36,6 +36,16 @@ venv\Scripts\python.exe -m pip install -r requirements-dev.txt
 tests\regress.ps1
 ```
 
+## 离线备份
+
+一键导出完整仓库（含全分支、tag、历史）+ 工作区快照到本地备份目录：
+
+```
+venv\Scripts\python.exe scripts\backup_local.py
+```
+
+恢复：`git clone <备份目录>/agent-shell-<时间戳>.bundle`，或解压对应的 `-files.zip`。
+
 ## 图标
 
 `assets\app.ico`（16/24/32/48/64/128/256 七个尺寸，按尺寸重绘，不是缩放）。
