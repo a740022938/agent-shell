@@ -20,7 +20,7 @@ import time
 from pathlib import Path
 
 from . import (artifacts, attach, config, context, events, handoff, journal, memory,
-               nudge, ocr, presets, route, secret, smalltalk, store, summary,
+               nudge, ocr, presets, projects, route, secret, smalltalk, store, summary,
                toolnames, tools, verify, watchdog)
 from .client import LLMClient
 from .logging import log
@@ -235,6 +235,15 @@ def memory_digest(sid: str = "", cfg: dict = None) -> str:
         text = ""
     if not text:
         text = "（还没有跨会话记忆。碰到值得长期记住的事实，用 remember 存一条。）"
+
+    # 当前工作目录命中的项目卡，跟跨会话结论拼在同一段带进上下文。
+    try:
+        proj = projects.digest_for(str(treg.WORK_DIR))
+    except Exception:
+        proj = ""
+    if proj:
+        text = f"{text}\n\n{proj}"
+
     if mode == "facts":
         return text
 

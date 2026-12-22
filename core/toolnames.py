@@ -78,6 +78,10 @@ ZH = {
     "remember": "记一条",
     "recall": "翻记忆",
     "forget": "删记忆",
+    # ---- 项目档案（core/tools/builtin/projects.py）----
+    "save_project": "存项目卡",
+    "load_project": "查项目卡",
+    "list_projects": "列项目卡",
     # ---- 旧会话（core/tools/builtin/history.py）----
     "find_sessions": "翻旧会话",
     "read_session": "读旧会话",
