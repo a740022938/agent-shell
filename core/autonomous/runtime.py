@@ -18,8 +18,19 @@ import time
 from pathlib import Path
 
 from .. import config, events
+from ..tools import registry as treg
 from . import critic, guard, task as taskmod
 from .guard import Guard
+
+# 规划轮只给只读工具。下列 read 档工具会挂起等人 / 写记忆 / 改计划面板 /
+# 动态挂组，规划轮一并不给——尤其 enable_group 是放开写工具的口子，不能留。
+_PLAN_READ_EXCLUDE = {"ask_user", "remember", "update_plan", "enable_group"}
+
+
+def _plan_tool_allow() -> set[str]:
+    """规划轮可见的工具白名单：只读、非副作用/非挂起类。"""
+    return {t.name for t in treg.REGISTRY.values()
+            if t.mode == "read" and t.name not in _PLAN_READ_EXCLUDE}
 
 # 规划轮给模型的提示：要它围绕目标出计划，并建议可执行的验收方式。
 _PLAN_PROMPT = (
@@ -137,6 +148,9 @@ class Runtime:
     def _planning(self) -> None:
         # 自治单轮步长单独走 autonomous.max_steps，不污染普通聊天的 8。
         self._apply_step_limit()
+        # 规划轮只挂只读工具：模型想写文件 / 跑命令也没有工具可调，
+        # 从工具层堵死规划轮越界动手（不靠提示词自觉）。
+        self.agent.tool_allow = _plan_tool_allow()
         self.agent.add_user(_PLAN_PROMPT.format(goal=self.task["goal"]))
         self.agent.run()
         plan = (self.agent._said or "").strip()
@@ -155,6 +169,10 @@ class Runtime:
             self._blocked(kind, reason)
             return
         self._apply_step_limit()
+        # 执行轮放开全部工具：清掉只读白名单，并置全量档跳过懒加载收窄
+        # （否则写/命令工具留在未激活组，模型想动手也调不到，还得先 enable_group）。
+        self.agent.tool_allow = None
+        self.agent.tool_full = True
 
         if self.task["round"] == 0:
             msg = self.task["goal"]

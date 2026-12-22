@@ -16,9 +16,13 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from core.tools import registry                      # noqa: E402
+from core.tools.loader import load_builtin           # noqa: E402
 from core.autonomous import critic, guard, task as taskmod  # noqa: E402
-from core.autonomous.runtime import Runtime, clean_plan  # noqa: E402
+from core.autonomous.runtime import (                # noqa: E402
+    Runtime, clean_plan, _plan_tool_allow)
 from core.session import Session                     # noqa: E402
+
+load_builtin()
 
 
 class FakeAgent:
@@ -94,6 +98,25 @@ def main() -> int:
         lines = clean_plan(decorated)
         check("剥掉带装饰的验收句",
               lines == ["1. 先写回文判断函数"], lines)
+
+        # ── 0.1 规划轮只读白名单 ──
+        print("== 0.1 规划轮工具白名单 ==")
+        allow = _plan_tool_allow()
+        check("白名单非空", len(allow) > 0, len(allow))
+        # 写 / 执行类工具一律不下发
+        for banned in ("write_file", "edit_file", "run_shell", "run_python",
+                       "authorize_path", "doc_write", "download_file"):
+            check(f"规划轮不含 {banned}", banned not in allow, banned)
+        # 挂起 / 写状态 / 动态挂组的 read 档也排除
+        for banned in ("ask_user", "remember", "update_plan", "enable_group"):
+            check(f"规划轮排除 {banned}", banned not in allow, banned)
+        # 典型只读工具在列
+        for kept in ("read_file", "list_dir", "grep", "web_search"):
+            check(f"规划轮保留 {kept}", kept in allow, kept)
+        # 白名单里不该混进 write / exec 模式工具
+        leaked = [t.name for t in registry.REGISTRY.values()
+                  if t.name in allow and t.mode != "read"]
+        check("白名单无 write/exec 工具", not leaked, leaked)
 
         # ── 1. 账目往返 ──
         print("== 1. 账目存取 ==")

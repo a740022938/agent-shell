@@ -383,6 +383,12 @@ class Agent:
         # 收尾自检：这轮落了盘的东西 + 已经被叫回来补过几次
         self._artifacts = []
         self._verifies = 0
+        # 工具白名单：非空时只向下发名单内的工具（规划轮只给只读工具，
+        # 模型想写也没有写工具可调）；None = 不裁剪，全部下发。
+        self.tool_allow: set[str] | None = None
+        # 全量工具档：True 时跳过懒加载收窄，激活组置 None（全量下发）。
+        # 自治执行轮无人值守，不先 enable_group 也能直接调写/命令工具。
+        self.tool_full = False
         # 并发跑只读工具时护住的那把锁：撞墙账、看门狗、产物账、界面底账都在
         # 多个线程里动。用 RLock 是因为 _ui_tool 会在已经被护住的段里再拿一次。
         self._lock = threading.RLock()
@@ -583,8 +589,13 @@ class Agent:
         # 工具懒加载：先认这轮像什么活（core/presets.py），挂相应的几组，其余挂起，
         # 用到再 enable_group 揽过来。102 件工具的说明书全平铺有 20K token 上下，
         # 占窗口一大截，本地 35B 每轮都要重新预填充——有一截就慢在这里。
-        # 配置写 tools.lazy=false 回到全量下发的老样子。
-        treg.set_active(_groups_for(self.cfg, self.session) if self.has_tools else None)
+        # 配置写 tools.lazy=false 回到全量下发的老样子；tool_full 直接全量放开。
+        if not self.has_tools:
+            treg.set_active(None)
+        elif self.tool_full:
+            treg.set_active(None)
+        else:
+            treg.set_active(_groups_for(self.cfg, self.session))
         mem_txt = memory_digest(self.session.id, self.cfg)
         nothink = config.no_think(self.cfg)
         lvl = treg.ACCESS
@@ -594,7 +605,11 @@ class Agent:
         def schemas_now() -> list:
             if self._small:
                 return []                   # 寒暄不需要扳手，给了它就想拧
-            return tools.schemas() if self.has_tools else []
+            sch = tools.schemas() if self.has_tools else []
+            if self.tool_allow is not None:
+                sch = [s for s in sch
+                       if s["function"]["name"] in self.tool_allow]
+            return sch
 
         def pending_text() -> str:
             pk = treg.parked()
