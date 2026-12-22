@@ -84,6 +84,17 @@ def main() -> int:
 
         check("空输入返回空", clean_plan("") == [], clean_plan(""))
 
+        # 带 Markdown 装饰的验收句也要剥：加粗星号 / 斜体 / 列表符 / 序号
+        decorated = (
+            "1. 先写回文判断函数\n"
+            "**怎样算做成**：跑 pytest 看到 7 passed\n"
+            "*完成标准*：两个文件都在\n"
+            "- 验收标准：退出码 0\n"
+        )
+        lines = clean_plan(decorated)
+        check("剥掉带装饰的验收句",
+              lines == ["1. 先写回文判断函数"], lines)
+
         # ── 1. 账目往返 ──
         print("== 1. 账目存取 ==")
         t = taskmod.new("写一个求和脚本", "s1")

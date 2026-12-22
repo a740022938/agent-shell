@@ -33,6 +33,13 @@ _PLAN_PROMPT = (
 _PLAN_SKIP_PREFIXES = ("怎样算做成", "完成标准", "验收标准")
 _TABLE_SEP = re.compile(r"^\|?[\s:|-]+\|?$")
 _HR = re.compile(r"^([-*_])\1{2,}$")
+# 行首 Markdown 装饰：标题/引用/列表符/序号/加粗斜体星号下划线反引号波浪线。
+_LEAD_DECOR = re.compile(r"^[\s#>*+\-`~_]*(?:\d+[.)、])?[\s*_~`]*")
+
+
+def _bare(t: str) -> str:
+    """剥掉行首装饰后做关键词匹配用的裸文本（不改变落账原文形态）。"""
+    return _LEAD_DECOR.sub("", t).strip().strip("*_~`").strip()
 
 
 def clean_plan(text: str) -> list[str]:
@@ -49,7 +56,7 @@ def clean_plan(text: str) -> list[str]:
             continue
         if _TABLE_SEP.match(t) or _HR.match(t):   # 纯分隔线
             continue
-        if t.startswith(_PLAN_SKIP_PREFIXES):    # 验收描述，不算步骤
+        if _bare(t).startswith(_PLAN_SKIP_PREFIXES):  # 验收描述，不算步骤
             continue
         out.append(t)
     if not out and text.strip():
