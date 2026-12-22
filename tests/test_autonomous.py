@@ -229,6 +229,34 @@ def main() -> int:
         check("抛了 done 事件", any(e["type"] == "task_done" for e in evs),
               [e["type"] for e in evs])
 
+        # 4.1b 产物跨轮不被清空：Agent.run() 每轮会清空自身缓冲，执行轮只读
+        # 无新产物时，上一轮已落盘的产物不能被覆盖成空。
+        evs1b = []
+        fake1b = FakeAgent(artifacts=[
+            {"path": "sum.py", "name": "sum.py", "tool": "write_file"},
+        ])
+        rt1b = Runtime(fake1b, emit=lambda e: evs1b.append(e), limits=limits)
+        rt1b.start("写一个求和脚本", "s1b")
+        rt1b.advance()  # planning → awaiting，规划轮登记 sum.py
+        check("规划轮产物落账", any(a["path"] == "sum.py" for a in rt1b.task["artifacts"]),
+              rt1b.task["artifacts"])
+
+        # 模拟执行轮 run() 开头清空缓冲，本轮只读、没新产物。
+        fake1b._artifacts = []
+        rt1b._collect_artifacts()
+        check("只读轮不冲掉上一轮产物",
+              any(a["path"] == "sum.py" for a in rt1b.task["artifacts"]),
+              rt1b.task["artifacts"])
+
+        # 执行轮追加新产物，合并并按 path 去重（重复的 sum.py 不重复记）。
+        fake1b._artifacts = [
+            {"path": "new.py", "name": "new.py", "tool": "write_file"},
+            {"path": "sum.py", "name": "sum.py", "tool": "edit_file"},
+        ]
+        rt1b._collect_artifacts()
+        paths = [a["path"] for a in rt1b.task["artifacts"]]
+        check("追加新产物并去重", paths == ["sum.py", "new.py"], paths)
+
         # 4.2 回炉到上限 → blocked
         evs2 = []
         fake2 = FakeAgent()

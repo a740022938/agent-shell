@@ -192,8 +192,17 @@ class Runtime:
 
     def _collect_artifacts(self) -> None:
         # 同一文件可能被多次记下，按 path 保留首次出现，避免账目重复。
+        # 注意：Agent.run() 每轮开头会清空自己的 _artifacts 缓冲，所以这里
+        # 必须跨轮合并已登记产物——不能用本轮缓冲整体覆盖，否则上一轮落盘的
+        # 文件会被执行轮只读动作清空。
         seen: set[str] = set()
         out: list[dict] = []
+        for a in (self.task.get("artifacts") or []):
+            p = a.get("path")
+            if not p or p in seen:
+                continue
+            seen.add(p)
+            out.append(a)
         for a in (self.agent._artifacts or []):
             p = a.get("path")
             if not p or p in seen:
