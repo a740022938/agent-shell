@@ -23,7 +23,7 @@ from . import (artifacts, attach, config, context, events, handoff, journal, mem
                nudge, ocr, presets, projects, route, secret, smalltalk, store, summary,
                toolnames, tools, verify, watchdog)
 from .client import LLMClient
-from .logging import log
+from .logging import log, log_exec
 from .session import Session
 from .tools import registry as treg
 from .tools import dispatch
@@ -1173,6 +1173,7 @@ class Agent:
 
         t0 = time.time()
         kind = "runtime"
+        cached = False
         try:
             # 目录授权类工具：grant/revoke 先挂起等用户确认，通过后再真正改名单
             if name == "authorize_path":
@@ -1190,6 +1191,7 @@ class Agent:
             out = res["output"]
             ok = res["ok"]
             kind = res.get("kind", "runtime")
+            cached = bool(res.get("cached"))
         except Exception as e:
             out = f"{type(e).__name__}: {e}"
             ok = False
@@ -1251,8 +1253,9 @@ class Agent:
                 out += f"\n（工具回传了 {len(imgs)} 张图，当前模型不能看图，内容未知）"
                 imgs = []
 
-        log(f"工具 {name}({json.dumps(args, ensure_ascii=False)[:300]}) "
-            f"{'OK' if ok else 'FAIL'} {elapsed:.2f}s" + (f" +{len(imgs)}图" if imgs else ""))
+        log_exec(name, ok, kind, elapsed, len(out or ""), cached, args)
+        if imgs:
+            log(f"工具 {name} 回传 {len(imgs)} 张图")
         self.emit({"type": events.TOOL_RESULT, "name": name, "call_id": call["id"],
                    "ok": ok, "output": out, "elapsed": elapsed, "args": args,
                    "kind": kind})

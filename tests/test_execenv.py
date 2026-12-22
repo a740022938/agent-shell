@@ -1,0 +1,109 @@
+"""环境最小化 + 执行账本测试。
+
+- clean_env：白名单保留解释器/联网必需项，密钥类不下放；extra 可补充覆盖。
+- log_exec：结构化一行落当天日志，随 AGENT_LOG_DIR 改道，完整输出不进日志。
+
+跑法：venv\\Scripts\\python.exe tests\\test_execenv.py
+"""
+import os
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from core import execenv, logging as logmod  # noqa: E402
+
+OK = 0
+BAD = 0
+
+
+def chk(name, cond, detail=""):
+    global OK, BAD
+    if cond:
+        OK += 1
+        print(f"  ok  {name}")
+    else:
+        BAD += 1
+        print(f"  FAIL {name}  {detail}")
+
+
+print("— 白名单保留必需项 —")
+env = execenv.clean_env()
+for k in ("PATH", "SYSTEMROOT", "TEMP", "LOCALAPPDATA", "APPDATA",
+          "USERPROFILE", "PSMODULEPATH"):
+    chk(f"{k} 保留", k in env)
+
+print("— 密钥类不下放 —")
+secret_vars = {
+    "DEEPSEEK_API_KEY": "sk-xxxx",
+    "OPENAI_TOKEN": "tok-xxxx",
+    "DB_SECRET": "sec-xxxx",
+    "MY_PASSWORD": "pw-xxxx",
+    "ANTHROPIC_APIKEY": "ak-xxxx",
+    "AUTH_HEADER": "basic x",
+}
+restore = {k: os.environ.get(k) for k in secret_vars}
+for k, v in secret_vars.items():
+    os.environ[k] = v
+try:
+    env = execenv.clean_env()
+    for k in secret_vars:
+        chk(f"{k} 已剥掉", k not in env)
+finally:
+    for k, v in restore.items():
+        if v is None:
+            os.environ.pop(k, None)
+        else:
+            os.environ[k] = v
+
+print("— 非白名单的普通变量也不传 —")
+restore2 = os.environ.get("AGENT_SHELL_TEST_MARKER")
+os.environ["AGENT_SHELL_TEST_MARKER"] = "hello"
+try:
+    env = execenv.clean_env()
+    chk("白名单外变量剥离", "AGENT_SHELL_TEST_MARKER" not in env)
+finally:
+    if restore2 is None:
+        os.environ.pop("AGENT_SHELL_TEST_MARKER", None)
+    else:
+        os.environ["AGENT_SHELL_TEST_MARKER"] = restore2
+
+print("— extra 补充 / 覆盖 —")
+env = execenv.clean_env(extra={"PYTHONPATH": "X:\\core", "FOO": None})
+chk("extra 带上 PYTHONPATH", env.get("PYTHONPATH") == "X:\\core")
+chk("extra 里 None 被忽略", "FOO" not in env)
+
+print("— 代理变量保留（联网需要）—")
+restore3 = os.environ.get("HTTP_PROXY")
+os.environ["HTTP_PROXY"] = "http://127.0.0.1:1082"
+try:
+    env = execenv.clean_env()
+    chk("HTTP_PROXY 保留", env.get("HTTP_PROXY") == "http://127.0.0.1:1082")
+finally:
+    if restore3 is None:
+        os.environ.pop("HTTP_PROXY", None)
+    else:
+        os.environ["HTTP_PROXY"] = restore3
+
+print("— log_exec 结构化落日志 —")
+tmp = Path(tempfile.mkdtemp(prefix="execlog-"))
+os.environ["AGENT_LOG_DIR"] = str(tmp)
+try:
+    logmod.log_exec("run_python", False, "timeout", 1.25, 2048, False,
+                    {"code": "print(1)", "timeout": 5})
+    logmod.log_exec("read_file", True, "ok", 0.03, 512, True, {"path": "a.md"})
+    today = tmp / f"agent-{time.strftime('%Y%m%d')}.log"
+    chk("日志文件落临时目录", today.exists())
+    body = today.read_text(encoding="utf-8")
+    chk("含 [exec] 账本行", "[exec] run_python FAIL kind=timeout" in body)
+    chk("记了耗时/输出字节/缓存", "1.25s out=2048B" in body and "cached" in body)
+    chk("缓存命中行带 cached", "read_file OK" in body and "cached" in body)
+    chk("参数摘要在账本行", "a.md" in body)
+finally:
+    os.environ.pop("AGENT_LOG_DIR", None)
+
+print()
+print(f"执行环境/账本测试 {OK}/{OK + BAD}" + ("" if not BAD else f"，失败 {BAD}"))
+sys.exit(0 if not BAD else 1)

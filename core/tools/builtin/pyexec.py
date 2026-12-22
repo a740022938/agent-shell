@@ -11,7 +11,7 @@ import os
 import subprocess
 import sys
 
-from ... import config
+from ... import config, execenv
 from .. import registry
 from ..registry import resolve, tool
 
@@ -71,7 +71,7 @@ def run_python(code: str = "", file: str = "", args: str = "",
     if args.strip():
         cmd += args.split()
 
-    env = dict(os.environ)
+    env = execenv.clean_env()
     env["PYTHONUTF8"] = "1"                     # 输出别按系统码页编，中文会乱
     env["PYTHONIOENCODING"] = "utf-8"
     env["PYTHONPATH"] = str(config.ROOT)        # 能在脚本里 import core.xxx
