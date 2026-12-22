@@ -310,13 +310,18 @@ def _shutdown():
 atexit.register(_shutdown)
 
 
-def _run_once(command: str, timeout: int) -> str:
-    """老路子：每条一个新进程。干净、互不影响，但 cd 和变量留不下来。"""
+def exec_once(command: str, cwd: str = "", timeout: int = 120) -> dict:
+    """一次性进程，返回结构化结果 `{code, out, cwd}`。
+
+    给验收 / 自检这类需要拿退出码做硬判断的链路用：常驻终端返回的是拼好的
+    字符串，退出码埋在里面，没法机核。这里不共享常驻状态，跑完就退。
+    """
     exe = _shell_exe()
+    cwd_path = cwd or str(registry.WORK_DIR)
     try:
         p = subprocess.run(
             [exe, "-NoProfile", "-NonInteractive", "-Command", command],
-            cwd=str(registry.WORK_DIR),
+            cwd=cwd_path,
             capture_output=True,
             text=True,
             encoding="utf-8",
@@ -324,15 +329,23 @@ def _run_once(command: str, timeout: int) -> str:
             timeout=timeout,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
+        out = p.stdout or ""
+        if p.stderr:
+            out += "\n[stderr]\n" + p.stderr
+        out = plain(out.strip())
+        if len(out) > MAX_OUT:
+            out = out[:MAX_OUT] + "\n...（输出截断）"
+        return {"code": p.returncode, "out": out, "cwd": cwd_path}
+    except subprocess.TimeoutExpired:
+        return {"code": -1, "out": f"超时（{timeout}s）", "cwd": cwd_path}
     except (FileNotFoundError, OSError) as e:
-        return f"起不了 shell（{exe}）：{e}"
-    out = p.stdout or ""
-    if p.stderr:
-        out += "\n[stderr]\n" + p.stderr
-    out = out.strip()
-    if len(out) > MAX_OUT:
-        out = out[:MAX_OUT] + "\n...（输出截断）"
-    return plain(f"exit={p.returncode}\ncwd={registry.WORK_DIR}\n{out}")
+        return {"code": -1, "out": f"起不了 shell（{exe}）：{e}", "cwd": cwd_path}
+
+
+def _run_once(command: str, timeout: int) -> str:
+    """老路子：每条一个新进程。干净、互不影响，但 cd 和变量留不下来。"""
+    r = exec_once(command, timeout=timeout)
+    return f"exit={r['code']}\ncwd={r['cwd']}\n{r['out']}"
 
 
 @tool(

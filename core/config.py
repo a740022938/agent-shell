@@ -143,6 +143,17 @@ DEFAULTS = {
     "ui": {"font_size": 13, "window": [1240, 780], "thinking": False},
     # 后台任务外送通知：托盘气泡 + 提示音。tray/sound 各管一路，设置里可关。
     "notify": {"tray": True, "sound": True},
+    # 自治长程任务：标准档护栏。max_tokens=0 表示按上下文长度自动算；
+    # 普通聊天的 max_steps=8 不受这里影响，自治单轮步长单独走 autonomous.max_steps。
+    "autonomous": {
+        "max_seconds": 7200,      # 总时长 2 小时
+        "max_rework": 5,          # 最大回炉次数
+        "max_steps": 20,          # 单轮步长
+        "max_stuck": 3,           # 同一动作+同一报错连续几次判死循环
+        "max_empty": 2,           # 连续几轮空回判卡死
+        "max_tokens": 0,          # 总 token 预算，0=按上下文自动
+        "round_pause": 3,         # 轮间停顿秒数（自治降速，不挤前台）
+    },
 }
 
 # 工具懒加载的默认基础组：一轮里最常动的几组。

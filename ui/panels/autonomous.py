@@ -1,0 +1,75 @@
+"""自治任务面板：长任务走到哪了、验收结论、产物清单。
+
+数据来自 runtime 账（task dict），这里只显示：顶部状态 + 轮次/回炉，
+下面是最近一轮验收的失败项，最后是产物路径。规划步骤仍走计划面板。
+"""
+from PySide6.QtWidgets import QLabel, QVBoxLayout, QWidget
+
+from core.autonomous import task as taskmod
+
+_STATE_TEXT = {
+    taskmod.IDLE: "待启动",
+    taskmod.PLANNING: "规划中",
+    taskmod.AWAITING: "等你确认验收标准",
+    taskmod.RUNNING: "执行中",
+    taskmod.CHECKING: "验收中",
+    taskmod.REWORK: "回炉修复",
+    taskmod.DONE: "验收通过",
+    taskmod.BLOCKED: "已拦截",
+    taskmod.STOPPED: "已停止",
+    taskmod.FAILED: "异常终止",
+}
+
+
+class AutonomousPanel(QWidget):
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._v = QVBoxLayout(self)
+        self._v.setContentsMargins(2, 2, 2, 2)
+        self._v.setSpacing(4)
+
+        self._state = QLabel("")
+        self._state.setObjectName("planHead")
+        self._state.setWordWrap(True)
+        self._v.addWidget(self._state)
+
+        self._stats = QLabel("")
+        self._stats.setObjectName("muted")
+        self._stats.setWordWrap(True)
+        self._v.addWidget(self._stats)
+
+        self._bad = QLabel("")
+        self._bad.setWordWrap(True)
+        self._v.addWidget(self._bad)
+
+        self._arts = QLabel("")
+        self._arts.setObjectName("muted")
+        self._arts.setWordWrap(True)
+        self._v.addWidget(self._arts)
+
+        self._v.addStretch(1)
+
+    def update_task(self, task: dict) -> None:
+        if not task:
+            self._state.setText("")
+            self._stats.setText("")
+            self._bad.setText("")
+            self._arts.setText("")
+            return
+
+        state = task.get("state", taskmod.IDLE)
+        self._state.setText(f"🤖 {_STATE_TEXT.get(state, state)}")
+        self._stats.setText(f"第 {task.get('round', 0)} 轮 · 回炉 {task.get('rework', 0)} 次")
+
+        bad = task.get("result", {}).get("bad") or []
+        if bad:
+            self._bad.setText("验收未过：\n" + "\n".join(f"· {b}" for b in bad[:5]))
+        else:
+            self._bad.setText("")
+
+        arts = task.get("artifacts") or []
+        if arts:
+            self._arts.setText("产物：\n" + "\n".join(
+                f"· {a.get('path', '')}" for a in arts[:5]))
+        else:
+            self._arts.setText("")

@@ -25,3 +25,10 @@ ARTIFACT = "artifact"        # 落盘产物，界面出一张能点的卡：{"pa
 STEP = "step"                # 第几轮：{"index": int, "of": int}
 APPROVAL = "approval"        # 需要用户确认：{"call_id", "name", "args"}
 GRANT = "grant"               # 目录授权待确认：{"call_id", "path", "action"}
+
+# ── 自治长程任务（Autonomous Long-horizon）──
+TASK_PHASE = "task_phase"    # 状态流转：{"tid", "state", "round", "rework", "note"}
+TASK_PLAN = "task_plan"      # 规划阶段模型给的计划与验收建议：{"tid", "plan", "acceptance"}
+ACCEPTANCE = "acceptance"    # 验收结果：{"tid", "ok", "bad", "evidence", "index"}
+GUARD = "guard"              # 护栏触发 / 剩余：{"tid", "kind", "remaining", "note"}
+TASK_DONE = "task_done"      # 终态：{"tid", "state", "summary", "artifacts"}

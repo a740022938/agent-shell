@@ -79,6 +79,7 @@ class Session:
         self.messages = []          # [{"role": "user"|"assistant", "content": str}]
         self.usage = {"prompt": 0, "completion": 0, "total": 0}
         self.ctx_ratio = 1.0        # token 估算的校正系数，攒几次真实用量后变准
+        self.mode = "chat"          # chat / autonomous；老会话缺省普通聊天
 
     def make_title(self, limit: int = 18) -> str:
         for m in self.messages:
@@ -146,6 +147,7 @@ class Session:
             "updated": self.updated,
             "usage": self.usage,
             "ctx_ratio": self.ctx_ratio,
+            "mode": self.mode,
             "messages": self.messages,
         }
 
@@ -159,4 +161,5 @@ class Session:
         s.messages = data.get("messages") or []
         s.usage = data.get("usage") or {"prompt": 0, "completion": 0, "total": 0}
         s.ctx_ratio = float(data.get("ctx_ratio") or 1.0)
+        s.mode = data.get("mode") or "chat"
         return s

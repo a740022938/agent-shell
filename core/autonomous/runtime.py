@@ -1,0 +1,229 @@
+"""自治运行时：状态机 + 反复唤起 Agent + 事件上抛。
+
+在现有单轮聊天循环**之外**加一层自治外壳：`Agent.run()` 内核不动，普通聊天照旧。
+Runtime 只负责：推状态、把回炉材料喂回去、调验收、过护栏、把事件抛给界面。
+
+状态流转（见 task.py）：
+  PLANNING → AWAITING → RUNNING → CHECKING →（REWORK → RUNNING）/ DONE
+  旁路：BLOCKED / STOPPED / FAILED
+
+`advance()` 推一步，由调用方（worker 线程）循环调用；轮间停顿由上层按
+`pause_seconds` 安排，内核不自己 sleep。
+"""
+from __future__ import annotations
+
+import time
+
+from .. import config, events
+from . import critic, guard, task as taskmod
+from .guard import Guard
+
+# 规划轮给模型的提示：要它围绕目标出计划，并建议可执行的验收方式。
+_PLAN_PROMPT = (
+    "这是一个需要你独立完成的自治长任务。\n"
+    "目标：{goal}\n"
+    "请先给出完成这个目标的步骤计划；最后用一两句话说明「怎样算做成」"
+    "（比如跑哪条命令、看什么输出、落哪个文件）。不要现在就动手改，先把计划说清楚。"
+)
+
+
+class Runtime:
+    def __init__(self, agent, emit, limits: dict = None, work_dir: str = None):
+        self.agent = agent
+        self.emit = emit
+        self.work_dir = work_dir or config.load().get("work_dir")
+        self.limits = {**(config.load().get("autonomous") or {}), **(limits or {})}
+        self.guard = Guard(self.limits)
+        self.task: dict | None = None
+        self._pause = float(self.limits.get("round_pause") or 3)
+
+    @property
+    def pause_seconds(self) -> float:
+        return self._pause
+
+    # ── 对外入口 ──
+
+    def start(self, goal: str, session_id: str = "") -> dict:
+        self.task = taskmod.new(goal, session_id)
+        # 围栏内动作免确认：目录边界仍由文件/路径工具的 resolve 闸门守，
+        # 越界路径照样 PermissionError；shell 命令族沿用 enable_shell 开关。
+        self.agent.cfg["confirm_danger"] = False
+        self._save()
+        self._to(taskmod.PLANNING, note="开始规划")
+        return self.task
+
+    def confirm_acceptance(self, acceptance: list[dict]) -> None:
+        """用户在 AWAITING 确认验收标准（可改）。确认后沿用，回炉不放宽。"""
+        if not self.task:
+            return
+        if self.task["state"] != taskmod.AWAITING:
+            return
+        self.task["acceptance"] = acceptance or []
+        self.task["accepted"] = True
+        self._save()
+        self._to(taskmod.RUNNING, note="验收标准已确认，开始执行")
+
+    def stop(self) -> None:
+        if self.task and self.task["state"] not in taskmod.TERMINAL:
+            self.agent.stop()
+            self._to(taskmod.STOPPED, note="用户手动停止")
+
+    def advance(self) -> dict | None:
+        """推进一步。终态不再动；返回任务账（无任务返回 None）。"""
+        if not self.task:
+            return None
+        state = self.task["state"]
+        if state in taskmod.TERMINAL:
+            return self.task
+        try:
+            if state == taskmod.PLANNING:
+                self._planning()
+            elif state == taskmod.AWAITING:
+                pass  # 等用户确认验收标准，外部调 confirm_acceptance
+            elif state == taskmod.RUNNING:
+                self._running()
+            elif state == taskmod.CHECKING:
+                self._checking()
+            elif state == taskmod.REWORK:
+                self._to(taskmod.RUNNING, note="回炉，继续修复")
+        except Exception as e:                    # noqa: BLE001
+            self._to(taskmod.FAILED, note=f"运行异常：{e}")
+            self._done_event()
+        return self.task
+
+    # ── 状态动作 ──
+
+    def _planning(self) -> None:
+        # 自治单轮步长单独走 autonomous.max_steps，不污染普通聊天的 8。
+        self._apply_step_limit()
+        self.agent.add_user(_PLAN_PROMPT.format(goal=self.task["goal"]))
+        self.agent.run()
+        plan = (self.agent._said or "").strip()
+        self.task["plan"] = [{"text": t, "state": "todo"} for t in plan.splitlines() if t.strip()]
+        self._collect_artifacts()
+        self._collect_usage()
+        self.guard.note_progress(self.task)
+        self._save()
+        self._to(taskmod.AWAITING, note="等待确认验收标准")
+        self._emit(events.TASK_PLAN, {"plan": plan, "acceptance": self.task["acceptance"]})
+
+    def _running(self) -> None:
+        # 护栏先拦一轮：超时 / 预算 / 回炉 / 死循环 / 空回。
+        ok, reason, kind = self.guard.check(self.task)
+        if not ok:
+            self._blocked(kind, reason)
+            return
+        self._apply_step_limit()
+
+        if self.task["round"] == 0:
+            msg = self.task["goal"]
+        else:
+            msg = self._rework_message()
+        self.agent.add_user(msg)
+        self.task["round"] += 1
+        self._save()
+
+        self.agent.run()
+
+        said = (self.agent._said or "").strip()
+        self._collect_artifacts()
+        self._collect_usage()
+
+        if not said and not self.task["artifacts"]:
+            self.guard.note_empty(self.task)
+        else:
+            self.guard.note_progress(self.task)
+
+        self._save()
+        self._to(taskmod.CHECKING, note=f"第 {self.task['round']} 轮跑完，验收")
+
+    def _checking(self) -> None:
+        result = critic.evaluate(self.task["acceptance"])
+        self.task["evidence"] = result["evidence"]
+        self.task["result"]["bad"] = result["bad"]
+        self._save()
+        self._emit(events.ACCEPTANCE, {
+            "ok": result["ok"], "bad": result["bad"],
+            "evidence": result["evidence"],
+        })
+
+        if result["ok"]:
+            self.task["result"]["ok"] = True
+            self.task["result"]["summary"] = (self.agent._said or "").strip()
+            self._save()
+            self._to(taskmod.DONE, note="验收通过")
+            self._done_event()
+            return
+
+        # 没通过：先过护栏再决定要不要回炉。
+        ok, reason, kind = self.guard.check(self.task)
+        if not ok:
+            self._blocked(kind, reason)
+            return
+        self.task["rework"] += 1
+        self._save()
+        self._to(taskmod.REWORK, note="验收未通过，回炉修复")
+
+    # ── 内部工具 ──
+
+    def _rework_message(self) -> str:
+        ev = self.task["evidence"] or []
+        lines = ["上一轮验收没通过，请针对以下问题修复，不要改动验收标准："]
+        for e in ev:
+            if not e.get("ok"):
+                lines.append(f"- #{e['index'] + 1} [{e['kind']}] {e.get('bad') or ''}")
+                if e.get("evidence"):
+                    lines.append("证据：\n" + e["evidence"])
+        if len(self.task["result"]["bad"]) > len(ev):
+            lines += self.task["result"]["bad"]
+        return "\n".join(lines)
+
+    def _blocked(self, kind: str, reason: str) -> None:
+        self._emit(events.GUARD, {"kind": kind, "remaining": 0, "note": reason})
+        self._to(taskmod.BLOCKED, note=reason)
+        self._done_event()
+
+    def _apply_step_limit(self) -> None:
+        steps = int(self.limits.get("max_steps") or 20)
+        self.agent.cfg["max_steps"] = steps
+
+    def _collect_artifacts(self) -> None:
+        self.task["artifacts"] = [
+            {"path": a.get("path"), "name": a.get("name"), "tool": a.get("tool")}
+            for a in (self.agent._artifacts or []) if a.get("path")
+        ]
+
+    def _collect_usage(self) -> None:
+        total = int(self.agent.session.usage.get("total", 0))
+        self.guard.record_usage(self.task, total - self.task["guard"]["usage_total"])
+
+    def _to(self, state: str, note: str = "") -> None:
+        self.task["state"] = state
+        self.task["updated"] = time.time()
+        self._save()
+        self._emit(events.TASK_PHASE, {
+            "tid": self.task["id"], "state": state,
+            "round": self.task["round"], "rework": self.task["rework"],
+            "note": note,
+        })
+
+    def _done_event(self) -> None:
+        self._emit(events.TASK_DONE, {
+            "tid": self.task["id"], "state": self.task["state"],
+            "summary": self.task["result"]["summary"],
+            "artifacts": self.task["artifacts"],
+        })
+
+    def _save(self) -> None:
+        if self.task:
+            taskmod.save(self.task)
+
+    def _emit(self, type_: str, payload: dict) -> None:
+        if not self.emit:
+            return
+        try:
+            ev = {"type": type_}
+            ev.update(payload)
+            self.emit(ev)
+        except Exception:                    # noqa: BLE001
+            pass

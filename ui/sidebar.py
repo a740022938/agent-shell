@@ -30,6 +30,7 @@ class Sidebar(QFrame):
     mcp_manage = Signal()
     session_selected = Signal(str)
     session_delete = Signal(str)
+    autonomous_new = Signal()
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -65,6 +66,13 @@ class Sidebar(QFrame):
         self.add_btn.setObjectName("ghost")
         self.add_btn.clicked.connect(lambda: self.new_session.emit())
         v.addWidget(self.add_btn)
+
+        self.auto_btn = QPushButton("🤖 自治任务")
+        self.auto_btn.setObjectName("ghost")
+        self.auto_btn.setToolTip("开一个独立长任务会话：自动规划→动手→客观验收→不过回炉，"
+                                 "直到验收通过或触护栏停下")
+        self.auto_btn.clicked.connect(lambda: self.autonomous_new.emit())
+        v.addWidget(self.auto_btn)
 
         self.mcp_btn = QPushButton("插头")
         self.mcp_btn.setObjectName("ghost")

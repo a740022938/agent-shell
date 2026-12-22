@@ -1,0 +1,251 @@
+"""自治长程任务内核回归：账目 / 护栏 / 执行级验收。
+
+不依赖 Agent 与 Qt；命令执行用注入的假 runner，文件判据把 WORK_DIR 改道临时目录。
+
+跑法：venv\\Scripts\\python.exe tests\\test_autonomous.py
+"""
+from __future__ import annotations
+
+import json
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+from core.tools import registry                      # noqa: E402
+from core.autonomous import critic, guard, task as taskmod  # noqa: E402
+from core.autonomous.runtime import Runtime          # noqa: E402
+from core.session import Session                     # noqa: E402
+
+
+class FakeAgent:
+    """跑状态机用的假 Agent：只实现 Runtime 碰到的接口，不真调模型。"""
+
+    def __init__(self, said="做完了", artifacts=None):
+        self.cfg = {"max_steps": 8, "confirm_danger": True}
+        self.session = Session()
+        self._said = said
+        self._artifacts = artifacts or []
+        self.run_calls = 0
+
+    def add_user(self, text, images=None):
+        self.session.add_user(text, images)
+
+    def run(self):
+        self.run_calls += 1
+
+    def stop(self):
+        pass
+
+
+def main() -> int:
+    passed = failed = 0
+
+    def check(name, cond, detail=""):
+        nonlocal passed, failed
+        if cond:
+            passed += 1
+            print(f"  ok   {name}")
+        else:
+            failed += 1
+            print(f"  FAIL {name}  {detail}")
+
+    tmp = Path(tempfile.mkdtemp(prefix="auto-test-"))
+    saved_dir = taskmod._OVERRIDE_DIR
+    saved_work = registry.WORK_DIR
+    taskmod._OVERRIDE_DIR = tmp
+
+    try:
+        # ── 1. 账目往返 ──
+        print("== 1. 账目存取 ==")
+        t = taskmod.new("写一个求和脚本", "s1")
+        check("新任务起 idle", t["state"] == taskmod.IDLE, t["state"])
+        check("验收标准先空", t["acceptance"] == [] and not t["accepted"])
+        check("id 前缀 a", t["id"].startswith("a"), t["id"])
+
+        taskmod.save(t)
+        back = taskmod.load(t["id"])
+        check("落盘往返一致", back["goal"] == t["goal"] and back["rework"] == 0)
+        metas = taskmod.list_meta()
+        check("列表能查到", any(m["id"] == t["id"] for m in metas), metas)
+
+        # 老账目缺字段兜底
+        (tmp / "aold-1.json").write_text(json.dumps(
+            {"id": "aold-1", "goal": "老任务"}), encoding="utf-8")
+        legacy = taskmod.load("aold-1")
+        check("老账目 guard 段补齐", "started" in legacy["guard"] and legacy["state"])
+
+        check("非法 id 拒载", not taskmod.valid("../../etc"))
+        taskmod.delete(t["id"])
+        check("删除后列表空", all(m["id"] != t["id"] for m in taskmod.list_meta()))
+
+        # ── 2. 护栏 ──
+        print("== 2. 护栏 ==")
+        g = guard.Guard({"max_seconds": 100, "max_tokens": 500, "max_rework": 5,
+                         "max_stuck": 3, "max_empty": 2})
+
+        t2 = taskmod.new("护栏任务")
+        now = time.time()
+        t2["guard"]["started"] = now - 1000
+        ok, reason, kind = g.check(t2, now=now)
+        check("超时拦得住", not ok and kind == guard.TIMEOUT, kind)
+
+        t2["guard"]["started"] = now
+        t2["guard"]["usage_total"] = 999
+        ok, _, kind = g.check(t2, now=now)
+        check("超预算拦得住", not ok and kind == guard.BUDGET, kind)
+
+        t2["guard"]["usage_total"] = 0
+        t2["rework"] = 5
+        ok, _, kind = g.check(t2, now=now)
+        check("回炉触顶拦得住", not ok and kind == guard.REWORK, kind)
+
+        t2["rework"] = 0
+        g.note_action(t2, "run_shell:pytest")
+        g.note_action(t2, "run_shell:pytest")
+        g.note_action(t2, "run_shell:pytest")
+        ok, _, kind = g.check(t2, now=now)
+        check("死循环拦得住", not ok and kind == guard.STUCK, kind)
+
+        # 换动作，死循环计数清零
+        g.note_action(t2, "read_file:main.py")
+        ok, _, _ = g.check(t2, now=now)
+        check("换动作后计数归零", ok, t2["guard"])
+
+        g.note_empty(t2)
+        g.note_empty(t2)
+        ok, _, kind = g.check(t2, now=now)
+        check("空回拦得住", not ok and kind == guard.EMPTY, kind)
+
+        g.note_progress(t2)
+        ok, _, _ = g.check(t2, now=now)
+        check("有进展后空回清零", ok, t2["guard"])
+
+        g.record_usage(t2, 120)
+        check("用量累进", t2["guard"]["usage_total"] == 120, t2["guard"])
+
+        # ── 3. 执行级验收 ──
+        print("== 3. 验收器 ==")
+        registry.WORK_DIR = tmp
+
+        def runner_ok(cmd, cwd, timeout):
+            return {"code": 0, "out": "1 passed", "cwd": cwd}
+
+        def runner_fail(cmd, cwd, timeout):
+            return {"code": 1, "out": "Traceback ...\nassert 1 == 2", "cwd": cwd}
+
+        res = critic.evaluate([], runner=runner_ok)
+        check("无可执行判据 → 不通过", not res["ok"] and res["bad"], res["bad"])
+
+        res = critic.evaluate([{"kind": "exit_code", "cmd": "pytest"}], runner=runner_ok)
+        check("退出码 0 → 通过", res["ok"], res)
+
+        res = critic.evaluate([{"kind": "exit_code", "cmd": "pytest"}], runner=runner_fail)
+        check("退出码非 0 → 不通过", not res["ok"] and res["results"][0]["bad"])
+
+        res = critic.evaluate([{"kind": "tests", "cmd": "pytest"}], runner=runner_fail)
+        check("tests 含 Traceback → 不通过", not res["ok"], res)
+
+        res = critic.evaluate([{"kind": "tests", "cmd": "pytest",
+                                "expect": "1 passed"}], runner=runner_ok)
+        check("tests 含期望字样 → 通过", res["ok"], res)
+
+        res = critic.evaluate([{"kind": "tests", "cmd": "pytest",
+                                "expect": "2 failed"}], runner=runner_ok)
+        check("tests 缺期望字样 → 不通过", not res["ok"], res)
+
+        # file 判据
+        f = tmp / "sum.py"
+        f.write_text("def add(a,b): return a+b\n", encoding="utf-8")
+        res = critic.evaluate([{"kind": "file", "path": "sum.py"}], runner=runner_ok)
+        check("文件存在非空 → 通过", res["ok"], res)
+
+        res = critic.evaluate([{"kind": "file", "path": "nope.py"}], runner=runner_ok)
+        check("文件不存在 → 不通过", not res["ok"], res)
+
+        empty = tmp / "empty.py"
+        empty.write_text("", encoding="utf-8")
+        res = critic.evaluate([{"kind": "file", "path": "empty.py"}], runner=runner_ok)
+        check("空文件 → 不通过", not res["ok"], res)
+
+        # 多判据：一条挂整体挂
+        res = critic.evaluate([
+            {"kind": "exit_code", "cmd": "ok"},
+            {"kind": "file", "path": "nope.py"},
+        ], runner=runner_ok)
+        check("一条挂整体挂", not res["ok"] and len(res["bad"]) == 1, res["bad"])
+
+        # ── 4. Runtime 状态机（假 Agent）──
+        print("== 4. 运行时状态机 ==")
+        limits = {"max_seconds": 9999, "max_tokens": 0, "max_rework": 5,
+                  "max_stuck": 3, "max_empty": 2, "round_pause": 0}
+
+        # 4.1 顺利通过：planning → awaiting → running → checking → done
+        evs = []
+        fake = FakeAgent(artifacts=[{"path": "sum.py", "name": "sum.py",
+                                     "tool": "write_file"}])
+        rt = Runtime(fake, emit=lambda e: evs.append(e), limits=limits)
+        rt.start("写一个求和脚本", "s1")
+        check("启动后规划中", rt.task["state"] == taskmod.PLANNING, rt.task["state"])
+
+        rt.advance()
+        check("规划结束等确认", rt.task["state"] == taskmod.AWAITING, rt.task["state"])
+        check("规划轮跑了一次 Agent", fake.run_calls == 1, fake.run_calls)
+
+        rt.confirm_acceptance([{"kind": "file", "path": "sum.py"}])
+        check("确认后进执行", rt.task["state"] == taskmod.RUNNING, rt.task["state"])
+        check("验收标准已确认", rt.task["accepted"] and rt.task["acceptance"])
+
+        rt.advance()
+        check("执行完进验收", rt.task["state"] == taskmod.CHECKING, rt.task["state"])
+        rt.advance()
+        check("验收通过 → done", rt.task["state"] == taskmod.DONE, rt.task["state"])
+        check("结果记 ok", rt.task["result"]["ok"], rt.task["result"])
+        check("产物落账", any(a["path"] == "sum.py" for a in rt.task["artifacts"]))
+        check("抛了 done 事件", any(e["type"] == "task_done" for e in evs),
+              [e["type"] for e in evs])
+
+        # 4.2 回炉到上限 → blocked
+        evs2 = []
+        fake2 = FakeAgent()
+        rt2 = Runtime(fake2, emit=lambda e: evs2.append(e),
+                      limits={**limits, "max_rework": 1})
+        rt2.start("修一个不存在的文件", "s2")
+        rt2.advance()                                  # planning → awaiting
+        rt2.confirm_acceptance([{"kind": "file", "path": "nope.py"}])
+        rt2.advance()                                  # running → checking
+        rt2.advance()                                  # checking → rework
+        check("首轮未过 → rework", rt2.task["state"] == taskmod.REWORK, rt2.task["state"])
+        rt2.advance()                                  # rework → running
+        rt2.advance()                                 # running → checking
+        rt2.advance()                                  # checking → blocked
+        check("回炉触顶 → blocked", rt2.task["state"] == taskmod.BLOCKED,
+              rt2.task["state"])
+        check("回炉记到 1", rt2.task["rework"] == 1, rt2.task["rework"])
+
+        # 4.3 终态不再推进
+        before = rt2.task["state"]
+        rt2.advance()
+        check("终态不动", rt2.task["state"] == before, rt2.task["state"])
+
+    finally:
+        taskmod._OVERRIDE_DIR = saved_dir
+        registry.WORK_DIR = saved_work
+        for f in tmp.rglob("*"):
+            if f.is_file():
+                f.unlink()
+        for d in sorted(tmp.rglob("*"), reverse=True):
+            try:
+                d.rmdir()
+            except OSError:
+                pass
+
+    print(f"\n{passed} 通过 / {failed} 失败")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

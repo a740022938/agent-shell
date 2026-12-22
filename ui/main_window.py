@@ -14,7 +14,8 @@ from PySide6.QtCore import (QBuffer, QEvent, QIODevice, Qt, QTimer,
 from PySide6.QtGui import (QImage, QKeySequence, QPixmap, QShortcut,
                            QTextCursor)
 from PySide6.QtWidgets import (
-    QApplication, QComboBox, QDialog, QHBoxLayout, QLabel, QMainWindow,
+    QApplication, QComboBox, QDialog, QHBoxLayout, QInputDialog, QLabel,
+    QMainWindow,
     QMenu, QMessageBox, QPlainTextEdit, QPushButton, QScrollArea, QSplitter,
     QStackedWidget, QSystemTrayIcon, QVBoxLayout, QWidget,
 )
@@ -22,11 +23,15 @@ from PySide6.QtWidgets import (
 from core import (artifacts, attach, config, context, discover, engine, events,
                   flows, jobs, journal, mcp, ocr, searxng, store, tools)
 from core.agent import Agent
+from core.autonomous import task as auto_task
+from core.autonomous.runtime import Runtime
 from core.logging import log
 from core.session import Session
 from ui import theme
+from ui.autonomous_worker import AutonomousWorker
 from ui.dialogs.approval import build as build_approval
 from ui.dialogs.settings import SettingsDialog
+from ui.panels.autonomous import AutonomousPanel
 from ui.panels.info import InfoPanel
 from ui.panels.jobs import JobsPanel
 from ui.panels.plan import PlanPanel
@@ -224,6 +229,8 @@ class MainWindow(QMainWindow):
 
         self.agent = Agent(self.cfg, lambda ev: None, session=session)
         self.worker = None
+        self.runtime = None
+        self.auto_worker = None
         self.mcp = None
 
         self.setAcceptDrops(True)       # 文件拖进来就当输入
@@ -756,6 +763,7 @@ class MainWindow(QMainWindow):
         self.sidebar.mcp_manage.connect(self._mcp_manage)
         self.sidebar.session_selected.connect(self._switch_session)
         self.sidebar.session_delete.connect(self._delete_session)
+        self.sidebar.autonomous_new.connect(self._start_autonomous)
         return self.sidebar
 
     def _build_center(self) -> QWidget:
@@ -1124,6 +1132,10 @@ class MainWindow(QMainWindow):
         pv.setSpacing(6)
         pv.addWidget(self.plan_view, 0)
         pv.addWidget(self.task_view, 1)
+        self.auto_panel = AutonomousPanel()
+        self.auto_panel_box = Panel("自治任务", self.auto_panel, expanded=False)
+        self.auto_panel_box.hide()      # 平时右栏只剩进度；开自治任务时再摊出来
+        pv.addWidget(self.auto_panel_box, 0)
         self.progress_panel = Panel("进度", self.progress_box, expanded=True)
 
         # 右栏一场两用（第七十七刀）：
@@ -1519,7 +1531,8 @@ class MainWindow(QMainWindow):
     # ---------- 会话 ----------
 
     def _busy(self) -> bool:
-        return bool(self.worker and self.worker.isRunning())
+        return ((self.worker and self.worker.isRunning())
+                or (self.auto_worker and self.auto_worker.isRunning()))
 
     def _reset_view(self) -> None:
         self.chat.reset()
@@ -1577,6 +1590,76 @@ class MainWindow(QMainWindow):
         self._reset_view()
         self._refresh_sidebar()
         self._refresh_status()
+
+    # ---------- 自治长程任务 ----------
+
+    def _start_autonomous(self):
+        """左侧入口：开一个独立自治会话，自动规划→验收→回炉直到收工。"""
+        if self._busy():
+            return
+        goal, ok = QInputDialog.getMultiLineText(
+            self, "自治任务", "你想让它独立完成什么目标？",
+            "", )
+        goal = (goal or "").strip()
+        if not ok or not goal:
+            return
+
+        self._save_session()
+        sess = Session()
+        sess.mode = "autonomous"
+        self.agent.use_session(sess)
+
+        self.runtime = Runtime(self.agent, emit=None)
+        self.auto_worker = AutonomousWorker(self.runtime, self)
+        self.runtime.emit = self.auto_worker.event.emit
+        self.auto_worker.event.connect(self._on_event)
+        self.auto_worker.finished_task.connect(self._on_auto_finished)
+
+        self.runtime.start(goal, sess.id)
+        self.auto_worker.start()
+
+        self._reset_view()
+        self.auto_panel_box.show()
+        self.auto_panel_box.set_expanded(True)
+        self.auto_panel.update_task(self.runtime.task)
+        self._refresh_sidebar()
+        self._refresh_status()
+        self.status.setText("自治任务已启动 · 规划中")
+
+    def _ask_acceptance(self) -> None:
+        """规划结束、等用户确认验收标准。确认后沿用，回炉不放宽。"""
+        if not self.runtime:
+            return
+        cmd, ok = QInputDialog.getMultiLineText(
+            self, "确认验收标准",
+            "这条命令跑通、退出码 0 即算完成（可改）。后续回炉沿用同一套，不放宽。",
+            "python -m pytest")
+        cmd = (cmd or "").strip()
+        if not ok or not cmd:
+            # 取消：不硬跑，拦在这一步交人
+            self.runtime.stop()
+            return
+        acceptance = [{"kind": "exit_code", "cmd": cmd, "expect": "",
+                       "timeout": 120, "note": "用户确认的验收命令"}]
+        self.runtime.confirm_acceptance(acceptance)
+        self.auto_panel.update_task(self.runtime.task)
+        # 确认后重启线程跑执行轮
+        if self.auto_worker and not self.auto_worker.isRunning():
+            self.auto_worker.start()
+
+    def _on_auto_finished(self, tid: str) -> None:
+        task = self.runtime.task if self.runtime else None
+        if not task:
+            return
+        self.auto_panel.update_task(task)
+        self._save_session()
+        self._refresh_sidebar()
+        self._refresh_status()
+        if task["state"] in auto_task.TERMINAL:
+            self._set_busy_ui(False)
+            self.status.setText(f"自治任务 · {task['state']}")
+            self._push_notification("auto", "自治任务结束",
+                                    task.get("result", {}).get("summary") or task["state"])
 
     def _switch_session(self, sid: str) -> None:
         if self._busy() or not sid or sid == self.agent.session.id:
@@ -1644,7 +1727,10 @@ class MainWindow(QMainWindow):
             self.scheduler.stop()
         if self._busy():
             self.agent.stop()
-            self.worker.wait(3000)
+            if self.worker:
+                self.worker.wait(3000)
+            if self.auto_worker:
+                self.auto_worker.wait(3000)
         if getattr(self, "mcp", None):
             try:
                 self.mcp.close()
@@ -1908,6 +1994,29 @@ class MainWindow(QMainWindow):
 
     def _on_event(self, ev: dict):
         t = ev.get("type")
+
+        if t == events.TASK_PHASE:
+            if self.runtime:
+                self.auto_panel.update_task(self.runtime.task)
+            note = ev.get("note", "")
+            self.status.setText(note or f"自治 · {ev.get('state', '')}")
+            if ev.get("state") == auto_task.AWAITING:
+                self._ask_acceptance()
+            return
+
+        if t == events.ACCEPTANCE:
+            if self.runtime:
+                self.auto_panel.update_task(self.runtime.task)
+            return
+
+        if t == events.GUARD:
+            self.status.setText(f"护栏 · {ev.get('note', '')}")
+            return
+
+        if t == events.TASK_DONE:
+            if self.runtime:
+                self.auto_panel.update_task(self.runtime.task)
+            return
 
         if t == events.APPROVAL:
             self.status.setText(f"等你确认 · {ev.get('name', '')}")
