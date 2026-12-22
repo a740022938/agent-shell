@@ -45,6 +45,7 @@ def _has_pass_mark(out: str) -> bool:
 EXIT_CODE = "exit_code"
 TESTS = "tests"
 FILE = "file"
+BUILD_EXE = "build_exe"
 
 
 def _tail(out: str, lines: int = EVIDENCE_LINES) -> str:
@@ -111,6 +112,39 @@ def _check_command(acc: dict, runner) -> tuple[bool, str, str]:
     return True, evidence, ""
 
 
+def _check_build_exe(acc: dict, runner) -> tuple[bool, str, str]:
+    """打包产物验收：exe 存在非空；可选跑一条冒烟命令验证 exe 真能启动。"""
+    path = (acc.get("path") or "").strip()
+    if not path:
+        return False, "", "build_exe 判据缺 path（exe 路径）"
+
+    ok, msg = _check_file(acc)
+    if not ok:
+        return False, msg, msg
+    evidence = msg
+
+    smoke = (acc.get("smoke") or "").strip()
+    if not smoke:
+        return True, evidence, ""
+
+    cwd = (acc.get("cwd") or "").strip()
+    timeout = int(acc.get("timeout") or 60)
+    try:
+        r = runner(smoke, cwd, timeout)
+    except Exception as e:                    # noqa: BLE001
+        return False, evidence, f"冒烟命令没跑起来：{e}"
+
+    code = int(r.get("code", -1))
+    out = r.get("out", "") or ""
+    evidence += f"\n冒烟 exit={code}\n{_tail(out)}"
+    if code != 0:
+        return False, evidence, f"exe 冒烟退出码 {code}"
+    expect = (acc.get("expect") or "").strip()
+    if expect and expect.lower() not in out.lower():
+        return False, evidence, f"冒烟输出未含期望字样：{expect}"
+    return True, evidence, ""
+
+
 def evaluate(acceptance: list[dict], runner=None) -> dict:
     """跑全部判据。返回 `{ok, results, bad, evidence}`。
 
@@ -135,6 +169,8 @@ def evaluate(acceptance: list[dict], runner=None) -> dict:
             ok, msg = _check_file(acc)
             evidence = msg
             b = "" if ok else msg
+        elif kind == BUILD_EXE:
+            ok, evidence, b = _check_build_exe(acc, runner)
         else:
             ok, evidence, b = _check_command(acc, runner)
         item = {"index": i, "kind": kind, "ok": ok,

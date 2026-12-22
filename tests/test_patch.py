@@ -415,7 +415,7 @@ def main():
     check("自检没有把 doc_patch 当成空账本", v["ok"] and any("在" in x for x in v["lines"]), v["lines"])
     from core.agent import Agent
     check("产物卡登记了 doc_patch", "doc_patch" in Agent.ARTIFACT_ARGS, list(Agent.ARTIFACT_ARGS))
-    check("内置工具数到 64", len(registry.REGISTRY) == 64, len(registry.REGISTRY))
+    check("内置工具数到 65", len(registry.REGISTRY) == 65, len(registry.REGISTRY))
     from core.toolnames import ZH
     check("中文名叫改文档", ZH.get("doc_patch") == "改文档", ZH.get("doc_patch"))
 

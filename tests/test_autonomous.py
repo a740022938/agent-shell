@@ -248,6 +248,32 @@ def main() -> int:
         res = critic.evaluate([{"kind": "file", "path": "empty.py"}], runner=runner_ok)
         check("空文件 → 不通过", not res["ok"], res)
 
+        # build_exe 判据：产物存在非空；可选冒烟命令 + 期望字样
+        exe = tmp / "demo.exe"
+        exe.write_text("MZ fake", encoding="utf-8")
+        res = critic.evaluate([{"kind": "build_exe", "path": "demo.exe"}], runner=runner_ok)
+        check("build_exe 产物存在非空 → 通过", res["ok"], res)
+
+        res = critic.evaluate([{"kind": "build_exe", "path": "nope.exe"}], runner=runner_ok)
+        check("build_exe 产物不存在 → 不通过", not res["ok"], res)
+
+        def runner_smoke_ok(cmd, cwd, timeout):
+            return {"code": 0, "out": "hello 123", "cwd": cwd}
+
+        res = critic.evaluate([{"kind": "build_exe", "path": "demo.exe",
+                                "smoke": "demo.exe", "expect": "hello"}],
+                               runner=runner_smoke_ok)
+        check("build_exe 冒烟通过且含期望字样 → 通过", res["ok"], res)
+
+        res = critic.evaluate([{"kind": "build_exe", "path": "demo.exe",
+                                "smoke": "demo.exe"}], runner=runner_fail)
+        check("build_exe 冒烟退出码非 0 → 不通过", not res["ok"], res)
+
+        res = critic.evaluate([{"kind": "build_exe", "path": "demo.exe",
+                                "smoke": "demo.exe", "expect": "missing"}],
+                               runner=runner_smoke_ok)
+        check("build_exe 冒烟缺期望字样 → 不通过", not res["ok"], res)
+
         # 多判据：一条挂整体挂
         res = critic.evaluate([
             {"kind": "exit_code", "cmd": "ok"},

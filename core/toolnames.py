@@ -37,6 +37,7 @@ ZH = {
     "update_plan": "更新计划",
     "run_shell": "跑命令",
     "run_python": "跑 Python",
+    "package_exe": "编译 exe",
     "count_lines": "数行数",
     "web_search": "联网搜索",
     "fetch_page": "读网页",

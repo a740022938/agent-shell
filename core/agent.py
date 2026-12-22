@@ -1325,6 +1325,12 @@ class Agent:
         for a in artifacts.pick(out):
             a["type"] = events.ARTIFACT
             self.__dict__.setdefault("_out_cards", []).append(a)
+            # 标记行产物同样进产物账：这类路径由工具自己算出来（如打包出的 exe），
+            # 不在入参里，verify.note 从 args 推不出来；不收进来自治跨轮合并就丢了。
+            path = a.get("path")
+            arts = getattr(self, "_artifacts", None)
+            if arts is not None and path and not any(x.get("path") == path for x in arts):
+                arts.append({"tool": "marked", "path": path, "name": a.get("name")})
 
     def _image_turn(self, ids: list, step: int = 0) -> dict:
         """把工具回传的图拼成一条临时多模态消息。
