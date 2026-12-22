@@ -1,0 +1,71 @@
+# -*- coding: utf-8 -*-
+"""U1 门面契约：Controller 把窗口动作转发到 Agent / Runtime，会话读取收口。"""
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+from core import config, tools  # noqa: E402
+from core.agent import Agent  # noqa: E402
+from core.session import Session  # noqa: E402
+from ui.controller import Controller  # noqa: E402
+
+checks = []
+
+
+def check(name, ok, detail=""):
+    checks.append(ok)
+    print(("  OK  " if ok else "  FAIL") + f" {name}" + (f" — {detail}" if detail else ""))
+
+
+def main():
+    cfg = config.load()
+    tools.configure(cfg)
+    agent = Agent(cfg, lambda ev: None, session=Session())
+    ctl = Controller(agent)
+
+    # 会话读取转发
+    check("初始会话有 id", bool(ctl.session_id()), ctl.session_id())
+    check("messages 是空列表", ctl.session_messages() == [])
+    check("usage 是 dict", isinstance(ctl.session_usage(), dict))
+
+    # 发消息走门面落到当前会话
+    ctl.send("第一句问题", ["img.png"])
+    msgs = ctl.session_messages()
+    check("send 落了一条 user 消息", len(msgs) == 1 and msgs[0]["role"] == "user",
+          str(msgs))
+    check("附件带到会话", msgs[0].get("images") == ["img.png"], str(msgs[0].get("images")))
+
+    # 换会话：新空会话 / 载入指定会话
+    ctl.new_session()
+    check("new_session 换成空会话", ctl.session_messages() == [])
+    other = Session()
+    other.add_user("别的会话")
+    ctl.load_session(other)
+    check("load_session 切到指定会话",
+          ctl.session_id() == other.id and len(ctl.session_messages()) == 1)
+
+    # 回调类门面方法：只验证转发到 agent、不抛
+    ctl.resolve_approval("c1", True)
+    ctl.resolve_answer("c2", ["甲"])
+    ctl.resolve_grant("c3", False)
+    check("审批/问答/授权回调不抛", agent._approval == {"call_id": "c1", "allow": True}
+          and agent._answer == {"call_id": "c2", "picks": ["甲"]}
+          and agent._grant == {"call_id": "c3", "allow": False})
+
+    # 配置同步门面
+    ctl.sync_cfg(cfg)
+    check("sync_cfg 同步 agent.cfg/client.cfg",
+          agent.cfg is cfg and agent.client.cfg is cfg)
+
+    # 自治任务：未启动时 task 为 None
+    check("未启动自治时 runtime_task 为 None", ctl.runtime_task() is None)
+
+    ok = all(checks)
+    print(f"\n门面契约测试 {sum(checks)}/{len(checks)}:", "通过" if ok else "失败")
+    return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

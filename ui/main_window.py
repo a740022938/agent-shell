@@ -20,7 +20,7 @@ from PySide6.QtWidgets import (
     QStackedWidget, QSystemTrayIcon, QVBoxLayout, QWidget,
 )
 
-from core import (artifacts, attach, config, context, discover, engine, events,
+from core import (artifacts, attach, config, discover, engine, events,
                   flows, jobs, journal, mcp, ocr, searxng, store, tools)
 from core.agent import Agent
 from core.autonomous import task as auto_task
@@ -29,6 +29,7 @@ from core.logging import log
 from core.session import Session
 from ui import theme
 from ui.autonomous_worker import AutonomousWorker
+from ui.controller import Controller
 from ui.dialogs.approval import build as build_approval
 from ui.dialogs.settings import SettingsDialog
 from ui.panels.autonomous import AutonomousPanel
@@ -228,8 +229,8 @@ class MainWindow(QMainWindow):
                 print(f"[会话载入失败] {e}")
 
         self.agent = Agent(self.cfg, lambda ev: None, session=session)
+        self.ctl = Controller(self.agent)
         self.worker = None
-        self.runtime = None
         self.auto_worker = None
         self.mcp = None
 
@@ -751,7 +752,7 @@ class MainWindow(QMainWindow):
         sl.addWidget(self.plan_badge, 0, Qt.AlignRight)
         outer.addWidget(status_row)
 
-        self.chat.render_history(self.agent.session.messages)
+        self.chat.render_history(self.ctl.session_messages())
         self._refresh_sidebar()
         self._refresh_status()
         self._sync_topbar()
@@ -1036,7 +1037,7 @@ class MainWindow(QMainWindow):
         v = True if key == "on" else (False if key == "off" else "auto")
         self.cfg.setdefault("ui", {})["thinking"] = v
         self._save_cfg()
-        self.agent.cfg = self.cfg
+        self.ctl.sync_cfg(self.cfg)
         act = self._active()
         # 本机引擎走模板变量（chat_template_kwargs），是认这个开关的；
         # 云端要看服务商自己支不支持（DeepSeek 一系认 thinking 字段）。
@@ -1078,11 +1079,7 @@ class MainWindow(QMainWindow):
         """
         p = self._active()
         applied = config.apply_model_ctx(self.cfg, p["name"], p["model"])
-        self.agent._pname = self.agent._ratio_key()
-        self.agent._pname_raw = p["name"]
-        self.agent.session.ctx_ratio = context.load_ratio(self.agent._pname, p["name"])
-        self.agent.cfg = self.cfg
-        self.agent.client.cfg = self.cfg
+        self.ctl.sync_runtime_cfg(self.cfg, p)
         # 工具开关是按服务商分档存的，换了模型就得重新认一遍这档的清单。
         # 不重配的话，界面上说的和模型真能拿到的手里是两套账。
         tools.configure(self.cfg)
@@ -1093,7 +1090,7 @@ class MainWindow(QMainWindow):
         self.cfg["access"] = key
         self._save_cfg()
         tools.configure(self.cfg)       # 立刻生效，不用重启
-        self.agent.cfg = self.cfg
+        self.ctl.sync_cfg(self.cfg)
         self._note(f"权限已切到「{self.access_box.currentText()}」")
         self._refresh_status()
 
@@ -1361,7 +1358,7 @@ class MainWindow(QMainWindow):
             return
         p = self._active()
         caps = config.model_caps(self.cfg)
-        u = self.agent.session.usage or {}
+        u = self.ctl.session.usage or {}
         total = int(u.get("total") or 0)
         token = ("—" if not total else
                  f"{total:,}（入 {int(u.get('prompt') or 0):,} / "
@@ -1375,7 +1372,7 @@ class MainWindow(QMainWindow):
             "服务端": self._served_text(),
             "工作目录": str(tools.WORK_DIR),
             "认字": ocr.status(),
-            "消息": f"{len(self.agent.session.messages)} 条",
+            "消息": f"{len(self.ctl.session_messages())} 条",
             "Token": token,
             "上下文": self._ctx_text(),
             "工具": tool_txt,
@@ -1484,8 +1481,7 @@ class MainWindow(QMainWindow):
             self.cfg.update(dlg.values())
             self._save_cfg()
             self.apply_config(self.cfg)
-            self.agent.cfg = self.cfg
-            self.agent.client.cfg = self.cfg
+            self.ctl.sync_cfg(self.cfg)
             self._after_switch()            # 套窗口 + 估算比例按新模型重取
             self._refresh_status()
             if getattr(dlg, "mcp_changed", False):   # 插头清单动过才重连，省得白拉进程
@@ -1554,7 +1550,7 @@ class MainWindow(QMainWindow):
         self._sync_plan_badge()
 
     def _save_session(self) -> None:
-        s = self.agent.session
+        s = self.ctl.session
         if s.is_empty and not s.title:
             return
         try:
@@ -1564,7 +1560,7 @@ class MainWindow(QMainWindow):
             print(f"[会话保存失败] {e}")
 
     def _touch_meta(self) -> None:
-        s = self.agent.session
+        s = self.ctl.session
         meta = next((m for m in self._metas if m["id"] == s.id), None)
         if meta is None:
             meta = {"id": s.id}
@@ -1575,7 +1571,7 @@ class MainWindow(QMainWindow):
         self._metas.sort(key=lambda m: m["updated"], reverse=True)
 
     def _refresh_sidebar(self) -> None:
-        s = self.agent.session
+        s = self.ctl.session
         metas = list(self._metas)
         if s.is_empty and not any(m["id"] == s.id for m in metas):
             metas.insert(0, {"id": s.id, "title": "新会话",
@@ -1586,7 +1582,7 @@ class MainWindow(QMainWindow):
         if self._busy():
             return
         self._save_session()
-        self.agent.use_session(Session())
+        self.ctl.new_session()
         self._reset_view()
         self._refresh_sidebar()
         self._refresh_status()
@@ -1607,28 +1603,27 @@ class MainWindow(QMainWindow):
         self._save_session()
         sess = Session()
         sess.mode = "autonomous"
-        self.agent.use_session(sess)
+        self.ctl.load_session(sess)
 
-        self.runtime = Runtime(self.agent, emit=None)
-        self.auto_worker = AutonomousWorker(self.runtime, self)
-        self.runtime.emit = self.auto_worker.event.emit
+        rt = self.ctl.start_autonomous(goal, sess.id)
+        self.auto_worker = AutonomousWorker(rt, self)
+        rt.emit = self.auto_worker.event.emit
         self.auto_worker.event.connect(self._on_event)
         self.auto_worker.finished_task.connect(self._on_auto_finished)
 
-        self.runtime.start(goal, sess.id)
         self.auto_worker.start()
 
         self._reset_view()
         self.auto_panel_box.show()
         self.auto_panel_box.set_expanded(True)
-        self.auto_panel.update_task(self.runtime.task)
+        self.auto_panel.update_task(self.ctl.runtime_task())
         self._refresh_sidebar()
         self._refresh_status()
         self.status.setText("自治任务已启动 · 规划中")
 
     def _ask_acceptance(self) -> None:
         """规划结束、等用户确认验收标准。确认后沿用，回炉不放宽。"""
-        if not self.runtime:
+        if not self.ctl.runtime:
             return
         cmd, ok = QInputDialog.getMultiLineText(
             self, "确认验收标准",
@@ -1638,18 +1633,18 @@ class MainWindow(QMainWindow):
         cmd = (cmd or "").strip()
         if not ok or not cmd:
             # 取消：不硬跑，拦在这一步交人
-            self.runtime.stop()
+            self.ctl.stop_autonomous()
             return
         acceptance = [{"kind": "tests", "cmd": cmd, "expect": "",
                        "timeout": 120, "note": "用户确认的验收命令"}]
-        self.runtime.confirm_acceptance(acceptance)
-        self.auto_panel.update_task(self.runtime.task)
+        self.ctl.confirm_acceptance(acceptance)
+        self.auto_panel.update_task(self.ctl.runtime_task())
         # 确认后重启线程跑执行轮
         if self.auto_worker and not self.auto_worker.isRunning():
             self.auto_worker.start()
 
     def _on_auto_finished(self, tid: str) -> None:
-        task = self.runtime.task if self.runtime else None
+        task = self.ctl.runtime_task()
         if not task:
             return
         self.auto_panel.update_task(task)
@@ -1663,7 +1658,7 @@ class MainWindow(QMainWindow):
                                     task.get("result", {}).get("summary") or task["state"])
 
     def _switch_session(self, sid: str) -> None:
-        if self._busy() or not sid or sid == self.agent.session.id:
+        if self._busy() or not sid or sid == self.ctl.session_id():
             return
         self._save_session()
         try:
@@ -1671,7 +1666,7 @@ class MainWindow(QMainWindow):
         except Exception as e:
             self.chat.append_error(f"会话载入失败：{e}")
             return
-        self.agent.use_session(s)
+        self.ctl.load_session(s)
         self.chat.render_history(s.messages)
         self.plan.clear()
         self.progress_panel.set_badge("")
@@ -1707,8 +1702,8 @@ class MainWindow(QMainWindow):
         if n:
             artifacts.drop_dir(folder)        # 整块清掉，没记进会话的零碎也不留
         self._metas = [m for m in self._metas if m["id"] != sid]
-        if sid == self.agent.session.id:
-            self.agent.use_session(Session())   # 先换内存，免得又被存回去
+        if sid == self.ctl.session_id():
+            self.ctl.new_session()   # 先换内存，免得又被存回去
             self._reset_view()
         self._refresh_sidebar()
         self._refresh_status()
@@ -1727,7 +1722,7 @@ class MainWindow(QMainWindow):
         if getattr(self, "scheduler", None):
             self.scheduler.stop()
         if self._busy():
-            self.agent.stop()
+            self.ctl.stop()
             if self.worker:
                 self.worker.wait(3000)
             if self.auto_worker:
@@ -1786,7 +1781,7 @@ class MainWindow(QMainWindow):
 
         # 新一轮开始：右栏的让位重新交给系统决定（上一轮他手动回进度的记性到此为止）
         self._preview_pinned = False
-        self.agent.add_user(text, images)
+        self.ctl.send(text, images)
         self._save_session()        # 先落盘，模型那边挂了提问也不丢
         self._spawn_worker()
 
@@ -1832,9 +1827,9 @@ class MainWindow(QMainWindow):
             return
         if not (self.cfg.get("resume_auto", True)):
             return
-        rec = journal.load(self.agent.session.id)
-        if not journal.usable(rec, self.agent.session):
-            journal.clear(self.agent.session.id)     # 对不上就扔掉，别拿旧账套新问题
+        rec = journal.load(self.ctl.session_id())
+        if not journal.usable(rec, self.ctl.session):
+            journal.clear(self.ctl.session_id())     # 对不上就扔掉，别拿旧账套新问题
             return
 
         log(f"开机接上断点：{journal.summary(rec)}")
@@ -1844,7 +1839,7 @@ class MainWindow(QMainWindow):
 
     def _cut_from_user(self, text: str):
         """把这个用户回合（含之后的回复）从会话里砍掉，返回 (位置, 那轮的图)。"""
-        msgs = self.agent.session.messages
+        msgs = self.ctl.session_messages()
         for i in range(len(msgs) - 1, -1, -1):
             if (msgs[i].get("role") == "user"
                     and (msgs[i].get("content") or "").strip() == text):
@@ -1859,7 +1854,7 @@ class MainWindow(QMainWindow):
         i, imgs = self._cut_from_user(text)
         if i < 0:
             return
-        self.chat.render_history(self.agent.session.messages)
+        self.chat.render_history(self.ctl.session_messages())
         self._refresh_sidebar()
         self._send_text(text, imgs)       # 重走一遍，等于是"再问一次"
         self._render_atts()
@@ -1870,7 +1865,7 @@ class MainWindow(QMainWindow):
         i, imgs = self._cut_from_user(text)
         if i < 0:
             return
-        self.chat.render_history(self.agent.session.messages)
+        self.chat.render_history(self.ctl.session_messages())
         self._save_session()
         self._refresh_sidebar()
         self._refresh_status()
@@ -1979,7 +1974,7 @@ class MainWindow(QMainWindow):
             super().dropEvent(event)
 
     def _stop(self):
-        self.agent.stop()
+        self.ctl.stop()
         self.status.setText("正在停止…")
 
     def _on_finished(self):
@@ -1997,8 +1992,8 @@ class MainWindow(QMainWindow):
         t = ev.get("type")
 
         if t == events.TASK_PHASE:
-            if self.runtime:
-                self.auto_panel.update_task(self.runtime.task)
+            if self.ctl.runtime:
+                self.auto_panel.update_task(self.ctl.runtime_task())
             note = ev.get("note", "")
             self.status.setText(note or f"自治 · {ev.get('state', '')}")
             if ev.get("state") == auto_task.AWAITING:
@@ -2006,8 +2001,8 @@ class MainWindow(QMainWindow):
             return
 
         if t == events.ACCEPTANCE:
-            if self.runtime:
-                self.auto_panel.update_task(self.runtime.task)
+            if self.ctl.runtime:
+                self.auto_panel.update_task(self.ctl.runtime_task())
             return
 
         if t == events.GUARD:
@@ -2015,8 +2010,8 @@ class MainWindow(QMainWindow):
             return
 
         if t == events.TASK_DONE:
-            if self.runtime:
-                self.auto_panel.update_task(self.runtime.task)
+            if self.ctl.runtime:
+                self.auto_panel.update_task(self.ctl.runtime_task())
             return
 
         if t == events.APPROVAL:
@@ -2124,12 +2119,12 @@ class MainWindow(QMainWindow):
         name = ev.get("name", "?")
         dlg = build_approval(self, name, ev.get("args") or {})
         dlg.exec()
-        self.agent.resolve_approval(ev.get("call_id", ""), dlg.allowed)
+        self.ctl.resolve_approval(ev.get("call_id", ""), dlg.allowed)
         print(f"[审批] {name} {'允许' if dlg.allowed else '拒绝'}")
 
     def _on_answer(self, call_id: str, picks: list) -> None:
         """用户在提问卡片上选完了，叫醒还在等的执行线程。"""
-        self.agent.resolve_answer(call_id, picks)
+        self.ctl.resolve_answer(call_id, picks)
         self.status.setText("已提交你的选择：" + "、".join(picks))
 
     def _ask_grant(self, ev: dict) -> None:
@@ -2140,7 +2135,7 @@ class MainWindow(QMainWindow):
         name = f"目录授权 · {verb}"
         dlg = build_approval(self, name, {"path": path, "action": action})
         dlg.exec()
-        self.agent.resolve_grant(ev.get("call_id", ""), dlg.allowed)
+        self.ctl.resolve_grant(ev.get("call_id", ""), dlg.allowed)
         print(f"[授权] {action} {path} {'允许' if dlg.allowed else '拒绝'}")
 
 
