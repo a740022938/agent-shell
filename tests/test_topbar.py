@@ -68,6 +68,8 @@ def main() -> int:
 
     print("— 底栏的按钮 —")
     w = MainWindow()
+    ok(hasattr(w, "ctl") and w.ctl.agent is w.agent, "窗口经门面持 agent，ctl 已装配")
+    ok(w.ctl.session is w.agent.session, "门面会话与内核会话同一对象")
     w._set_busy_ui(True)
     ok(w.run_btn.text() == "停止", "跑起来：发送变停止")
     ok(w.run_btn.property("mode") == "stop", "换个属性让 QSS 转红，不是换控件")
