@@ -29,6 +29,21 @@ _seq = itertools.count(1)
 # ANSI 转义：颜色（\x1b[32;1m）、复位、光标控制，都在这个形状里
 _ANSI = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
 
+# 显式切目录的动词：cd / chdir / Set-Location / Push-Location。只拦命令文本里
+# 写明的**绝对路径**越界；相对路径跟着当前目录走，交给跑完回读 cwd 的闸门。
+_CD_VERB = re.compile(
+    r'(?:^|;|&|\n)\s*(?:cd|chdir|Set-Location|Push-Location)\s+["\']?([^"\';&\n]+)',
+    re.IGNORECASE)
+
+
+def _outside_cd_target(command: str) -> str:
+    """命令里显式 cd 到未授权绝对路径时返回该路径；否则空串。"""
+    for m in _CD_VERB.finditer(command or ""):
+        target = m.group(1).strip().strip('"').strip("'")
+        if len(target) >= 2 and target[1] == ":" and not registry.is_inside(target):
+            return target
+    return ""
+
 
 def plain(s: str) -> str:
     """剥掉 ANSI 颜色和光标控制码。
@@ -235,6 +250,12 @@ class _Session:
                 self._cleanup(tmp_script)
             out = "".join(lines).replace("\r\n", "\n").strip()
             cwd, code, ok = self._parse(meta)
+            if not registry.is_inside(cwd):
+                # 命令把终端带到了未授权目录：拉回工作目录，不把越界目录的输出带回去
+                with self.lock:
+                    self.restart()
+                return (f"命令落到了未授权目录：{cwd}。已把终端拉回工作目录；"
+                        f"只能在工作目录及已授权目录内操作，要放行别处请到 设置→额外目录。")
             if len(out) > MAX_OUT:
                 out = out[:MAX_OUT] + "\n...（输出截断）"
             head = f"cwd={cwd}"
@@ -336,6 +357,16 @@ def exec_once(command: str, cwd: str = "", timeout: int = 120) -> dict:
     """
     exe = _shell_exe()
     cwd_path = cwd or str(registry.WORK_DIR)
+    if not registry.is_inside(cwd_path):
+        return {"code": -1,
+                "out": f"目录越界：{cwd_path} 不在工作目录或已授权目录内"
+                       f"（要放行请到 设置→额外目录）",
+                "cwd": cwd_path}
+    outside = _outside_cd_target(command)
+    if outside:
+        return {"code": -1,
+                "out": f"命令要切到未授权目录：{outside}。只能在工作目录及已授权目录内操作。",
+                "cwd": cwd_path}
     try:
         p = subprocess.run(
             [exe, "-NoProfile", "-NonInteractive", "-Command", command],
@@ -386,6 +417,10 @@ def _run_once(command: str, timeout: int) -> str:
     group="shell",
 )
 def run_shell(command: str, timeout: int = 120, reset: bool = False) -> str:
+    outside = _outside_cd_target(command)
+    if outside:
+        return (f"命令要切到未授权目录：{outside}。只能在工作目录及已授权目录内操作"
+                f"（要放行请到 设置→额外目录）。")
     try:
         if _ephemeral():
             return _run_once(command, timeout)

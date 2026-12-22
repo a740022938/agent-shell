@@ -224,6 +224,26 @@ def resolve(path_str: str) -> Path:
         f"注意「完全」权限只放开能不能做，不放开能碰哪些目录）")
 
 
+def allowed_roots() -> list[Path]:
+    """当前放行的目录根（工作目录 + 长期例外 + 会话临时放行），保序。"""
+    return [WORK_DIR] + list(EXTRA_ROOTS) + list(SESSION_ROOTS)
+
+
+def is_inside(path_str: str) -> bool:
+    """路径是否落在放行目录内（不抛异常，给 shell / 命令链路做闸门用）。"""
+    try:
+        p = Path(os.path.expandvars(str(path_str))).expanduser()
+        if not p.is_absolute():
+            p = WORK_DIR / p
+        p = p.resolve()
+    except OSError:
+        return False
+    for r in allowed_roots():
+        if p == r or r in p.parents:
+            return True
+    return False
+
+
 def call(name: str, args: dict) -> str:
     t = REGISTRY.get(name)
     if t is None:
