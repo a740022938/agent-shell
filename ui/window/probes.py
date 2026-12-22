@@ -67,7 +67,10 @@ class ProbesMixin:
         在主线程里等就是界面白给。规则和 MCP 预热一样，子线程只发信号。
         """
         p = self._active()
-        if not self._is_local(p) or getattr(self, "_served_probing", False):
+        if getattr(self, "_served_probing", False):
+            return
+        if not self._is_local(p):
+            self._served_probing = False
             return
         base = str(p.get("base_url") or "")
         key = p.get("api_key") or ""
@@ -132,6 +135,7 @@ class ProbesMixin:
         act = self._active()
         if not self._is_local(act):
             self._health = {}                 # 云端不探：每探一次都要钱
+            self._health_probing = False
             self._sync_topbar()
             return
         url = act.get("base_url") or ""

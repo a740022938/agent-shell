@@ -31,10 +31,9 @@ class ModelMenuMixin:
         theme.apply(app)
         theme.dark_titlebar(self, theme.scheme() == "dark")
         self.chat.restyle()
-        for w in (getattr(self, "topbar", None),
-                  getattr(self, "tools_list", None)):
-            if w is not None and hasattr(w, "restyle"):
-                w.restyle()
+        tb = getattr(self, "topbar", None)
+        if tb is not None and hasattr(tb, "restyle"):
+            tb.restyle()
         self._update_info()
 
     def _pick_theme(self, name: str) -> None:
@@ -206,6 +205,9 @@ class ModelMenuMixin:
         p = self._active()
         applied = config.apply_model_ctx(self.cfg, p["name"], p["model"])
         self.ctl.sync_runtime_cfg(self.cfg, p)
+        # 换了端点：旧探针的防重入标志别带过来，免得新端点再也探不起来
+        self._served_probing = False
+        self._health_probing = False
         # 工具开关是按服务商分档存的，换了模型就得重新认一遍这档的清单。
         # 不重配的话，界面上说的和模型真能拿到的手里是两套账。
         tools.configure(self.cfg)

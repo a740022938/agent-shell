@@ -83,7 +83,8 @@ class RunnerMixin:
         self._refresh_sidebar()
         self._refresh_status()
         if task["state"] in auto_task.TERMINAL:
-            self._set_busy_ui(False)
+            # 收尾口径和普通一轮一致：记上次调用结果、清错误标记与顶栏步骤行
+            self._on_finished()
             self.status.setText(f"自治任务 · {task['state']}")
             self._push_notification("auto", "自治任务结束",
                                     task.get("result", {}).get("summary") or task["state"])

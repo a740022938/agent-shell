@@ -86,7 +86,7 @@ class RightPaneMixin:
         if len(sizes) < 3 or sizes[2] >= 200:
             return
         sizes[2] = RIGHT_W
-        sizes[1] = max(320, sizes[1] - RIGHT_W)
+        sizes[1] = max(MIN_CENTER_W, sizes[1] - RIGHT_W)
         self.split.setSizes(sizes)
 
     def _remember_width(self) -> None:
