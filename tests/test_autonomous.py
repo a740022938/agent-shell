@@ -17,7 +17,7 @@ sys.path.insert(0, str(ROOT))
 
 from core.tools import registry                      # noqa: E402
 from core.autonomous import critic, guard, task as taskmod  # noqa: E402
-from core.autonomous.runtime import Runtime          # noqa: E402
+from core.autonomous.runtime import Runtime, clean_plan  # noqa: E402
 from core.session import Session                     # noqa: E402
 
 
@@ -59,6 +59,31 @@ def main() -> int:
     taskmod._OVERRIDE_DIR = tmp
 
     try:
+        # ── 0. 计划行过滤 ──
+        print("== 0. 计划过滤 ==")
+        messy = (
+            "1. 先写回文判断函数\n"
+            "2. 再补 pytest 测试\n"
+            "| 这一问 | 结果 |\n"
+            "|---|---|\n"
+            "| 落盘 | x.py |\n"
+            "怎样算做成：跑 pytest 全绿\n"
+            "---"
+        )
+        lines = clean_plan(messy)
+        check("剥掉表格/分隔线/验收句",
+              lines == ["1. 先写回文判断函数", "2. 再补 pytest 测试"], lines)
+
+        only_noise = (
+            "| a | b |\n"
+            "|---|---|\n"
+            "怎样算做成：跑 pytest"
+        )
+        lines = clean_plan(only_noise)
+        check("全被剥光时兜底首行", lines == ["| a | b |"], lines)
+
+        check("空输入返回空", clean_plan("") == [], clean_plan(""))
+
         # ── 1. 账目往返 ──
         print("== 1. 账目存取 ==")
         t = taskmod.new("写一个求和脚本", "s1")

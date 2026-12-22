@@ -12,6 +12,7 @@ Runtime 只负责：推状态、把回炉材料喂回去、调验收、过护栏
 """
 from __future__ import annotations
 
+import re
 import shutil
 import time
 from pathlib import Path
@@ -27,6 +28,33 @@ _PLAN_PROMPT = (
     "请先给出完成这个目标的步骤计划；最后用一两句话说明「怎样算做成」"
     "（比如跑哪条命令、看什么输出、落哪个文件）。不要现在就动手改，先把计划说清楚。"
 )
+
+# 计划行里要剥掉的非步骤内容：Markdown 表格、分隔线、验收描述句。
+_PLAN_SKIP_PREFIXES = ("怎样算做成", "完成标准", "验收标准")
+_TABLE_SEP = re.compile(r"^\|?[\s:|-]+\|?$")
+_HR = re.compile(r"^([-*_])\1{2,}$")
+
+
+def clean_plan(text: str) -> list[str]:
+    """把规划轮回复剥成纯步骤条目：去掉表格行、分隔线、验收描述句。
+
+    只做确定性规则过滤，不靠模型自觉；全被剥光时兜底保留首行，避免计划空账。
+    """
+    out: list[str] = []
+    for raw in (text or "").splitlines():
+        t = raw.strip()
+        if not t:
+            continue
+        if t.startswith("|"):                    # Markdown 表格行（表头/分隔/内容）
+            continue
+        if _TABLE_SEP.match(t) or _HR.match(t):   # 纯分隔线
+            continue
+        if t.startswith(_PLAN_SKIP_PREFIXES):    # 验收描述，不算步骤
+            continue
+        out.append(t)
+    if not out and text.strip():
+        out.append(text.strip().splitlines()[0].strip())
+    return out
 
 
 class Runtime:
@@ -102,7 +130,7 @@ class Runtime:
         self.agent.add_user(_PLAN_PROMPT.format(goal=self.task["goal"]))
         self.agent.run()
         plan = (self.agent._said or "").strip()
-        self.task["plan"] = [{"text": t, "state": "todo"} for t in plan.splitlines() if t.strip()]
+        self.task["plan"] = [{"text": t, "state": "todo"} for t in clean_plan(plan)]
         self._collect_artifacts()
         self._collect_usage()
         self.guard.note_progress(self.task)
