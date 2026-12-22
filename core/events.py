@@ -7,7 +7,7 @@
 STATUS = "status"            # 状态栏文字：{"text": str}
 DELTA = "delta"              # 流式文本片段：{"text": str}
 TOOL_CALL = "tool_call"      # 开始调工具：{"name": str, "args": dict, "call_id": str}
-TOOL_RESULT = "tool_result"  # 工具返回：{"name", "call_id", "ok", "output", "elapsed"}
+TOOL_RESULT = "tool_result"  # 工具返回：{"name", "call_id", "ok", "output", "elapsed", "kind"}（kind=ok/失败类别）
 DONE = "done"                # 一轮任务结束：{"reason": str}
 ERROR = "error"              # 出错：{"message": str}
 USAGE = "usage"              # token 用量：{"usage": 本次, "totals": 累计}

@@ -129,7 +129,9 @@ DEFAULTS = {
     },
     # 工具开关按服务商各存一份：本地小模型工具少反而选得准，云端可以全开。
     # 结构是 {服务商名: [停用的工具名]}，没配过的那档就是全开。
-    "tools": {"disabled": {}, "lazy": True},
+    "tools": {"disabled": {}, "lazy": True,
+              "scheduler": {"cache": True, "retry": True,
+                            "timeout": {"read": 30, "write": 120, "exec": 120}}},
     "mcp": {                    # 外部 MCP server：命令 + 参数，见 core/mcp.py
         "servers": {},
     },

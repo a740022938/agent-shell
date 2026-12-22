@@ -32,7 +32,12 @@
     "min_keep": 2
   },
   "tools": {
-    "disabled": []
+    "disabled": [],
+    "scheduler": {
+      "cache": true,
+      "retry": true,
+      "timeout": { "read": 30, "write": 120, "exec": 120 }
+    }
   },
   "ui": {
     "font_size": 13,

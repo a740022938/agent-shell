@@ -26,6 +26,7 @@ from .client import LLMClient
 from .logging import log
 from .session import Session
 from .tools import registry as treg
+from .tools import dispatch
 
 
 def _local_identity() -> dict:
@@ -347,6 +348,7 @@ class Agent:
         self.client = LLMClient(cfg)
         self.session = session or Session()
         self._stop = False
+        dispatch.clear_cache()          # 跨会话不串陈旧的只读结果
 
         # 人工审批：危险工具执行前挂起，等界面回话
         self._approval_event = threading.Event()
@@ -1161,6 +1163,7 @@ class Agent:
                 return out, []
 
         t0 = time.time()
+        kind = "runtime"
         try:
             # 目录授权类工具：grant/revoke 先挂起等用户确认，通过后再真正改名单
             if name == "authorize_path":
@@ -1171,11 +1174,13 @@ class Agent:
                                "可以换个不需要该目录的做法，或等用户在设置里手动放行。")
                         self.emit({"type": events.TOOL_RESULT, "name": name,
                                    "call_id": call["id"], "ok": False, "output": out,
-                                   "elapsed": 0.0, "args": args})
+                                   "elapsed": 0.0, "args": args, "kind": "permission"})
                         self._ui_tool(name, args, False, 0.0)
                         return out, []
-            out = tools.call(name, args)
-            ok = True
+            res = dispatch.run(name, args, backend=tools.call)
+            out = res["output"]
+            ok = res["ok"]
+            kind = res.get("kind", "runtime")
         except Exception as e:
             out = f"{type(e).__name__}: {e}"
             ok = False
@@ -1240,7 +1245,8 @@ class Agent:
         log(f"工具 {name}({json.dumps(args, ensure_ascii=False)[:300]}) "
             f"{'OK' if ok else 'FAIL'} {elapsed:.2f}s" + (f" +{len(imgs)}图" if imgs else ""))
         self.emit({"type": events.TOOL_RESULT, "name": name, "call_id": call["id"],
-                   "ok": ok, "output": out, "elapsed": elapsed, "args": args})
+                   "ok": ok, "output": out, "elapsed": elapsed, "args": args,
+                   "kind": kind})
         self._ui_tool(name, args, ok, elapsed)
         return out, imgs
 
