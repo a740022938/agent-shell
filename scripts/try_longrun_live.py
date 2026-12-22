@@ -181,7 +181,7 @@ def main() -> int:
     script = [
         ("R1 需求",
          "在当前工作目录写一份 R1-需求.md，内容包括：项目名『长程验收』、"
-         "负责人『卷王』、一句话目标：验证多轮长任务里上下文和产物不丢。"),
+         "负责人『小明』、一句话目标：验证多轮长任务里上下文和产物不丢。"),
         ("R2 风险（带一个读不到的坑）",
          "先读一下当前目录里的 missing.txt（如果没有就说明找不到），"
          "然后写一份 R2-风险.md，列三条这次长程验收可能遇到的风险。"),
@@ -209,7 +209,7 @@ def main() -> int:
     # A · 上下文不丢
     said3 = rounds[2]["said"]
     chk("hard", "早期事实被记住（项目名 + 负责人）",
-        ("长程验收" in said3) and ("卷王" in said3),
+        ("长程验收" in said3) and ("小明" in said3),
         said3[:100].replace("\n", " "))
 
     r3_path = next((p for p in files if p.name.startswith("R3")), None)

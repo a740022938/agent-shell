@@ -11,7 +11,7 @@
 清单落在 config.json 顶层：
 
     "launchers": [{"label": "Strata 启动器",
-                   "path": "C:\\\\AI-Models\\\\strata\\\\launcher\\\\启动.vbs",
+                   "path": "<启动器路径，如 .vbs/.lnk/.bat/.exe>",
                    "probe": "http://127.0.0.1:8080/v1"}]     # probe 可省
 
 `.lnk` 交给资源管理器（它自己记着工作目录，比我们猜准）；`.bat/.cmd` 走 `cmd /c`

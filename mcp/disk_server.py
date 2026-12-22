@@ -16,7 +16,7 @@
 协议：stdio，每行一个 JSON-RPC 2.0。stdout 只放协议消息，日志走 stderr。
 
 启动（agent-shell 的 config.json → mcp.servers.disk）：
-    D:\\agent-shell\\venv\\Scripts\\python.exe D:\\agent-shell\\mcp\\disk_server.py
+    <项目venv>/Scripts/python.exe mcp/disk_server.py
 """
 import ctypes
 import ctypes.wintypes as wt

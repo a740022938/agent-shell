@@ -63,7 +63,7 @@ class Mock(BaseHTTPRequestHandler):
         elif first:
             sse({"tool_calls": [{"index": 0, "id": "c1", "type": "function",
                                  "function": {"name": "list_dir",
-                                              "arguments": json.dumps({"path": "D:\\agent-shell\\tests"})}}]})
+                                              "arguments": json.dumps({"path": "tests"})}}]})
         else:
             sse({"content": "tests 目录里有不少测试脚本，具体见上面的回执。"})
 

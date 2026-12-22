@@ -4,7 +4,7 @@
 在 call_tool() 里加一个分支就行。
 
 启动方式（Agent Shell 的 config.json → mcp.servers.demo）：
-    D:\\agent-shell\\venv\\Scripts\\python.exe D:\\agent-shell\\mcp\\demo_server.py
+    <项目venv>/Scripts/python.exe mcp/demo_server.py
 
 协议：stdio，每行一个 JSON-RPC 2.0 消息。日志一律走 stderr，
 stdout 只许放协议消息，否则客户端解析会乱。

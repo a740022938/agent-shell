@@ -203,7 +203,7 @@ class McpDialog(QDialog):
         cmdwrap.setLayout(cmdrow)
 
         self.args = QPlainTextEdit()
-        self.args.setPlaceholderText("一行一个参数，如\nD:\\agent-shell\\mcp\\browser_server.py\n--port\n9222")
+        self.args.setPlaceholderText("一行一个参数，如\nmcp/browser_server.py\n--port\n9222")
         self.args.setFixedHeight(66)          # 一行脚本 + 两三个开关就够，再多是空着占地方
 
         self.cwd = QLineEdit()

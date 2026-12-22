@@ -24,7 +24,6 @@
   },
   "max_steps": 8,
   "access": "standard",
-  "work_dir": "D:\\agent-work",
   "enable_shell": false,
   "confirm_danger": true,
   "context": {

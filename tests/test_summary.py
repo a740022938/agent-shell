@@ -43,7 +43,7 @@ check("标明不是新指令", "不是当前新指令" in b, b)
 msgs = [
     {"role": "user", "content": "处理这段音频"},
     {"role": "assistant", "content": "成片已出",
-     "ui": {"arts": [{"path": "D:\\out\\配音-1217.wav"}]}},
+     "ui": {"arts": [{"path": "out/配音-1217.wav"}]}},
 ]
 b = summary.brief(msgs)
 check("产物路径进小结", "配音-1217.wav" in b, b)
@@ -56,11 +56,11 @@ b = summary.brief(msgs)
 check("要点最多三条", b.count("·") <= summary.MAX_POINTS, b)
 
 # 6 产物限量
-arts = [{"path": f"D:\\out\\f{i}.txt"} for i in range(10)]
+arts = [{"path": f"out/f{i}.txt"} for i in range(10)]
 msgs = [{"role": "user", "content": "批量处理"},
         {"role": "assistant", "content": "好了", "ui": {"arts": arts}}]
 b = summary.brief(msgs)
-check("产物最多六条", b.count("D:\\out") == summary.MAX_ARTIFACTS, b)
+check("产物最多六条", b.count("out/") == summary.MAX_ARTIFACTS, b)
 
 # 7 markdown 记号被洗掉（标题行自带 ##，只查内容行）
 msgs = [{"role": "user", "content": "**重点**：整理 #清单 `x`"},

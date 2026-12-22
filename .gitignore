@@ -13,3 +13,13 @@ data/*
 config/config.json
 config/*.bak*
 runtime/
+
+# 界面快照 / 调试截图（scripts/shot_*.py 生成，本地留档不进库）
+shot.png
+shot-*.png
+
+# 测试与打包副产物
+.pytest_cache/
+*.egg-info/
+dist/
+build/

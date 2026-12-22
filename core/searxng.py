@@ -80,7 +80,7 @@ def ensure(cfg: dict = None) -> dict:
     if STATE.get("tried") is not None:                      # 这一轮已经试过了，别反复拉
         return {"ok": False, "started": False, "why": STATE.get("why") or "上次拉起失败"}
 
-    home = Path(c.get("home") or r"D:\searxng")
+    home = Path(c.get("home") or "~/searxng").expanduser()
     run_py = home / "run.py"
     py = _python_of(home)
     if not run_py.is_file():

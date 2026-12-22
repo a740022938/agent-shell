@@ -21,7 +21,8 @@
 协议：stdio，每行一个 JSON-RPC 2.0。stdout 只放协议消息，日志走 stderr。
 
 启动（agent-shell 的 config.json → mcp.servers.media）：
-    E:\\AI\\工具箱Pro\\venv\\Scripts\\python.exe D:\\agent-shell\\mcp\\media_server.py
+    <外部工具箱venv>/Scripts/python.exe mcp/media_server.py
+    注：此插头依赖本机已有的多媒体工具箱及其 venv，未装工具箱时可在配置里停用。
 """
 import json
 import os

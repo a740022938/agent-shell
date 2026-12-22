@@ -174,7 +174,7 @@ def main() -> int:
     with tempfile.TemporaryDirectory() as td:
         print("— 不相干的绝不合并 —")
         seed(td, "## agent-shell\n\n")
-        mem.remember("agent-shell", "D:\\agent-shell：入口 app.py，venv 在 venv\\Scripts\\python.exe")
+        mem.remember("agent-shell", "入口 app.py，venv 在 venv\\Scripts\\python.exe")
         out = mem.remember("agent-shell", "本地引擎 llama-server 在端口 8686，启动器 launcher.ps1")
         chk("两条各是各的", mem.count() == 2, str(mem.count()))
         chk("说的是记入不是改写", "已记入" in out, out)

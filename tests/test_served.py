@@ -55,8 +55,7 @@ def serve(payload):
     return srv, f"http://127.0.0.1:{srv.server_port}/v1"
 
 
-PATH_IQ2 = ("D:\\AI-Models\\unsloth__Qwen4-35B-A3B-GGUF\\UD-IQ2_XS\\"
-            "Qwen4-35B-A3B-UD-IQ2_XS-00001-of-00002.gguf")
+PATH_IQ2 = ("models/qwen4/UD-IQ2_XS-00001-of-00002.gguf")
 
 print("— llama.cpp 报的量化档与窗口 —")
 srv, base = serve({"data": [{

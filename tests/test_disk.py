@@ -87,12 +87,14 @@ raises(lambda: dk._parse_ids(""), "空串报错")
 raises(lambda: dk._parse_ids(None), "不给报错", "要删哪些")
 
 print("\n== 保护关 ==")
+_L = os.environ.get("LOCALAPPDATA", "")
 for bad in (r"C:\Windows", r"C:\Windows\System32", r"C:\Windows\System32\drivers",
-            r"C:\Users", r"C:\Users\卷王", r"C:\Program Files\Git",
+            r"C:\Users", r"C:\Users\user", r"C:\Program Files\Git",
             r"C:\ProgramData\Microsoft", r"c:\windows\temp\..\system32"):
     ok(not dk._guarded(bad), f"拦住 {bad}")
-for good in (r"C:\Windows\Temp", r"C:\Users\卷王\AppData\Local\Temp",
-             r"D:\AI-Models\.tmp-strata", r"C:\Users\卷王\AppData\Local\CrashDumps"):
+for good in (r"C:\Windows\Temp",
+             os.path.join(_L, "Temp"),
+             os.path.join(_L, "CrashDumps")):
     ok(dk._guarded(good), f"放行 {good}")
 
 # ---------------------------------------------------------------- 目录算大小

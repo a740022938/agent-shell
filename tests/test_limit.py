@@ -67,11 +67,11 @@ class Mock(BaseHTTPRequestHandler):
             sse({"content": "我先看看目录。"})
             sse({"tool_calls": [{"index": 0, "id": f"c{len(REQS)}", "type": "function",
                                  "function": {"name": "list_dir",
-                                              "arguments": json.dumps({"path": "D:\\agent-shell\\tests"})}}]})
+                                              "arguments": json.dumps({"path": "tests"})}}]})
         else:
             sse({"tool_calls": [{"index": 0, "id": f"c{len(REQS)}", "type": "function",
                                  "function": {"name": "list_dir",
-                                              "arguments": json.dumps({"path": "D:\\agent-shell\\tests"})}}]})
+                                              "arguments": json.dumps({"path": "tests"})}}]})
 
         self.wfile.write(b"data: [DONE]\n\n")
         self.wfile.flush()

@@ -69,7 +69,7 @@ def main():
     sess = Session()
     # 最早的目标 + 一条带产物的答复
     sess.add_user("把季度报告整理成一页摘要")
-    sess.add_assistant("大纲已列好。", ui={"arts": [{"path": "D:\\out\\outline.md"}]})
+    sess.add_assistant("大纲已列好。", ui={"arts": [{"path": "out/outline.md"}]})
     # 一堆会把预算顶爆的早期往返
     for i in range(12):
         sess.add_assistant(f"第 {i} 步进展" + "嗯" * 30)

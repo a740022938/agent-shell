@@ -21,7 +21,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 PY = str(ROOT / "venv" / "Scripts" / "python.exe")
 SRV = str(ROOT / "mcp" / "freedl_server.py")
-FREEDL = Path(os.environ.get("FREEDL_HOME", r"C:\Users\卷王\FreeDL"))
+FREEDL = Path(os.environ.get("FREEDL_HOME") or os.path.expanduser("~/FreeDL"))
 
 ok = fail = 0
 fails = []
@@ -156,7 +156,7 @@ def main():
                 chk("内容是刚下的那份", landed.read_bytes() == PAYLOAD,
                     f"{landed.stat().st_size} 字节")
                 chk("落在下载目录里",
-                    landed.parent.resolve() == Path(r"C:\Users\卷王\Desktop"),
+                    landed.parent.resolve() == (Path.home() / "Desktop").resolve(),
                     str(landed.parent))
 
         print("— 任务与历史 —")

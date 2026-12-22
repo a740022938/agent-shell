@@ -1,20 +1,40 @@
 # Agent Shell
 
-本机桌面 Agent 的骨架。左侧对话，右侧实时显示每一步工具调用（入参、耗时、返回、成败）。
+本机桌面 Agent 的骨架：左侧对话，右侧实时显示每一步工具调用（入参、耗时、返回、成败）。
 后端走 OpenAI 兼容接口，默认指向本机 llama.cpp server。
 
-**位置**：`D:\agent-shell`　**工作区**：`D:\agent-work`（Agent 只能读写这里）
+- 环境：Windows、Python 3.13
+- 运行时纯标准库 + PySide6 + Pillow；内核不含任何 Qt 代码，可脱离界面单独跑
+- 服务商的 api_key 只写在本地 `config/config.json`（不进库），模板见 `config/defaults.json`
 
 **三份文档各管一件事**：`docs\架构.md` 管「为什么这么设计」（条目式，只增不改）；
 `docs\压测报告-*.md` 管「真机上到底跑出什么数」；`docs\封板记录.md` 管「每次封板加了什么、
 削了什么、修了什么、拿什么证明的」——一次封板一条，倒序，最新在上。
 
-## 启动
+## 快速开始
 
-双击桌面「Agent Shell」图标，或双击项目里的 `启动.bat`。
+1. 克隆后建虚拟环境并装依赖：
 
-首次启动前确认：模型服务已在 `http://127.0.0.1:8686/v1` 跑起来。
-模型名在「设置」里改成 server 里的实际名字。
+   ```
+   python -m venv venv
+   venv\Scripts\python.exe -m pip install -r requirements.txt
+   ```
+
+2. 启动模型服务（OpenAI 兼容接口，默认 `http://127.0.0.1:8686/v1`），模型名在「设置」里改成 server 里的实际名字。
+3. 双击 `启动.bat`，或：
+
+   ```
+   venv\Scripts\python.exe app.py
+   ```
+
+4. 首次启动后在「设置」里填服务商的 api_key（只存本地 `config.json`，不进库）。
+
+## 自检
+
+```
+venv\Scripts\python.exe -m pip install -r requirements-dev.txt
+tests\regress.ps1
+```
 
 ## 图标
 
@@ -1499,7 +1519,7 @@ install_app(path=r"D:\下载\某软件.msi",
 
 四轮里最有价值的一条：**退出码 0 也可能是假成功**。同一台机器上早有一份 Python 3.12.10
 （桌面下载器自带），拿 3.12.10 安装包去装时，安装器走了"修复/沿用既有安装"，`TargetDir`
-被**静默忽略**、退出码照样 0，文件落在 `C:\Users\卷王\FreeDL\tools\python\`。
+被**静默忽略**、退出码照样 0，文件落在 `~/FreeDL/tools/python/`。
 证据在安装器日志里：`PROPERTY CHANGE: Modifying TARGETDIR … new value: '…\FreeDL\tools\python\'`。
 同 minor 版本冲突则直接返回 **1638**（"这个产品已经装了另一个版本"）。换成本机没有的 3.11.9 才真装上。
 所以 `install_app` 在"退出码 0 但验收不过"时会补两条诊断：可能已有同版本被复用、
@@ -1764,8 +1784,8 @@ server 里有什么工具，它就有什么工具——不用为每个软件单�
 "mcp": {
   "servers": {
     "demo": {
-      "command": "D:\\agent-shell\\venv\\Scripts\\python.exe",
-      "args": ["D:\\agent-shell\\mcp\\demo_server.py"],
+      "command": "<项目目录>/venv/Scripts/python.exe",
+      "args": ["mcp/demo_server.py"],
       "enabled": true,
       "mode": "read",          // read / write / exec，默认 read
       "timeout": 60,           // 单次调用超时（秒）
@@ -1921,8 +1941,8 @@ C 盘共 237 GB，还剩 99 GB」。
 
 ```jsonc
 "browser": {
-  "command": "D:\\agent-shell\\venv\\Scripts\\python.exe",
-  "args": ["D:\\agent-shell\\mcp\\browser_server.py", "--port", "9222"],
+  "command": "<项目目录>/venv/Scripts/python.exe",
+  "args": ["mcp/browser_server.py", "--port", "9222"],
   "mode": "read",
   "tool_modes": {"click": "write", "fill": "write", "back": "write", "js": "exec"},
   "timeout": 150
@@ -2794,7 +2814,7 @@ venv\Scripts\python.exe scripts\stress_save_as.py          # 另存为整条链�
   老 `.doc` / `.xls` 二进制格式读不了，会明说要另存为 docx / xlsx。
 - `zip_extract` 只认 zip：rar / 7z 会明说解不了；**不处理密码包和分卷包**，
   加密条目会被当成坏条目跳过。
-- 视频 / 音频的活儿**全靠 ffmpeg**：本机 `C:\Users\卷王\FreeDL\tools\ffmpeg\bin` 那套，找不到就明说「没装 ffmpeg」，不会自己下载。
+- 视频 / 音频的活儿**全靠 ffmpeg**：在 PATH 或 `~/FreeDL/tools/ffmpeg/bin` 等常见位置找一套，找不到就明说「没装 ffmpeg」，不会自己下载。
 - `video_frames` 抽的是**静帧**：一帧一秒地摆在那儿，它看得见第 3 秒的画面、看不见「3 秒到 4 秒之间怎么动」。
   所以除了单帧，还会**多附一张并排的联系表**（格子上印序号和时间）——变化看那一张就够，不用模型自己在脑子里排顺序；
   只想细看某一帧的细节，传 `sheet=false` 就别拼了。真要判断动作连续性，还是抽密一点（`n` 调大）。

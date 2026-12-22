@@ -31,7 +31,7 @@ from .tools import registry as treg
 def _local_identity() -> dict:
     """本机身份：模型拼本机路径时照这个来，别把用户名 / 目录脑补错。
 
-    之前踩过：图里是 ``C:\\Users\\卷王\\...``，模型脑补成 1992，而系统提示没给
+    之前踩过：图里是 ``C:\\Users\\<user>\\...``，模型脑补成 1992，而系统提示没给
     真实用户目录兜底，于是一路猜路径。这里把真名实目录直接喂给它。
     """
     home = os.environ.get("USERPROFILE") or str(Path.home())

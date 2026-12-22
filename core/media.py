@@ -23,7 +23,7 @@ AUDIO_EXT = {".mp3", ".wav", ".m4a", ".flac", ".aac", ".ogg", ".opus", ".wma", "
 
 # 本机已知的 ffmpeg 落点（PATH 里没有再找这些）
 GUESS_DIRS = (
-    r"C:\Users\卷王\FreeDL\tools\ffmpeg\bin",
+    str(Path.home() / "FreeDL" / "tools" / "ffmpeg" / "bin"),
     r"D:\AI\tools\ffmpeg\bin",
     r"C:\ffmpeg\bin",
 )

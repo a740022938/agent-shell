@@ -136,7 +136,7 @@ DEFAULTS = {
     "web": {                    # 联网搜索：默认打本机自建的 SearXNG
         "searxng_url": "http://127.0.0.1:8888",
         "autostart": True,      # 开着的时候，8888 没响应就自己拉起来
-        "home": r"D:\searxng",  # SearXNG 源码目录（run.py / settings.yml 在这）
+        "home": "~/searxng",  # SearXNG 源码目录（run.py / settings.yml 在这）
         "max_results": 8,
         "show_engine": True,
     },

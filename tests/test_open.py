@@ -71,7 +71,7 @@ class Mock(BaseHTTPRequestHandler):
         else:
             sse({"tool_calls": [{"index": 0, "id": f"c{len(REQS)}", "type": "function",
                                  "function": {"name": "list_dir",
-                                              "arguments": json.dumps({"path": "D:\\agent-shell\\tests"})}}]})
+                                              "arguments": json.dumps({"path": "tests"})}}]})
 
         self.wfile.write(b"data: [DONE]\n\n")
         self.wfile.flush()
@@ -114,7 +114,7 @@ def main() -> int:
             {"role": "assistant", "content": "扫完了"}]
     # answered 是"收尾落盘之后"的条数，跟 base 对齐才对得上账
     rec = {"open": True, "step": 20, "of": 20, "wrap": "停在核对，说继续从对账接着做",
-           "artifacts": [{"path": "D:\\out\\a.docx"}], "answered": len(base)}
+           "artifacts": [{"path": "out/a.docx"}], "answered": len(base)}
     checks.append(("用户还没说话 → 认", journal.usable_open(rec, FakeSession(list(base)))))
     for word in ("继续", "接着做", "往下走", "继续吧"):
         checks.append((f"「{word}」→ 认",

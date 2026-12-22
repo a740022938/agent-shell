@@ -1,0 +1,6 @@
+# 运行时依赖（Python 3.13，Windows）
+# 安装：python -m pip install -r requirements.txt
+PySide6>=6.6
+Pillow>=10.0
+
+# 仅开发 / 验收用依赖见 requirements-dev.txt
