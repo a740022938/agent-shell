@@ -1616,6 +1616,7 @@ class MainWindow(QMainWindow):
         sess = Session()
         sess.mode = "autonomous"
         self.ctl.load_session(sess)
+        self._last_error = ""
 
         rt = self.ctl.start_autonomous(goal, sess.id)
         self.auto_worker = AutonomousWorker(rt, self)
@@ -1794,6 +1795,8 @@ class MainWindow(QMainWindow):
 
         # 新一轮开始：右栏的让位重新交给系统决定（上一轮他手动回进度的记性到此为止）
         self._preview_pinned = False
+        # 上一轮的错别带到这一轮的状态灯：报错收尾没发结束事件，错误标记会留着
+        self._last_error = ""
         self.ctl.send(text, images)
         self._save_session()        # 先落盘，模型那边挂了提问也不丢
         self._spawn_worker()

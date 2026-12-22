@@ -63,6 +63,13 @@ def main():
     check("常驻提示换场后清掉", "常驻提醒" not in w.composer_hint.text(),
           repr(w.composer_hint.text()))
 
+    # 上一轮报错收尾没发结束事件，错误标记会留着；新一轮开工得忘掉它
+    w._last_error = "上一轮报错"
+    w.ctl.send = lambda *a, **k: None
+    w._spawn_worker = lambda: None
+    w._send_text("新一轮问话", [])
+    check("新一轮开工清掉上一轮错误标记", w._last_error == "", repr(w._last_error))
+
     # 删掉当前会话（确认框直接按"是"）
     QMessageBox.question = staticmethod(lambda *args, **kwargs: QMessageBox.Yes)
     w._delete_session(a.id)
