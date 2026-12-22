@@ -8,6 +8,7 @@ DeepSeek V4 / V3.2 认这个字段，推理内容从 delta.reasoning_content 流
 不认这个字段的服务（比如本地 llama.cpp）会自动去掉再试一次，不会直接失败。
 """
 import json
+import socket
 import time
 import urllib.error
 import urllib.request
@@ -15,6 +16,14 @@ import urllib.request
 
 class ModelError(RuntimeError):
     pass
+
+
+def _underlying_socket(resp):
+    """从 HTTPResponse 取底层 socket；结构变动时返回 None，调用方退回原行为。"""
+    try:
+        return resp.fp.raw._sock
+    except Exception:
+        return None
 
 
 def _meta(t0: float, ttft: float, pieces: int, usage, final: bool) -> dict:
@@ -62,6 +71,7 @@ class LLMClient:
         from . import engine
 
         p = cfgmod.active(self.cfg)
+        idle = float(p.get("idle_timeout") or 180)
         messages = attach.expand(messages)      # att:// → data URI，最后一刻才读盘
         if not p.get("base_url"):
             raise ModelError("没有配置接口地址，请到「设置」里填")
@@ -153,6 +163,13 @@ class LLMClient:
                 else:
                     raise explain(e, body) from None
 
+            # 空闲读超时：SSE 长连接里两次数据之间最多等 idle_timeout，
+            # 避免引擎长思考/断连后 reader 一直挂到总超时才醒。socket 提取不到
+            # 就退回默认行为（不阻断正常链路）。
+            _sock = _underlying_socket(resp)
+            if _sock is not None:
+                _sock.settimeout(idle)
+
             with resp:
                 for raw in resp:
                     if should_stop and should_stop():
@@ -216,7 +233,8 @@ class LLMClient:
                              url=p.get("base_url", ""))) from None
         except TimeoutError:
             raise ModelError(
-                f"请求超时（{p['request_timeout']}s），模型可能还在预填充") from None
+                f"读取超时（空闲 {idle:g}s 无数据 / 总 {p['request_timeout']}s），"
+                "模型可能还在预填充") from None
 
         # 先报账再报 usage：这样 agent 在 _on_usage 里能拿到这次的 meta 一起发出去
         if on_metrics:
