@@ -34,12 +34,15 @@ FILE_TOOLS = ("write_file", "restore_file")
 ARG_CHARS = 44
 
 
-def brief(args: dict) -> str:
+def brief(args: dict, trunc: bool = True) -> str:
     """把入参压成一行人话。
 
     JSON 原文（`{"path": "D:\\\\a"}`）在窄地方既占地方又难读，双反斜杠和花括号
     全是给人添堵的。规矩：挑一个「要看的东西」当主值（路径 / 网址 / 查询词 / 命令），
     其余压成「另 N 项」——想看全的点开详情，或者悬停看 tooltip。
+
+    `trunc=False` 取完整主值（给 tooltip 用）；默认按 ARG_CHARS 省略，长命令/长路径
+    不再铺一整行。
     """
     if not args:
         return ""
@@ -52,8 +55,13 @@ def brief(args: dict) -> str:
     extra = f"　另 {len(keys) - 1} 项" if len(keys) > 1 else ""
     for k in keys:
         if k.lower() in ("path", "url", "query", "command", "cmd"):
-            return plain(args[k]) + extra
-    return plain(args[keys[0]]) + extra
+            val = plain(args[k])
+            break
+    else:
+        val = plain(args[keys[0]])
+    if trunc and len(val) > ARG_CHARS:
+        val = val[:ARG_CHARS] + "…"
+    return val + extra
 
 
 class ToolDetail(QWidget):

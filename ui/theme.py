@@ -221,7 +221,7 @@ QWidget#attChip {{ background:{c['ghost_bg']}; border:1px solid {c['border']};
                    border-radius:8px; }}
 QLabel#attThumb {{ background:transparent; color:{c['ghost_fg']}; font-size:12px; }}
 /* 产物卡：对话流里「写完了，点开看看」的那一张 */
-QWidget#artifactCard {{ background:{c['card_bg']}; border:1px solid {c['border']};
+QWidget#artifactCard {{ background:{c['card_bg']}; border:1px solid {c['card_border']};
                         border-radius:8px; }}
 QWidget#artifactCard:hover {{ border-color:{c['accent']}; }}
 QLabel#artifactBadge {{ background:{c['accent']}; color:#ffffff; border-radius:6px;
@@ -418,7 +418,7 @@ QLabel#metricsLine {{ background:transparent; color:{c['muted']}; font-size:11px
                       padding:4px 0 2px 0; }}
 
 /* 模型提问卡片 */
-QWidget#questionCard {{ background:{c['card_bg']}; border:1px solid {c['border']};
+QWidget#questionCard {{ background:{c['card_bg']}; border:1px solid {c['card_border']};
                         border-radius:10px; }}
 QLabel#qaWho {{ color:{c['muted']}; font-size:11px; font-weight:600;
                 background:transparent; }}

@@ -151,6 +151,7 @@ class StepLine(QWidget):
         self._name = name
         self._cn = toolnames.zh(name) or name
         self._brief = brief(args or {})
+        self._full = brief(args or {}, trunc=False)
         self._state = "run"                  # run / ok / err
         self._t0 = time.monotonic()
         self._cost = 0.0
@@ -165,8 +166,8 @@ class StepLine(QWidget):
         self.head.setTextFormat(Qt.RichText)
         self.head.setWordWrap(False)
         self.head.setTextInteractionFlags(Qt.TextSelectableByMouse)
-        if self._brief:
-            self.head.setToolTip(f"{name}\n{self._brief}")
+        if self._full:
+            self.head.setToolTip(f"{name}\n{self._full}")
         v.addWidget(self.head)
 
         self.detail = ToolDetail(name, args or {})

@@ -90,6 +90,12 @@ def main() -> int:
     ok(line._state == "err" and theme.colors()["err"] in line.head.text(),
        "败了：转红")
 
+    # 长参数在步骤行截断，完整值留到悬停：长命令/长路径不该铺一整行把正文顶下去
+    long_path = "D:/work/项目/报告/素材/" + ("x" * 60)
+    long_line = StepLine("run_shell", {"command": long_path})
+    ok("…" in long_line.head.text(), "长命令在步骤行截断加省略号")
+    ok(long_line.head.toolTip().endswith(long_path), "悬停 tooltip 保留完整命令")
+
     tl = Timeline()
     ok(not tl.isVisible(), "没人用的时候不占位")
     tl.add_call("read_file", {"path": "a"}, "c1")

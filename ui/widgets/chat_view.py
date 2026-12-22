@@ -622,7 +622,7 @@ class ArtifactCard(QWidget):
 
     def _build_plain(self, name: str, size: int) -> None:
         row = QHBoxLayout(self)
-        row.setContentsMargins(10, 8, 12, 8)
+        row.setContentsMargins(12, 10, 12, 10)
         row.setSpacing(10)
 
         badge = QLabel(_kind_badge(name or self.path), self)
@@ -632,7 +632,7 @@ class ArtifactCard(QWidget):
 
         col = QVBoxLayout()
         col.setContentsMargins(0, 0, 0, 0)
-        col.setSpacing(2)
+        col.setSpacing(3)
         col.addLayout(self._title_row(name, size))
         col.addWidget(self._where())
         row.addWidget(badge)
@@ -667,7 +667,7 @@ class ArtifactCard(QWidget):
     def _build_audio(self, name: str, size: int) -> None:
         # 卡里那颗 ▶ 管试听，整卡单击管右栏预览；进度条自己吃鼠标，互不打扰
         row = QHBoxLayout(self)
-        row.setContentsMargins(10, 8, 12, 8)
+        row.setContentsMargins(12, 10, 12, 10)
         row.setSpacing(10)
 
         self.play_btn = QPushButton("▶", self)
@@ -705,7 +705,7 @@ class ArtifactCard(QWidget):
 
     def _build_video(self, name: str, size: int) -> None:
         row = QHBoxLayout(self)
-        row.setContentsMargins(10, 8, 12, 8)
+        row.setContentsMargins(12, 10, 12, 10)
         row.setSpacing(10)
 
         cover = QLabel("▶", self)
@@ -715,7 +715,7 @@ class ArtifactCard(QWidget):
 
         col = QVBoxLayout()
         col.setContentsMargins(0, 0, 0, 0)
-        col.setSpacing(2)
+        col.setSpacing(3)
         col.addLayout(self._title_row(name, size))
         hint = QLabel("点开在右栏看，双击用系统播放器打开", self)
         hint.setObjectName("artifactMeta")
