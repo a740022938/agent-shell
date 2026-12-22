@@ -185,8 +185,10 @@ def main() -> int:
 
         # 4.1 顺利通过：planning → awaiting → running → checking → done
         evs = []
-        fake = FakeAgent(artifacts=[{"path": "sum.py", "name": "sum.py",
-                                     "tool": "write_file"}])
+        fake = FakeAgent(artifacts=[
+            {"path": "sum.py", "name": "sum.py", "tool": "write_file"},
+            {"path": "sum.py", "name": "sum.py", "tool": "edit_file"},
+        ])
         rt = Runtime(fake, emit=lambda e: evs.append(e), limits=limits)
         rt.start("写一个求和脚本", "s1")
         check("启动后规划中", rt.task["state"] == taskmod.PLANNING, rt.task["state"])
@@ -205,6 +207,7 @@ def main() -> int:
         check("验收通过 → done", rt.task["state"] == taskmod.DONE, rt.task["state"])
         check("结果记 ok", rt.task["result"]["ok"], rt.task["result"])
         check("产物落账", any(a["path"] == "sum.py" for a in rt.task["artifacts"]))
+        check("重复产物按路径去重", len(rt.task["artifacts"]) == 1, rt.task["artifacts"])
         check("抛了 done 事件", any(e["type"] == "task_done" for e in evs),
               [e["type"] for e in evs])
 

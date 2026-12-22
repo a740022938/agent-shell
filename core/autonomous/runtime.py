@@ -12,7 +12,9 @@ Runtime 只负责：推状态、把回炉材料喂回去、调验收、过护栏
 """
 from __future__ import annotations
 
+import shutil
 import time
+from pathlib import Path
 
 from .. import config, events
 from . import critic, guard, task as taskmod
@@ -66,6 +68,7 @@ class Runtime:
     def stop(self) -> None:
         if self.task and self.task["state"] not in taskmod.TERMINAL:
             self.agent.stop()
+            self._cleanup_tmp()
             self._to(taskmod.STOPPED, note="用户手动停止")
 
     def advance(self) -> dict | None:
@@ -188,14 +191,26 @@ class Runtime:
         self.agent.cfg["max_steps"] = steps
 
     def _collect_artifacts(self) -> None:
-        self.task["artifacts"] = [
-            {"path": a.get("path"), "name": a.get("name"), "tool": a.get("tool")}
-            for a in (self.agent._artifacts or []) if a.get("path")
-        ]
+        # 同一文件可能被多次记下，按 path 保留首次出现，避免账目重复。
+        seen: set[str] = set()
+        out: list[dict] = []
+        for a in (self.agent._artifacts or []):
+            p = a.get("path")
+            if not p or p in seen:
+                continue
+            seen.add(p)
+            out.append({"path": p, "name": a.get("name"), "tool": a.get("tool")})
+        self.task["artifacts"] = out
 
     def _collect_usage(self) -> None:
         total = int(self.agent.session.usage.get("total", 0))
         self.guard.record_usage(self.task, total - self.task["guard"]["usage_total"])
+
+    def _cleanup_tmp(self) -> None:
+        """收尾清掉验收工具留下的已知副产物（pytest 缓存目录）。"""
+        cache = Path(self.work_dir) / ".pytest_cache"
+        if cache.is_dir():
+            shutil.rmtree(cache, ignore_errors=True)
 
     def _to(self, state: str, note: str = "") -> None:
         self.task["state"] = state
@@ -208,6 +223,7 @@ class Runtime:
         })
 
     def _done_event(self) -> None:
+        self._cleanup_tmp()
         self._emit(events.TASK_DONE, {
             "tid": self.task["id"], "state": self.task["state"],
             "summary": self.task["result"]["summary"],
