@@ -20,8 +20,8 @@ import time
 from pathlib import Path
 
 from . import (artifacts, attach, config, context, events, handoff, journal, memory,
-               nudge, ocr, presets, secret, smalltalk, store, summary, toolnames, tools,
-               verify, watchdog)
+               nudge, ocr, presets, route, secret, smalltalk, store, summary,
+               toolnames, tools, verify, watchdog)
 from .client import LLMClient
 from .logging import log
 from .session import Session
@@ -585,6 +585,17 @@ class Agent:
             max_steps = 1
             log("这一轮是寒暄，不进工具循环：只回一句话")
         cs = context.settings(self.cfg)
+
+        # 档位建议：按任务难度给倾向，只提示、不自动切（切档由人拍板）。
+        # 寒暄和中间档不打扰；偏强 / 偏轻才在状态栏提一句。
+        if not self._small:
+            _route = route.suggest(str(_last_user.get("content") or ""))
+            if _route["tier"] == "strong":
+                self.emit({"type": events.STATUS,
+                           "text": f"任务偏复杂，建议切到{_route['label']}（当前档不变，可手动切换）"})
+            elif _route["tier"] == "cheap":
+                self.emit({"type": events.STATUS,
+                           "text": f"任务偏简单，可走{_route['label']}省些额度（当前档不变）"})
 
         # 工具懒加载：先认这轮像什么活（core/presets.py），挂相应的几组，其余挂起，
         # 用到再 enable_group 揽过来。102 件工具的说明书全平铺有 20K token 上下，
