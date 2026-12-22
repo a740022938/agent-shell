@@ -207,10 +207,20 @@ class Runtime:
         self.guard.record_usage(self.task, total - self.task["guard"]["usage_total"])
 
     def _cleanup_tmp(self) -> None:
-        """收尾清掉验收工具留下的已知副产物（pytest 缓存目录）。"""
-        cache = Path(self.work_dir) / ".pytest_cache"
-        if cache.is_dir():
-            shutil.rmtree(cache, ignore_errors=True)
+        """收尾清掉验收工具留下的已知副产物（pytest 缓存目录）。
+
+        覆盖工作目录和本轮产物所在目录——模型可能把测试写进会话产物目录，
+        缓存也会跟着落在那边。
+        """
+        dirs = {Path(self.work_dir)}
+        for a in (self.task or {}).get("artifacts") or []:
+            p = a.get("path")
+            if p:
+                dirs.add(Path(p).parent)
+        for d in dirs:
+            cache = d / ".pytest_cache"
+            if cache.is_dir():
+                shutil.rmtree(cache, ignore_errors=True)
 
     def _to(self, state: str, note: str = "") -> None:
         self.task["state"] = state

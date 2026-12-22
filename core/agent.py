@@ -647,6 +647,15 @@ class Agent:
                     and "引擎相关的配置、预设、日志去这里找" not in ln)
             if self._open:
                 text += open_text()
+            # 自治任务：待命令验收的源码/测试落工作目录，让验收命令和产物同目录。
+            if getattr(self.session, "mode", "chat") == "autonomous":
+                text += (
+                    "\n\n## 自治任务要求\n"
+                    f"- 待命令验收的源码、测试等文件，落在工作目录 {tools.WORK_DIR}；"
+                    "会话产物目录只放图片/音视频这类成品。\n"
+                    "- 验收命令要在工作目录直接跑通，写明具体测试文件名，"
+                    "不要只跑裸 pytest。"
+                )
             # Qwen3 系默认先写一大段推理再动手，每一步都要多等好几秒。
             # 这个软开关挂在 system 末尾就整轮生效，只在配置明确要求时加（见 config.no_think）
             if nothink:

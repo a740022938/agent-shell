@@ -1632,14 +1632,15 @@ class MainWindow(QMainWindow):
             return
         cmd, ok = QInputDialog.getMultiLineText(
             self, "确认验收标准",
-            "这条命令跑通、退出码 0 即算完成（可改）。后续回炉沿用同一套，不放宽。",
-            "python -m pytest")
+            "这条命令在工作目录跑通、收集到本轮测试且全绿，才算完成（可改）。"
+            "后续回炉沿用同一套，不放宽。",
+            "python -m pytest test_*.py -q")
         cmd = (cmd or "").strip()
         if not ok or not cmd:
             # 取消：不硬跑，拦在这一步交人
             self.runtime.stop()
             return
-        acceptance = [{"kind": "exit_code", "cmd": cmd, "expect": "",
+        acceptance = [{"kind": "tests", "cmd": cmd, "expect": "",
                        "timeout": 120, "note": "用户确认的验收命令"}]
         self.runtime.confirm_acceptance(acceptance)
         self.auto_panel.update_task(self.runtime.task)

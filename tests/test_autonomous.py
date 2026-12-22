@@ -157,6 +157,24 @@ def main() -> int:
                                 "expect": "2 failed"}], runner=runner_ok)
         check("tests 缺期望字样 → 不通过", not res["ok"], res)
 
+        def runner_empty(cmd, cwd, timeout):
+            return {"code": 0, "out": "collected 0 items\nno tests ran", "cwd": cwd}
+
+        def runner_nomark(cmd, cwd, timeout):
+            return {"code": 0, "out": "hello world", "cwd": cwd}
+
+        def runner_unittest(cmd, cwd, timeout):
+            return {"code": 0, "out": "Ran 5 tests in 0.01s\n\nOK", "cwd": cwd}
+
+        res = critic.evaluate([{"kind": "tests", "cmd": "pytest"}], runner=runner_empty)
+        check("tests 空收集 → 不通过", not res["ok"], res)
+
+        res = critic.evaluate([{"kind": "tests", "cmd": "pytest"}], runner=runner_nomark)
+        check("tests 无通过标记 → 不通过", not res["ok"], res)
+
+        res = critic.evaluate([{"kind": "tests", "cmd": "unittest"}], runner=runner_unittest)
+        check("unittest 末尾 OK 视为通过", res["ok"], res)
+
         # file 判据
         f = tmp / "sum.py"
         f.write_text("def add(a,b): return a+b\n", encoding="utf-8")

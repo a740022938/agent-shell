@@ -20,6 +20,27 @@ EVIDENCE_LINES = 30
 # 出现 "error handling" 这类字样被误伤；真失败一般带 failed / traceback / 失败。
 _FAIL_MARKS = ("failed", "failure", "traceback", "失败", "断言失败", "assertionerror")
 
+# 空收集 / 没跑到任何测试的迹象：命令看似跑完，但根本没核验本轮产物。
+_EMPTY_MARKS = (
+    "collected 0", "no tests ran", "no tests collected",
+    "error: no tests", "no module named",
+)
+
+
+def _is_empty_collection(out: str) -> bool:
+    low = (out or "").lower()
+    return any(m in low for m in _EMPTY_MARKS)
+
+
+def _has_pass_mark(out: str) -> bool:
+    text = out or ""
+    low = text.lower()
+    if "passed" in low or "通过" in text:
+        return True
+    # unittest 末尾一行就是 `OK`；单独看最后一行，避免正文里 "ok" 误判。
+    lines = [ln.strip().lower() for ln in text.splitlines() if ln.strip()]
+    return bool(lines) and lines[-1] == "ok"
+
 # 判据类型
 EXIT_CODE = "exit_code"
 TESTS = "tests"
@@ -75,6 +96,10 @@ def _check_command(acc: dict, runner) -> tuple[bool, str, str]:
 
     kind = acc.get("kind")
     if kind == TESTS:
+        if _is_empty_collection(out):
+            return False, evidence, "没收集到任何测试（命令没验到本轮产物）"
+        if not _has_pass_mark(out):
+            return False, evidence, "退出码 0 但输出未见通过标记，无法确认测试跑绿"
         low = out.lower()
         hit = [m for m in _FAIL_MARKS if m in low]
         if hit:
