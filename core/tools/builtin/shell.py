@@ -18,7 +18,7 @@ import threading
 import time
 from pathlib import Path
 
-from ... import config, execenv
+from ... import config, execenv, execproc
 from .. import registry
 from ..registry import tool
 
@@ -216,10 +216,8 @@ class _Session:
         self.out = None
         if p is None:
             return
-        try:
-            p.kill()
-        except Exception:                      # noqa: BLE001
-            pass
+        # 按进程树杀透：孙进程（常驻终端里再拉起的程序）不漏网
+        execproc.kill_tree(p.pid)
         try:
             p.wait(timeout=3)
         except Exception:                      # noqa: BLE001
@@ -367,26 +365,33 @@ def exec_once(command: str, cwd: str = "", timeout: int = 120) -> dict:
         return {"code": -1,
                 "out": f"命令要切到未授权目录：{outside}。只能在工作目录及已授权目录内操作。",
                 "cwd": cwd_path}
+    p = None
     try:
-        p = subprocess.run(
+        p = subprocess.Popen(
             [exe, "-NoProfile", "-NonInteractive", "-Command", command],
             cwd=cwd_path,
-            capture_output=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
             text=True,
             encoding="utf-8",
             errors="replace",
-            timeout=timeout,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             env=_child_env(),
         )
-        out = p.stdout or ""
-        if p.stderr:
-            out += "\n[stderr]\n" + p.stderr
+        out_b, err_b = p.communicate(timeout=timeout)
+        out = out_b or ""
+        if err_b:
+            out += "\n[stderr]\n" + err_b
         out = plain(out.strip())
         if len(out) > MAX_OUT:
             out = out[:MAX_OUT] + "\n...（输出截断）"
         return {"code": p.returncode, "out": out, "cwd": cwd_path}
     except subprocess.TimeoutExpired:
+        execproc.kill_tree(p.pid)
+        try:
+            p.wait(timeout=5)
+        except subprocess.SubprocessError:
+            pass
         return {"code": -1, "out": f"超时（{timeout}s）", "cwd": cwd_path}
     except (FileNotFoundError, OSError) as e:
         return {"code": -1, "out": f"起不了 shell（{exe}）：{e}", "cwd": cwd_path}

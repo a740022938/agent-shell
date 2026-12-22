@@ -11,7 +11,7 @@ import os
 import subprocess
 import sys
 
-from ... import config, execenv
+from ... import config, execenv, execproc
 from .. import registry
 from ..registry import resolve, tool
 
@@ -76,12 +76,15 @@ def run_python(code: str = "", file: str = "", args: str = "",
     env["PYTHONIOENCODING"] = "utf-8"
     env["PYTHONPATH"] = str(config.ROOT)        # 能在脚本里 import core.xxx
 
+    p = None
     try:
-        p = subprocess.run(cmd, cwd=str(registry.WORK_DIR), env=env,
-                           capture_output=True, timeout=limit,
-                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-        out = (p.stdout or b"").decode("utf-8", "replace")
-        err = (p.stderr or b"").decode("utf-8", "replace")
+        p = subprocess.Popen(
+            cmd, cwd=str(registry.WORK_DIR), env=env,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        out_b, err_b = p.communicate(timeout=limit)
+        out = (out_b or b"").decode("utf-8", "replace")
+        err = (err_b or b"").decode("utf-8", "replace")
         body = (out + err).strip()
         if not body:
             body = "(没有输出)"
@@ -90,6 +93,12 @@ def run_python(code: str = "", file: str = "", args: str = "",
         head = f"exit={p.returncode}" + ("" if p.returncode == 0 else "  ← 有问题")
         return f"{head}\n{body}"
     except subprocess.TimeoutExpired:
+        # communicate 超时不会自动收尸：先按进程树杀透（孙进程不漏网），再等主进程退出
+        execproc.kill_tree(p.pid)
+        try:
+            p.wait(timeout=5)
+        except subprocess.SubprocessError:
+            pass
         return (f"跑了 {limit} 秒还没结束，已掐断。"
                 "要么把 timeout 调大，要么把活儿拆小一点。")
     except Exception as e:                      # noqa: BLE001
