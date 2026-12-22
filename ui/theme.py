@@ -382,7 +382,7 @@ QPushButton#reasonHead {{ background:transparent; border:none; color:{c['muted']
 QPushButton#reasonHead:hover {{ color:{c['accent']}; }}
 QPushButton#reasonHead[state="run"] {{ color:{c['warn']}; }}
 QTextBrowser#reasonBody {{ background:transparent; border:none;
-                           border-left:2px solid rgba(128,128,128,0.40); border-radius:0;
+                           border-left:2px solid {c['hr']}; border-radius:0;
                            padding:2px 10px; color:{c['muted']}; font-size:12px; }}
 
 /* 工具时间线：跟着回答往下走的一串步骤，默认收成一行 */
