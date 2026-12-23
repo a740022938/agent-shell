@@ -80,6 +80,16 @@ def main():
            and len(w.ctl.runtime.resume_check["missing"]) == 1,
            w.ctl.runtime.resume_check)
 
+        # 终态账走恢复入口：controller 层二次装账拒绝，兜底友好回落，不起线程、不挂半成品 Runtime
+        with mock.patch("ui.window.runner.QMessageBox.question",
+                        return_value=QMessageBox.No):
+            w._resume_autonomous(td["id"])
+        ok("终态恢复失败不起自治线程",
+           w.auto_worker is None or not w.auto_worker.isRunning())
+        ok("终态恢复失败不挂半成品 Runtime", w.ctl.runtime_task() is None
+           or w.ctl.runtime_task()["id"] != td["id"])
+        ok("状态栏记恢复失败", "恢复失败" in w.status.text(), w.status.text())
+
         # 终态交付摘要：面板只在终态显示 report 一行短摘，非终态清空。
         panel = AutonomousPanel()
         done_task = taskmod.new("做完的活", "panel-done")

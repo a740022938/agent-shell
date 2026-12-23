@@ -157,6 +157,36 @@ def main() -> int:
         legacy = taskmod.load("aold-1")
         check("老账目 guard 段补齐", "started" in legacy["guard"] and legacy["state"])
 
+        # 脏账类型收口：列表段写成 dict/str/None、guard/result 写成 list/str，
+        # 读回回落空 list / 空 dict，不抛、迭代不拿到键字符串。
+        (tmp / "adirty-1.json").write_text(json.dumps({
+            "id": "adirty-1", "goal": "坏账",
+            "plan": {"text": "不是列表"}, "acceptance": "也不是列表",
+            "artifacts": {"path": "x.py"}, "evidence": "一条字符串",
+            "acceptance_issues": None,
+            "guard": ["不是dict"], "result": "不是dict",
+        }), encoding="utf-8")
+        dirty = taskmod.load("adirty-1")
+        check("脏账 plan 回落空 list", dirty["plan"] == [], dirty["plan"])
+        check("脏账 acceptance 回落空 list", dirty["acceptance"] == [], dirty["acceptance"])
+        check("脏账 artifacts 回落空 list", dirty["artifacts"] == [], dirty["artifacts"])
+        check("脏账 evidence 回落空 list", dirty["evidence"] == [], dirty["evidence"])
+        check("脏账 acceptance_issues 回落空 list",
+              dirty["acceptance_issues"] == [], dirty["acceptance_issues"])
+        check("脏账 guard 回落空 dict", isinstance(dirty["guard"], dict)
+              and "started" in dirty["guard"], dirty["guard"])
+        check("脏账 result 回落空 dict", isinstance(dirty["result"], dict)
+              and dirty["result"]["bad"] == [], dirty["result"])
+        # 迭代 artifacts 不再抛 AttributeError
+        taskmod.verify_artifacts(dirty, work_dir=str(tmp))
+
+        # result.bad 写成非 list 回落空 list
+        (tmp / "adirty-2.json").write_text(json.dumps({
+            "id": "adirty-2", "goal": "坏结果", "result": {"ok": False, "bad": "字符串"}
+        }), encoding="utf-8")
+        dirty2 = taskmod.load("adirty-2")
+        check("result.bad 回落空 list", dirty2["result"]["bad"] == [], dirty2["result"]["bad"])
+
         check("非法 id 拒载", not taskmod.valid("../../etc"))
         taskmod.delete(t["id"])
         check("删除后列表空", all(m["id"] != t["id"] for m in taskmod.list_meta()))
@@ -241,6 +271,32 @@ def main() -> int:
 
         g.record_usage(t2, 120)
         check("用量累进", t2["guard"]["usage_total"] == 120, t2["guard"])
+
+        # 护栏脏阈值：非数字 / 负值回落默认或收口 ≥0，不抛穿、不误触顶
+        dirty_g = guard.Guard({"max_seconds": "半分钟", "max_tokens": "",
+                               "max_rework": -3, "max_stuck": None,
+                               "max_empty": "两个"})
+        dt = taskmod.new("脏阈值账")
+        dt["rework"] = 0
+        dt["guard"]["stuck_count"] = 0
+        dt["guard"]["empty_rounds"] = 0
+        ok, _, kind = dirty_g.check(dt, now=now)
+        # 脏阈值收口后不抛穿；保守配置（max_rework=0）零容忍可触顶，kind 须是合法类别
+        check("脏阈值不抛穿、判决类别合法",
+              kind in ("", guard.REWORK, guard.STUCK, guard.EMPTY,
+                       guard.TIMEOUT, guard.BUDGET),
+              (ok, kind, dt["guard"]))
+        check("负阈值收口 0（不回落默认）",
+              dirty_g._int(dirty_g.limits["max_rework"], 5) == 0,
+              dirty_g.limits["max_rework"])
+        check("非数字回落默认",
+              dirty_g._int(dirty_g.limits["max_stuck"], 3) == 3
+              and dirty_g._int(dirty_g.limits["max_empty"], 2) == 2,
+              dirty_g.limits["max_stuck"])
+        # max_tokens 空值回落 0，仍表示不判预算
+        check("max_tokens 脏值回落 0",
+              dirty_g._int(dirty_g.limits["max_tokens"], 0) == 0,
+              dirty_g.limits["max_tokens"])
 
         # ── 3. 执行级验收 ──
         print("== 3. 验收器 ==")
@@ -637,6 +693,14 @@ def main() -> int:
         except ValueError:
             raised = True
         check("终态账拒绝恢复", raised)
+
+        # 计时现状观察（§8 待拍板）：恢复后 guard.started 沿用账内首次启动时间，
+        # 本轮不重置；跨会话隔段时间恢复可能立即撞 max_seconds，留待真机观察后定。
+        rec_started = loaded["guard"]["started"]
+        check("恢复后 started 沿用首次启动时间（现状不重置）",
+              rec_started == rt_rec.task["guard"]["started"] and rec_started > 0,
+              rec_started)
+
         taskmod.delete(rec["id"])
         taskmod.delete(done_rec["id"])
 

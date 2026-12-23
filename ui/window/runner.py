@@ -117,6 +117,7 @@ class RunnerMixin:
         except Exception as e:                    # noqa: BLE001
             # controller 层二次装账 / 终态 / 非法 id / 坏账抛异常：友好回落，
             # 不起线程、不挂半成品 Runtime；账仍留面板，下次可再进来。
+            self.ctl.runtime = None
             self.chat.append_error(f"任务恢复失败：{e}")
             self.auto_panel_box.show()
             self.auto_panel.update_task(saved)

@@ -104,10 +104,13 @@ def _normalize(d: dict) -> dict:
             g[k] = []
 
     raw_guard = d.get("guard")
-    g["guard"] = {**g["guard"], **(raw_guard if isinstance(raw_guard, dict) else {})}
+    empty_guard = {"started": time.time(), "usage_total": 0,
+                   "empty_rounds": 0, "stuck_key": "", "stuck_count": 0}
+    g["guard"] = {**empty_guard, **(raw_guard if isinstance(raw_guard, dict) else {})}
 
     raw_result = d.get("result")
-    g["result"] = {**g["result"], **(raw_result if isinstance(raw_result, dict) else {})}
+    empty_result = {"ok": False, "summary": "", "bad": []}
+    g["result"] = {**empty_result, **(raw_result if isinstance(raw_result, dict) else {})}
     if not isinstance(g["result"].get("bad"), list):
         g["result"]["bad"] = []
     return g
