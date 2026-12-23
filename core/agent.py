@@ -394,6 +394,9 @@ class Agent:
         # 收尾自检：这轮落了盘的东西 + 已经被叫回来补过几次
         self._artifacts = []
         self._verifies = 0
+        # 工具结果分层留痕：状态 / 一句话摘要 / 产物路径 / 时间戳（不存完整输出）。
+        # 复用现有断点账，不另开大存储；跨轮恢复时能回溯每步成败与落点。
+        self._trace = []
         # 工具白名单：非空时只向下发名单内的工具（规划轮只给只读工具，
         # 模型想写也没有写工具可调）；None = 不裁剪，全部下发。
         self.tool_allow: set[str] | None = None
@@ -526,6 +529,7 @@ class Agent:
             "cwd": str(getattr(tools, "WORK_DIR", "") or ""),
             "blockers": blockers,
             "scratch": scratch[:300],
+            "trace": list(getattr(self, "_trace", []) or []),
         }
 
     def _save(self, step: int, of: int, turn: list) -> None:
@@ -597,6 +601,7 @@ class Agent:
         self._turn_saved = False            # 这一轮落过 assistant 没有，收尾别重复记
         self._artifacts = []                # 收尾自检要核的产物
         self._verifies = 0
+        self._trace = []                    # 工具结果分层留痕（状态/摘要/路径/时间）
         self._plan_steps = []               # 最近一次 update_plan 的步骤（留作断点临时结论）
         self._empty_retries = 0             # 空回已补几次（见 EMPTY_RETRY）
         self._small = False                 # 这一轮是不是寒暄（见 core/smalltalk.py）
@@ -766,6 +771,7 @@ class Agent:
             self._fails = dict(pick.get("fails") or {})
             self._dog.seed(self._fails)         # 旧账折成"每个工具失败过几次"
             self._verifies = int(pick.get("verifies") or 0)
+            self._trace = list(pick.get("trace") or [])
             if step0 >= max_steps:              # 上次卡在上限边上，给它两步收尾
                 max_steps = step0 + 2
             line = ("接着上一轮跑满的地方 · " + journal.open_brief(pick)
@@ -1301,7 +1307,36 @@ class Agent:
                    "ok": ok, "output": out, "elapsed": elapsed, "args": args,
                    "kind": kind})
         self._ui_tool(name, args, ok, elapsed)
+        self._trace_tool(name, ok, kind, out)
         return out, imgs
+
+    def _trace_tool(self, name: str, ok: bool, kind: str, out: str) -> None:
+        """记一笔工具结果分层留痕：状态 / 一句话摘要 / 产物路径 / 时间戳。
+
+        只存首行短摘要与状态，完整工具输出不入库；产物路径复用本轮产物账。
+        摘要截断防长错误现场进账，记失败不挡干活。
+        """
+        try:
+            brief = ""
+            for ln in str(out or "").splitlines():
+                if ln.strip():
+                    brief = ln.strip()
+                    break
+            if len(brief) > 120:
+                brief = brief[:120] + "…"
+            paths = [a.get("path") for a in getattr(self, "_artifacts", [])
+                     if isinstance(a, dict) and a.get("path")]
+            with self._guard:
+                self._trace.append({
+                    "name": name,
+                    "ok": bool(ok),
+                    "kind": kind or "runtime",
+                    "brief": brief,
+                    "paths": paths[-5:],
+                    "ts": time.time(),
+                })
+        except Exception as e:      # 留痕失败不该带崩整轮
+            log(f"工具留痕失败（忽略）：{e}")
 
     # ---------- 界面还原用的底账 ----------
 

@@ -66,6 +66,8 @@ chk("工作面短摘要拼出目录/阻塞/结论",
     "工作目录：D:\\work" in brief and "阻塞：run_shell" in brief
     and "临时结论：先改配置" in brief, brief)
 chk("老账缺字段兜底不炸", journal.face_brief({}) == "", journal.face_brief({}))
+chk("老账无 trace 字段按空兜底", list(journal.load(sid3).get("trace") or []) == [],
+    journal.load(sid3))
 journal.clear(sid3)
 
 print("— 什么账能接、什么账必须扔 —")
@@ -190,6 +192,18 @@ chk("记着已经核过哪些产物（自检账也要跟着恢复）",
     len(saved.get("artifacts") or []) == 1
     and (saved["artifacts"][0].get("path") or "").endswith("resume.txt"),
     saved.get("artifacts"))
+# 工具结果分层留痕：状态 / 一句话摘要 / 产物路径 / 时间戳，完整输出不入库
+tr = saved.get("trace") or []
+chk("断点账留了工具结果分层痕迹",
+    len(tr) == 1 and tr[0].get("name") == "write_file"
+    and tr[0].get("ok") is True and tr[0].get("ts"),
+    tr)
+chk("留痕只存短摘要，不带完整长输出",
+    tr and len(tr[0].get("brief") or "") <= 120,
+    tr[0].get("brief") if tr else None)
+chk("留痕带上产物路径",
+    tr and any("resume.txt" in p for p in (tr[0].get("paths") or [])),
+    tr[0].get("paths") if tr else None)
 chk("模型挂了不落 assistant，但留一条 note 说明为什么断",
     [m.get("role") for m in session.messages] == ["user", "note"],
     session.messages)
