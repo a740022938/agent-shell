@@ -171,6 +171,24 @@ class _Handler(BaseHTTPRequestHandler):
         self._send(status, json.dumps(obj, ensure_ascii=False).encode("utf-8"),
                    "application/json; charset=utf-8")
 
+    def _unauthorized(self) -> None:
+        # 返回可读 HTML，别让手机浏览器把 JSON 错误体当成 document.json 下载。
+        body = (
+            "<!DOCTYPE html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\">"
+            "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
+            "<title>未连接</title><style>"
+            "body{margin:0;background:#f5f6f8;color:#1c2330;font-family:-apple-system,"
+            "\"Microsoft YaHei\",\"PingFang SC\",sans-serif;display:flex;min-height:100vh;"
+            "align-items:center;justify-content:center;padding:24px;}"
+            ".box{max-width:340px;background:#fff;border:1px solid #e6e9ef;border-radius:16px;"
+            "padding:24px;text-align:center;}"
+            "h2{font-size:17px;margin:0 0 10px;}p{font-size:14px;color:#6b7484;line-height:1.6;"
+            "margin:0;}</style></head><body><div class=\"box\"><h2>链接未授权或已失效</h2>"
+            "<p>请回到电脑上点「手机」按钮，用弹窗里的最新二维码重新扫码；"
+            "不要用旧书签或历史地址打开。</p></div></body></html>"
+        )
+        self._send(401, body.encode("utf-8"), "text/html; charset=utf-8")
+
     def _read_json(self, max_body: int = MAX_BODY) -> dict:
         length = int(self.headers.get("Content-Length") or 0)
         if length <= 0 or length > max_body:
@@ -189,7 +207,7 @@ class _Handler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:
         parsed = urllib.parse.urlparse(self.path)
         if not self._authorized():
-            self._json({"error": "unauthorized"}, 401)
+            self._unauthorized()
             return
         path = parsed.path
         if path in ("/", "/index.html"):
@@ -198,7 +216,7 @@ class _Handler(BaseHTTPRequestHandler):
             self._sse()
         elif path == "/api/state":
             r = self._phone().remote
-            self._json({"busy": r.busy, "history": r.history()})
+            self._json({"busy": r.busy, "history": r.history(), "settings": r.current()})
         elif path == "/qr":
             self._qr()
         elif path.startswith("/file/"):
@@ -292,7 +310,7 @@ class _Handler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:
         if not self._authorized():
-            self._json({"error": "unauthorized"}, 401)
+            self._unauthorized()
             return
         path = urllib.parse.urlparse(self.path).path
         remote = self._phone().remote
@@ -338,6 +356,46 @@ class _Handler(BaseHTTPRequestHandler):
         if path == "/api/grant":
             remote.resolve_grant(str(body.get("call_id", "")), bool(body.get("allow")))
             self._json({"ok": True})
+            return
+
+        if path == "/api/stop":
+            remote.stop()
+            self._json({"ok": True})
+            return
+
+        if path == "/api/switch-provider":
+            try:
+                remote.switch_provider(str(body.get("name", "")))
+                self._json({"ok": True, "settings": remote.current()})
+            except ValueError as e:
+                self._json({"ok": False, "error": str(e)}, 400)
+            except RuntimeError as e:
+                self._json({"ok": False, "error": str(e)}, 409)
+            return
+
+        if path == "/api/switch-model":
+            try:
+                remote.switch_model(str(body.get("model", "")))
+                self._json({"ok": True, "settings": remote.current()})
+            except ValueError as e:
+                self._json({"ok": False, "error": str(e)}, 400)
+            except RuntimeError as e:
+                self._json({"ok": False, "error": str(e)}, 409)
+            return
+
+        if path == "/api/thinking":
+            v = body.get("value")
+            val = True if v == "on" else (False if v == "off" else None)
+            remote.set_thinking(val)
+            self._json({"ok": True, "settings": remote.current()})
+            return
+
+        if path == "/api/new-session":
+            try:
+                remote.new_session()
+                self._json({"ok": True})
+            except RuntimeError as e:
+                self._json({"ok": False, "error": str(e)}, 409)
             return
 
         self._json({"error": "not found"}, 404)

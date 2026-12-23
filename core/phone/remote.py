@@ -13,7 +13,7 @@ from __future__ import annotations
 import threading
 from typing import Callable
 
-from core import events
+from core import config, context, events
 
 
 class RemoteAgent:
@@ -102,6 +102,77 @@ class RemoteAgent:
 
     def stop(self) -> None:
         self._agent.stop()
+
+    # ── 运行时设置（手机端基础设置）────────────────────────────
+
+    def _sync_runtime(self, active: dict) -> None:
+        """切服务商/模型后，把手机 agent 的内部账对齐（同桌面 Controller 口径）。"""
+        ag = self._agent
+        ag._pname = ag._ratio_key()
+        ag._pname_raw = active["name"]
+        ag.session.ctx_ratio = context.load_ratio(ag._pname, active["name"])
+        ag.cfg = self.cfg
+        ag.client.cfg = self.cfg
+
+    def providers(self) -> list[dict]:
+        """可选服务商清单（只读，给前端下拉）。"""
+        out = []
+        for name, p in (self.cfg.get("providers") or {}).items():
+            out.append({
+                "name": name,
+                "label": p.get("label") or name,
+                "models": [m for m in (p.get("models") or []) if m],
+                "active": name == self.cfg.get("provider"),
+            })
+        return out
+
+    def current(self) -> dict:
+        """当前服务商/模型/思考开关 + 忙碌态，给前端设置面板回填。"""
+        act = config.active(self.cfg)
+        return {
+            "provider": act["name"],
+            "label": act["label"],
+            "model": act["model"],
+            "models": act["models"],
+            "providers": self.providers(),
+            "thinking": (self.cfg.get("ui") or {}).get("thinking", True),
+            "busy": self._busy,
+        }
+
+    def switch_provider(self, name: str) -> None:
+        if self._busy:
+            raise RuntimeError("这一轮还没跑完，等它说完再切")
+        if name not in (self.cfg.get("providers") or {}):
+            raise ValueError("没有这个服务商")
+        self.cfg["provider"] = name
+        act = config.active(self.cfg)
+        config.apply_model_ctx(self.cfg, act["name"], act["model"])
+        self._sync_runtime(act)
+        config.save(self.cfg)
+
+    def switch_model(self, model: str) -> None:
+        act = config.active(self.cfg)
+        if model not in act["models"]:
+            raise ValueError("这个模型不属于当前服务商")
+        if self._busy:
+            raise RuntimeError("这一轮还没跑完，等它说完再切")
+        (self.cfg.setdefault("providers", {})
+            .setdefault(act["name"], {}))["model"] = model
+        act2 = config.active(self.cfg)
+        config.apply_model_ctx(self.cfg, act2["name"], act2["model"])
+        self._sync_runtime(act2)
+        config.save(self.cfg)
+
+    def set_thinking(self, value) -> None:
+        # True 开 / False 关 / None 自动（不下发 thinking 参数）
+        self.cfg.setdefault("ui", {})["thinking"] = value
+        config.save(self.cfg)
+
+    def new_session(self) -> None:
+        if self._busy:
+            raise RuntimeError("这一轮还没跑完，等它说完再开新对话")
+        from core.session import Session
+        self._agent.use_session(Session())
 
     # ── 内部 ─────────────────────────────────────────────────
 

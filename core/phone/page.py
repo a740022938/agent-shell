@@ -5,7 +5,7 @@
 """
 from __future__ import annotations
 
-PAGE = """<!DOCTYPE html>
+PAGE = r"""<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
@@ -75,20 +75,58 @@ PAGE = """<!DOCTYPE html>
   .msg-thumbs { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; max-width: 78%; margin-bottom: 4px; }
   .msg-thumbs img { width: 64px; height: 64px; object-fit: cover; border-radius: 10px; }
   #attach { background: var(--chip); border: 1px solid var(--line); border-radius: 12px; width: 42px; height: 42px; font-size: 18px; }
+  #stop { background: #fff; color: var(--warn); border: 1px solid var(--warn); border-radius: 12px; padding: 10px 14px; font-size: 15px; white-space: nowrap; }
+  /* 工具结果折叠块 */
+  .tr-result { display: flex; flex-direction: column; }
+  .tr-head { background: none; border: none; padding: 0; font: inherit; width: 100%; text-align: left; color: var(--sub); cursor: pointer; }
+  .tr-head b { color: var(--ink); }
+  .tr-body { display: none; white-space: pre-wrap; word-break: break-word; margin-top: 4px; font-size: 12px; line-height: 1.5; }
+  .tr-result.open .tr-body { display: block; }
+  .tr-result .caret { transition: transform .15s; }
+  .tr-result.open .caret { transform: rotate(90deg); }
+  /* 设置面板 */
+  #gear { background: none; border: none; font-size: 18px; color: var(--sub); padding: 4px 6px; }
+  .settings { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 12px; display: none; flex-direction: column; gap: 10px; }
+  .settings.open { display: flex; }
+  .settings label { font-size: 12px; color: var(--sub); display: flex; flex-direction: column; gap: 4px; }
+  .settings select { border: 1px solid var(--line); border-radius: 10px; padding: 8px; font-size: 14px; background: #fff; color: var(--ink); }
+  .settings .row { display: flex; gap: 8px; }
+  .settings .row button { flex: 1; }
+  .settings .meta { font-size: 12px; color: var(--sub); }
+  .settings .note-err { color: var(--warn); font-size: 12px; }
 </style>
 </head>
 <body>
 <div class="wrap">
   <header>
     <h1>Agent 手机端</h1>
-    <div class="status"><span class="dot" id="dot"></span><span id="stat">连接中…</span></div>
+    <div class="status"><span class="dot" id="dot"></span><span id="stat">连接中…</span><button id="gear" title="设置">⚙</button></div>
   </header>
   <div id="feed"></div>
+  <div class="settings" id="settings">
+    <label>服务商
+      <select id="selProvider"></select>
+    </label>
+    <label>模型
+      <select id="selModel"></select>
+    </label>
+    <label>思考
+      <select id="selThink">
+        <option value="on">开</option>
+        <option value="off">关</option>
+        <option value="auto">自动</option>
+      </select>
+    </label>
+    <div class="meta" id="setMeta"></div>
+    <div class="note-err" id="setErr"></div>
+    <div class="row"><button class="act danger" id="newSession">新对话</button></div>
+  </div>
   <footer>
     <div class="thumbs" id="thumbs"></div>
     <div class="foot-in">
       <button id="attach" title="添加图片">📎</button>
       <textarea id="input" rows="1" placeholder="说点什么…"></textarea>
+      <button id="stop" style="display:none">停止</button>
       <button id="send">发送</button>
     </div>
   </footer>
@@ -101,18 +139,31 @@ const statEl = document.getElementById("stat");
 const dot = document.getElementById("dot");
 const input = document.getElementById("input");
 const sendBtn = document.getElementById("send");
+const stopBtn = document.getElementById("stop");
 const fileInput = document.getElementById("file");
 const attachBtn = document.getElementById("attach");
 const thumbs = document.getElementById("thumbs");
+const gearBtn = document.getElementById("gear");
+const settingsBox = document.getElementById("settings");
+const selProvider = document.getElementById("selProvider");
+const selModel = document.getElementById("selModel");
+const selThink = document.getElementById("selThink");
+const setMeta = document.getElementById("setMeta");
+const setErr = document.getElementById("setErr");
+const newSessionBtn = document.getElementById("newSession");
 let busy = false;
 let currentBubble = null;
 let currentReason = null;
 let pendingImgs = [];
+let providers = [];
+let settings = null;
 
 function setBusy(on) {
   busy = on;
   dot.classList.toggle("busy", on);
   sendBtn.disabled = on;
+  sendBtn.style.display = on ? "none" : "";
+  stopBtn.style.display = on ? "" : "none";
   statEl.textContent = on ? "处理中…" : "空闲";
 }
 
@@ -179,6 +230,27 @@ function renderImages(toks) {
     const src = fileUrl(t);
     return `<a class="img-cell" href="${src}" target="_blank"><img src="${src}" alt="" onerror="this.closest('.img-cell').remove()"></a>`;
   }).join("");
+}
+
+function fmtElapsed(e) {
+  if (e == null) return "";
+  const n = Number(e);
+  if (!isFinite(n)) return "";
+  return ` · ${n.toFixed(1)}s`;
+}
+
+function renderToolResult(ev) {
+  const box = addDiv("tr-result");
+  const ok = ev.ok ? "成功" : "失败";
+  const head = document.createElement("button");
+  head.className = "tr-head";
+  head.innerHTML = `<b>${esc(ev.name || "?")}</b> · ${ok}${fmtElapsed(ev.elapsed)} <span class="caret">▸</span>`;
+  const body = document.createElement("div");
+  body.className = "tr-body";
+  body.textContent = ev.output || "";
+  head.onclick = () => box.classList.toggle("open");
+  box.appendChild(head);
+  box.appendChild(body);
 }
 
 function renderArtifact(ev) {
@@ -295,7 +367,7 @@ function handle(ev) {
       addDiv("tool", `<b>${esc(ev.name)}</b> ${esc(JSON.stringify(ev.args || {}))}`);
       break;
     case "tool_result":
-      addDiv("tool", `${esc(ev.name)} · ${ev.ok ? "成功" : "失败"}`);
+      renderToolResult(ev);
       break;
     case "question": renderQuestion(ev); break;
     case "approval": renderApproval(ev); break;
@@ -329,6 +401,7 @@ async function loadState() {
       const b = addDiv("msg bot"); b.innerHTML = `<div class="bubble">${esc(m.content || "")}</div>`;
     } else if (m.role === "note") addDiv("note", esc(m.content || ""));
   });
+  if (s.settings) applySettings(s.settings);
   setBusy(!!s.busy);
 }
 
@@ -339,6 +412,29 @@ function connect() {
     try { handle(JSON.parse(e.data)); } catch (_) {}
   };
   es.onerror = () => { statEl.textContent = "连接断开，重连中…"; };
+}
+
+function shortModel(name) {
+  if (!name) return "";
+  let n = String(name).replace(/\\/g, "/").split("/").pop();
+  n = n.replace(/-\d{5}-of-\d{5}\.gguf$/i, "").replace(/\.gguf$/i, "");
+  return n.length > 28 ? n.slice(0, 26) + "…" : (n || name);
+}
+
+function fillModels(models, cur) {
+  selModel.innerHTML = (models || []).map(m =>
+    `<option value="${esc(m)}" ${m === cur ? "selected" : ""}>${esc(shortModel(m))}</option>`).join("");
+}
+
+function applySettings(s) {
+  settings = s;
+  providers = s.providers || [];
+  selProvider.innerHTML = providers.map(p =>
+    `<option value="${esc(p.name)}" ${p.name === s.provider ? "selected" : ""}>${esc(p.label)}</option>`).join("");
+  fillModels(s.models, s.model);
+  selThink.value = s.thinking === true ? "on" : (s.thinking === false ? "off" : "auto");
+  setMeta.textContent = `${s.label || ""} · ${shortModel(s.model)}`;
+  setErr.textContent = "";
 }
 
 function readAsDataURL(f) {
@@ -403,6 +499,47 @@ sendBtn.onclick = async () => {
 input.addEventListener("keydown", (e) => {
   if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendBtn.click(); }
 });
+
+stopBtn.onclick = async () => {
+  await postJSON("/api/stop", {});
+  setBusy(false);
+};
+
+gearBtn.onclick = () => settingsBox.classList.toggle("open");
+
+selProvider.onchange = async () => {
+  const r = await postJSON("/api/switch-provider", { name: selProvider.value });
+  const j = await r.json().catch(() => ({}));
+  if (j.ok && j.settings) applySettings(j.settings);
+  else setErr.textContent = j.error || "切换失败";
+};
+
+selModel.onchange = async () => {
+  const r = await postJSON("/api/switch-model", { model: selModel.value });
+  const j = await r.json().catch(() => ({}));
+  if (j.ok && j.settings) applySettings(j.settings);
+  else setErr.textContent = j.error || "切换失败";
+};
+
+selThink.onchange = async () => {
+  const r = await postJSON("/api/thinking", { value: selThink.value });
+  const j = await r.json().catch(() => ({}));
+  if (j.ok && j.settings) applySettings(j.settings);
+  else setErr.textContent = j.error || "切换失败";
+};
+
+newSessionBtn.onclick = async () => {
+  const r = await postJSON("/api/new-session", {});
+  const j = await r.json().catch(() => ({}));
+  if (j.ok) {
+    feed.innerHTML = "";
+    currentBubble = null;
+    currentReason = null;
+    setBusy(false);
+  } else {
+    setErr.textContent = j.error || "开新对话失败";
+  }
+};
 
 loadState().then(connect);
 </script>

@@ -88,12 +88,15 @@ def main():
     base = f"http://127.0.0.1:{PORT}"
     token = ps.token
 
-    # 无令牌 → 401
+    # 无令牌 → 401，且返回可读 HTML 而不是 JSON 下载体
     try:
         _get(base, "/")
         check("无令牌被拒", False)
     except urllib.error.HTTPError as e:
+        ct = e.headers.get("Content-Type", "")
+        body = e.read().decode("utf-8")
         check("无令牌被拒 401", e.code == 401, str(e.code))
+        check("401 返回 HTML 提示页", "text/html" in ct and "失效" in body, ct)
 
     # 错令牌 → 401
     try:
@@ -101,6 +104,16 @@ def main():
         check("错令牌被拒", False)
     except urllib.error.HTTPError as e:
         check("错令牌被拒 401", e.code == 401, str(e.code))
+
+    # POST 无令牌同样回 HTML 提示页
+    try:
+        req = urllib.request.Request(base + "/api/chat", data=b"{}",
+                                     headers={"Content-Type": "application/json"}, method="POST")
+        urllib.request.urlopen(req, timeout=5)
+        check("POST 无令牌被拒", False)
+    except urllib.error.HTTPError as e:
+        ct = e.headers.get("Content-Type", "")
+        check("POST 401 也是 HTML", e.code == 401 and "text/html" in ct, ct)
 
     # 对令牌：首页
     r = _get(base, "/", token)
@@ -133,6 +146,55 @@ def main():
     check("提问回送 200", r.status == 200)
     r = _post(base, "/api/grant", {"call_id": "c3", "allow": False}, token)
     check("授权回送 200", r.status == 200)
+
+    # ── 运行时设置 / 停止 / 新会话（打桩落盘，不写真实 config.json）──
+    print("2a. 停止、切换、思考开关与新会话")
+    saved_save = config.save
+    config.save = lambda _cfg: None
+
+    def _post_body(path, body):
+        req = urllib.request.Request(
+            base + path + "?token=" + urllib.parse.quote(token),
+            data=json.dumps(body).encode("utf-8"),
+            headers={"Content-Type": "application/json"}, method="POST")
+        try:
+            rr = urllib.request.urlopen(req, timeout=5)
+            return rr.status, json.loads(rr.read().decode("utf-8"))
+        except urllib.error.HTTPError as e:
+            return e.code, json.loads(e.read().decode("utf-8"))
+
+    st, j = _post_body("/api/stop", {})
+    check("停止接口 200", st == 200 and j.get("ok"), str((st, j)))
+
+    st, j = _post_body("/api/switch-provider", {"name": "no-such"})
+    check("非法服务商被拒 400", st == 400, str((st, j)))
+
+    st, j = _post_body("/api/switch-provider", {"name": "deepseek"})
+    check("切到 deepseek 200", st == 200 and j.get("ok") and j["settings"]["provider"] == "deepseek",
+          str((st, j)))
+
+    st, j = _post_body("/api/switch-model", {"model": "no-model"})
+    check("非法模型被拒 400", st == 400, str((st, j)))
+
+    ds_models = cfg["providers"]["deepseek"]["models"]
+    st, j = _post_body("/api/switch-model", {"model": ds_models[0]})
+    check("切模型 200 且回写", st == 200 and j.get("ok") and j["settings"]["model"] == ds_models[0],
+          str((st, j)))
+
+    st, j = _post_body("/api/thinking", {"value": "off"})
+    check("思考关 200", st == 200 and cfg.get("ui", {}).get("thinking") is False, str((st, j)))
+    st, j = _post_body("/api/thinking", {"value": "auto"})
+    check("思考自动回写 None", st == 200 and cfg.get("ui", {}).get("thinking") is None, str((st, j)))
+    st, j = _post_body("/api/thinking", {"value": "on"})
+    check("思考开 200", st == 200 and cfg.get("ui", {}).get("thinking") is True, str((st, j)))
+
+    # 造一条会话消息再开新对话，确认被清空
+    remote._agent.add_user("临时一条", None)
+    st, j = _post_body("/api/new-session", {})
+    check("新对话 200 且清空历史", st == 200 and j.get("ok") and remote.history() == [],
+          str((st, j, remote.history())))
+
+    config.save = saved_save
 
     # 附件上传 / 产物回传 / 路径脱敏
     print("2b. 附件上传与产物回传")
