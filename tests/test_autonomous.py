@@ -187,6 +187,22 @@ def main() -> int:
         dirty2 = taskmod.load("adirty-2")
         check("result.bad 回落空 list", dirty2["result"]["bad"] == [], dirty2["result"]["bad"])
 
+        # 终态摘要老账兜底：缺 report 时回落 summary；report 非空串回落 summary
+        (tmp / "areport-1.json").write_text(json.dumps({
+            "id": "areport-1", "goal": "摘要老账", "state": taskmod.DONE,
+            "result": {"ok": True, "summary": "全部判据通过", "bad": []},
+        }), encoding="utf-8")
+        rep1 = taskmod.load("areport-1")
+        check("缺 report 回落 summary",
+              rep1["result"]["report"] == "全部判据通过", rep1["result"])
+
+        (tmp / "areport-2.json").write_text(json.dumps({
+            "id": "areport-2", "goal": "摘要坏账", "state": taskmod.DONE,
+            "result": {"ok": True, "summary": "通过", "report": 123, "bad": []},
+        }), encoding="utf-8")
+        rep2 = taskmod.load("areport-2")
+        check("report 非串回落 summary", rep2["result"]["report"] == "通过", rep2["result"])
+
         check("非法 id 拒载", not taskmod.valid("../../etc"))
         taskmod.delete(t["id"])
         check("删除后列表空", all(m["id"] != t["id"] for m in taskmod.list_meta()))
@@ -479,6 +495,69 @@ def main() -> int:
         check("五类问题都被点出", not v["valid"] and len(v["issues"]) == 5, v["issues"])
         kinds = [i["kind"] for i in v["issues"]]
         check("未知类型被识别", "weird" in kinds, kinds)
+
+        # ── 3.0c 判据异常兜底 / 条目脏值 / 超时脏值（5.2/5.1 第二轮）──
+        print("== 3.0c 异常兜底与脏值收口 ==")
+
+        # runner 抛异常：该条记未过 + 可见证据，同批另一条仍按真实结果判定。
+        def runner_boom(cmd, cwd, timeout):
+            raise RuntimeError("文件系统抖动")
+
+        res = critic.evaluate([
+            {"kind": "exit_code", "cmd": "boom"},
+            {"kind": "exit_code", "cmd": "ok"},
+        ], runner=runner_boom)
+        check("执行异常不打断整轮", len(res["results"]) == 2, res["results"])
+        check("异常条记未过", not res["results"][0]["ok"], res["results"][0])
+        check("异常条证据可见", "验收执行异常" in res["results"][0]["evidence"],
+              res["results"][0]["evidence"])
+        check("异常条带归类标签", "【" in res["results"][0]["bad"], res["results"][0]["bad"])
+        check("另一条仍真跑", res["results"][1]["ok"] is False, res["results"][1])
+
+        # runner 返回非 dict：兜底不抛 AttributeError，记未过。
+        def runner_nondict(cmd, cwd, timeout):
+            return "not-a-dict"
+
+        res = critic.evaluate([{"kind": "exit_code", "cmd": "x"}], runner=runner_nondict)
+        check("执行器返回非 dict 记未过", not res["ok"] and "结构异常" in res["results"][0]["bad"],
+              res["results"][0])
+
+        # code 脏字符串：int 转不成兜底 -1，记未过，不抛 ValueError。
+        def runner_badcode(cmd, cwd, timeout):
+            return {"code": "spam", "out": "x"}
+
+        res = critic.evaluate([{"kind": "exit_code", "cmd": "x"}], runner=runner_badcode)
+        check("code 脏值兜底 -1 记未过", not res["ok"] and "exit=-1" in res["results"][0]["evidence"],
+              res["results"][0])
+
+        # 非 dict 验收条目：validate 记格式非法 issue；evaluate 跳过且坏项可见，不抛穿。
+        v = critic.validate(["一条字符串", None, 7, ["list"], {"kind": "exit_code", "cmd": "x"}])
+        check("非 dict 条目出格式非法 issue",
+              not v["valid"] and sum("格式非法" in i["msg"] for i in v["issues"]) == 4,
+              v["issues"])
+
+        res = critic.evaluate([
+            "字符串条目", None,
+            {"kind": "exit_code", "cmd": "ok"},
+        ], runner=runner_ok)
+        check("非 dict 条目跳过可见", len(res["results"]) == 3, res["results"])
+        check("非 dict 条记未过可见",
+              res["results"][0]["ok"] is False and "格式非法" in res["results"][0]["evidence"],
+              res["results"][0])
+        check("合法条照常判定", res["results"][2]["ok"], res["results"][2])
+
+        # timeout 脏值：None / 非数字 / 负数回落默认或收口 0，不抛穿。
+        check("timeout None 回落 120",
+              critic._int(None, 120) == 120, None)
+        check("timeout 非数字回落默认",
+              critic._int("两个", 120) == 120, "两个")
+        check("timeout 负数收口 0",
+              critic._int(-5, 60) == 0, -5)
+        res = critic.evaluate([
+            {"kind": "exit_code", "cmd": "x", "timeout": "abc"},
+            {"kind": "build_exe", "path": "demo.exe", "smoke": "x", "timeout": -3},
+        ], runner=runner_ok)
+        check("timeout 脏值整轮不抛穿", len(res["results"]) == 2, res["results"])
 
         # ── 4. Runtime 状态机（假 Agent）──
         print("== 4. 运行时状态机 ==")

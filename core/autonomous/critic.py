@@ -166,11 +166,7 @@ def _check_command(acc: dict, runner) -> tuple[bool, str, str]:
         return False, "", "命令为空"
     cwd = (acc.get("cwd") or "").strip()
     timeout = _int(acc.get("timeout"), 120)
-    try:
-        r = runner(cmd, cwd, timeout)
-    except Exception as e:                    # noqa: BLE001
-        return False, "", f"验收命令没跑起来：{_exc_brief(e)}"
-
+    r = runner(cmd, cwd, timeout)  # 调用异常交由 evaluate 外层兜底归类
     if not isinstance(r, dict):
         return False, "", f"执行器返回结构异常：{type(r).__name__}"
     try:
@@ -217,11 +213,7 @@ def _check_build_exe(acc: dict, runner) -> tuple[bool, str, str]:
 
     cwd = (acc.get("cwd") or "").strip()
     timeout = _int(acc.get("timeout"), 60)
-    try:
-        r = runner(smoke, cwd, timeout)
-    except Exception as e:                    # noqa: BLE001
-        return False, evidence, f"冒烟命令没跑起来：{_exc_brief(e)}"
-
+    r = runner(smoke, cwd, timeout)  # 调用异常交由 evaluate 外层兜底归类
     if not isinstance(r, dict):
         return False, evidence, f"执行器返回结构异常：{type(r).__name__}"
     try:

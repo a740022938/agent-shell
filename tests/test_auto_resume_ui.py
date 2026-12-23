@@ -105,6 +105,23 @@ def main():
         run_task["result"]["report"] = "不该出现的摘要"
         panel.update_task(run_task)
         ok("非终态面板清空摘要", panel._report.text() == "", panel._report.text())
+
+        # 坏账条目：issues/arts/bad 混入非 dict / 非 str，面板遍历不穿层、不崩。
+        dirty_task = taskmod.new("坏账面板", "panel-dirty")
+        dirty_task["state"] = taskmod.DONE
+        dirty_task["acceptance_issues"] = ["字符串问题", None, 7, {"msg": "合法问题"}]
+        dirty_task["artifacts"] = [123, "裸路径", {"path": "src/b.py"}]
+        dirty_task["result"]["bad"] = [42, {"x": 1}, "字符串未过项"]
+        dirty_task["result"]["report"] = "摘要"
+        raised = False
+        try:
+            panel.update_task(dirty_task)
+        except Exception as e:  # noqa: BLE001
+            raised = True
+            panel_err = repr(e)
+        ok("面板坏账条目不崩", not raised, locals().get("panel_err", ""))
+        ok("面板跳过非 dict issues", "合法问题" in panel._arts.text(), panel._arts.text())
+        ok("面板 bad 非 str 字符串化", "42" in panel._bad.text(), panel._bad.text())
         panel.close()
     finally:
         taskmod._OVERRIDE_DIR = saved_dir
