@@ -132,7 +132,12 @@ DEFAULTS = {
     "tools": {"disabled": {}, "lazy": True,
               "scheduler": {"cache": True, "retry": True,
                             "timeout": {"read": 30, "write": 120, "exec": 120}},
-              "exec": {"memory_mb": 0}},   # 子进程内存上限 MB，0=不限（Job Object）
+              "exec": {"memory_mb": 0,
+                       "default_timeout": 120,   # 前台命令默认超时秒
+                       "max_timeout": 300,       # 单命令超时上限秒
+                       "max_out": 6000,          # 前台输出截断字符
+                       "background_timeout": 3600,  # 后台命令默认超时秒
+                       "text_keep": 600}},       # 后台/回执截断字符
     "mcp": {                    # 外部 MCP server：命令 + 参数，见 core/mcp.py
         "servers": {},
     },
@@ -433,6 +438,30 @@ def data_dir(*parts: str) -> Path:
     p = DATA_DIR.joinpath(*parts)
     p.mkdir(parents=True, exist_ok=True)
     return p
+
+
+# ── 执行资源阈值：缺省回落现有硬编码，读不到配置不炸 ──
+_EXEC_DEFAULTS = {
+    "default_timeout": 120,
+    "max_timeout": 300,
+    "max_out": 6000,
+    "background_timeout": 3600,
+    "text_keep": 600,
+}
+
+
+def exec_cfg(key: str, fallback: int | None = None) -> int:
+    """读 tools.exec 下的整数阈值；缺省/读不到回落 _EXEC_DEFAULTS 或 fallback。"""
+    try:
+        cfg = load()
+        exec_cfg = (cfg.get("tools") or {}).get("exec") or {}
+        raw = exec_cfg.get(key)
+        val = int(raw) if raw is not None else None
+        if val is not None:
+            return val
+        return _EXEC_DEFAULTS.get(key, fallback if fallback is not None else 0)
+    except (TypeError, ValueError, OSError):
+        return _EXEC_DEFAULTS.get(key, fallback if fallback is not None else 0)
 
 
 # ── 跨会话记忆要不要带进 system prompt ──

@@ -23,7 +23,7 @@ from .. import registry
 from ..registry import tool
 
 MARK = "__DOUBAO_SHELL_END__"
-MAX_OUT = 6000
+MAX_OUT = config.exec_cfg("max_out", 6000)
 _seq = itertools.count(1)
 
 # ANSI 转义：颜色（\x1b[32;1m）、复位、光标控制，都在这个形状里
@@ -225,7 +225,8 @@ class _Session:
 
     # ---- 干活 ----
 
-    def run(self, command: str, timeout: float = 120) -> str:
+    def run(self, command: str, timeout: float | None = None) -> str:
+        timeout = timeout if timeout is not None else config.exec_cfg("default_timeout", 120)
         with self.lock:
             if self.p is None or self.p.poll() is not None:
                 self._start()                  # 上次崩了，自己爬起来
@@ -343,13 +344,14 @@ def _shutdown():
 atexit.register(_shutdown)
 
 
-def exec_once(command: str, cwd: str = "", timeout: int = 120) -> dict:
+def exec_once(command: str, cwd: str = "", timeout: int | None = None) -> dict:
     """一次性进程，返回结构化结果 `{code, out, cwd}`。
 
     给验收 / 自检这类需要拿退出码做硬判断的链路用：常驻终端返回的是拼好的
     字符串，退出码埋在里面，没法机核。这里不共享常驻状态，跑完就退。
     """
     exe = _shell_exe()
+    timeout = timeout if timeout is not None else config.exec_cfg("default_timeout", 120)
     cwd_path = cwd or str(registry.WORK_DIR)
     if not registry.is_inside(cwd_path):
         return {"code": -1,
@@ -421,7 +423,8 @@ def _run_once(command: str, timeout: int) -> str:
     danger=True,
     group="shell",
 )
-def run_shell(command: str, timeout: int = 120, reset: bool = False) -> str:
+def run_shell(command: str, timeout: int | None = None, reset: bool = False) -> str:
+    timeout = timeout if timeout is not None else config.exec_cfg("default_timeout", 120)
     outside = _outside_cd_target(command)
     if outside:
         return (f"命令要切到未授权目录：{outside}。只能在工作目录及已授权目录内操作"

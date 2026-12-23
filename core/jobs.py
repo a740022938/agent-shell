@@ -23,7 +23,7 @@ import time
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from . import desktop, execenv, execproc, flows, logging as logmod, probes
+from . import config, desktop, execenv, execproc, flows, logging as logmod, probes
 from .tools import registry
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -39,7 +39,8 @@ MIN_GAP = 5                # 再急也别快过 5 秒，不然截图都来不及
 SIG = 128                  # 画面缩成 128×128 灰度再比
 PIX_TOL = 10               # 单个像素灰度差超过 10 才算变了
 SAME_RATIO = 0.002         # 变了的像素超过 0.2% 才算「画面变了」
-TEXT_KEEP = 600            # 结果只留这么多字给界面看
+TEXT_KEEP = config.exec_cfg("text_keep", 600)   # 结果只留这么多字给界面看
+BG_TIMEOUT = config.exec_cfg("background_timeout", 3600)
 
 _lock = threading.Lock()
 
@@ -255,7 +256,7 @@ def add(kind: str, **kw) -> dict:
     elif kind == "run":
         if not str(job.get("cmd") or "").strip():
             raise ValueError("run 任务要给 cmd（要跑的命令行）")
-        job.setdefault("timeout", 3600)
+        job.setdefault("timeout", BG_TIMEOUT)
         job.setdefault("cwd", "")
         job.setdefault("verify", "")
         job["state"] = "pending"
@@ -664,7 +665,7 @@ class Scheduler:
         cmd = str(j.get("cmd") or "")
         title = j.get("title") or "后台命令"
         logp = Path(j.get("log") or (LOG_DIR / f"{jid}.log"))
-        timeout = max(1, int(j.get("timeout") or 3600))
+        timeout = max(1, int(j.get("timeout") or BG_TIMEOUT))
         code, err = None, ""
         t0 = time.time()
         raw_cmd = cmd

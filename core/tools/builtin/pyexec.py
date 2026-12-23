@@ -16,8 +16,8 @@ from .. import registry
 from ..registry import resolve, tool
 
 _seq = itertools.count(1)
-MAX_OUT = 6000
-MAX_TIMEOUT = 300
+MAX_OUT = config.exec_cfg("max_out", 6000)
+MAX_TIMEOUT = config.exec_cfg("max_timeout", 300)
 
 
 @tool(
