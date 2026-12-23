@@ -129,23 +129,42 @@ def main() -> int:
               (to.get("last") or {}).get("text"))
         check("超时的秒数记下来了", float(to.get("seconds") or 0) < 15, to.get("seconds"))
 
+        # 桩住清理/额度链路：核对超时走 kill_tree（杀透孙进程）、退出后 close_job
+        from core import execproc as ep  # noqa: E402
+        kill_pids, closed_jobs = [], []
+        orig_kill, orig_attach, orig_close = ep.kill_tree, ep.attach_memory_limit, ep.close_job
+        ep.kill_tree = lambda pid: (kill_pids.append(pid), True)[1]
+        ep.attach_memory_limit = lambda p, mb: ("job-h", mb)
+        ep.close_job = lambda j: closed_jobs.append(j)
+        try:
+            jk = jobs.add("run", cmd=f'"{PY}" -c "import time; time.sleep(30)"',
+                          timeout=1, title="超时杀树核对")
+            sc.tick()
+            sk = wait_state(jk["id"], ("done", "failed"), 40)
+            check("桩链路任务落 failed", sk.get("state") == "failed", sk.get("state"))
+            check("超时按进程树杀透", len(kill_pids) >= 1, kill_pids)
+            check("退出后关闭 Job 句柄", len(closed_jobs) >= 1, closed_jobs)
+        finally:
+            ep.kill_tree, ep.attach_memory_limit, ep.close_job = orig_kill, orig_attach, orig_close
+
         print("== 5b. 多行命令 ==")
         # 多行「命令序列」要能跑：cmd 逐行执行，落成 bat 正好对
         seq = f'echo 第一行\r\necho 第二行\r\necho 收工'
-        jobs.add("run", cmd=seq, timeout=60, title="多行命令序列")
+        mjob = jobs.add("run", cmd=seq, timeout=60, title="多行命令序列")
         sc.tick()
-        mj = wait_state("j6", ("done", "failed"), 40)
+        mj = wait_state(mjob["id"], ("done", "failed"), 40)
         mtext = (mj.get("last") or {}).get("text") or ""
         check("多行命令序列跑完了", mj.get("state") == "done", (mj.get("state"), mtext))
         check("三行都执行了", "第一行" in mtext and "第二行" in mtext and "收工" in mtext, mtext)
-        check("落了 .bat 并说明", (tmp / "logs" / "j6.bat").exists(), list((tmp / "logs").glob("*")))
+        check("落了 .bat 并说明", (tmp / "logs" / f"{mjob['id']}.bat").exists(),
+              list((tmp / "logs").glob("*")))
         check("日志头写了 bat 去向", "已存成" in mtext, mtext)
 
         # 多行代码塞进引号：cmd 装不下，必须明确失败 + 给出路，绝不能假成功
         bad_cmd = f'"{PY}" -X utf8 -c "import time\nfor i in range(3):\n    print(i)"'
-        jobs.add("run", cmd=bad_cmd, timeout=60, title="多行塞引号")
+        bjob = jobs.add("run", cmd=bad_cmd, timeout=60, title="多行塞引号")
         sc.tick()
-        sj = wait_state("j7", ("done", "failed"), 30)
+        sj = wait_state(bjob["id"], ("done", "failed"), 30)
         stext = (sj.get("last") or {}).get("text") or ""
         check("多行塞引号 → 失败（不假成功）", sj.get("state") == "failed", (sj.get("state"), stext))
         check("说清为什么：引号里换行被拆断", "拆断" in stext or "装不下" in stext, stext)

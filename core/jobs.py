@@ -23,7 +23,7 @@ import time
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from . import desktop, execenv, flows, logging as logmod, probes
+from . import desktop, execenv, execproc, flows, logging as logmod, probes
 
 ROOT = Path(__file__).resolve().parents[1]
 # 测试期间（回归脚本设了 AGENT_LOG_DIR）任务账和跑批产物也一起改道，
@@ -689,15 +689,20 @@ class Scheduler:
                     stdout=fh, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
                     env=env,
                     creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+                job = execproc.attach_memory_limit(p, execproc.memory_limit_mb())
                 try:
                     code = p.wait(timeout=timeout)
                 except subprocess.TimeoutExpired:
+                    # 超时按进程树杀透：孙进程（命令再拉起的程序）不漏网
+                    execproc.kill_tree(p.pid)
                     try:
-                        p.kill()
+                        p.wait(timeout=5)
                     except Exception:                    # noqa: BLE001
                         pass
                     err = f"跑超时了（{timeout} 秒），已经掐掉"
                     code = -1
+                finally:
+                    execproc.close_job(job)
         except _Skip:
             pass
         except FileNotFoundError as e:
