@@ -146,11 +146,50 @@ def main():
     r11 = call("zip_extract", {"path": "a.txt"})
     check("老实说格式不认", "支持的压缩格式" in r11, r11)
 
-    # ---- 11b. 7z 缺库 / rar 无后端 ----
-    print("11b. 7z / rar")
-    (work / "x.7z").write_bytes(b"7z\xbc\xaf\x27\x1c")
-    r11b = call("zip_extract", {"path": "x.7z"})
-    check("7z 缺 py7zr 回执", "py7zr" in r11b, r11b)
+    # ---- 11b. 真 7z 解包（py7zr 开源纯 Python）----
+    print("11b. 7z 解包")
+    import py7zr
+
+    seven = work / "seven-src"
+    seven.mkdir()
+    (seven / "甲.txt").write_text("甲内容", encoding="utf-8")
+    (seven / "sub").mkdir()
+    (seven / "sub" / "乙.txt").write_text("乙内容", encoding="utf-8")
+    arc7 = work / "demo.7z"
+    with py7zr.SevenZipFile(str(arc7), "w") as z:
+        z.writeall(str(seven), "包内")
+    r7 = call("zip_extract", {"path": "demo.7z", "dest": "seven-out"})
+    o7 = work / "seven-out"
+    check("7z 解出两个文件",
+          (o7 / "包内" / "甲.txt").is_file() and (o7 / "包内" / "sub" / "乙.txt").is_file(), r7)
+    check("7z 内容原样",
+          (o7 / "包内" / "甲.txt").read_text(encoding="utf-8") == "甲内容"
+          and (o7 / "包内" / "sub" / "乙.txt").read_text(encoding="utf-8") == "乙内容")
+    check("7z 回执报条数", "2 个文件" in r7, r7)
+
+    # 同名：默认跳过，overwrite 才覆盖
+    r7b = call("zip_extract", {"path": "demo.7z", "dest": "seven-out"})
+    check("7z 同名默认跳过", "跳过" in r7b, r7b)
+    r7c = call("zip_extract", {"path": "demo.7z", "dest": "seven-out", "overwrite": True})
+    check("7z overwrite 覆盖", "跳过" not in r7c, r7c)
+
+    # 越界条目：7z 里塞 ../，一个都不许写出去
+    evil7 = work / "evil.7z"
+    with py7zr.SevenZipFile(str(evil7), "w") as z:
+        z.write(str(seven / "甲.txt"), "ok.txt")
+        z.write(str(seven / "甲.txt"), "../逃.txt")
+    r7e = call("zip_extract", {"path": "evil.7z", "dest": "safe7"})
+    check("7z 正常条目照解", (work / "safe7" / "ok.txt").is_file(), r7e)
+    check("7z 越界没写出去", not (work / "逃.txt").exists(), r7e)
+    check("7z 回执报挡下", "可疑条目" in r7e or "越界" in r7e, r7e)
+
+    # 损坏 / 不是 7z 的假头
+    (work / "bad.7z").write_bytes(b"7z\xbc\xaf\x27\x1c-not-real")
+    r7d = call("zip_extract", {"path": "bad.7z"})
+    check("损坏 7z 人话回执", "打不开" in r7d or "损坏" in r7d, r7d)
+
+    # ---- 11c. rar 无开源后端 ----
+    print("11c. rar")
     (work / "x.rar").write_bytes(b"Rar!\x1a\x07")
     r11c = call("zip_extract", {"path": "x.rar"})
     check("rar 说明无开源后端", "rar" in r11c and "7-Zip" in r11c, r11c)

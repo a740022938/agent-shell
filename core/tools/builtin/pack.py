@@ -245,27 +245,78 @@ def _extract_zip(z: Path, d: Path, overwrite: bool, limit: int) -> str:
     return msg
 
 
-def _extract_7z(z: Path, d: Path, limit: int) -> str:
-    """解 7z：py7zr 是开源纯 Python 库；没装就回执，不擅自下载外部工具。"""
+def _extract_7z(z: Path, d: Path, overwrite: bool, limit: int) -> str:
+    """解 7z：py7zr 是开源纯 Python 库（不碰闭源 7-Zip）；没装就回执，不擅自下载外部工具。
+
+    统计口径跟 zip 那条对齐：逐条判断越界 / 超大 / 同名跳过 / 超上限，只把放行的
+    条目按名单提取，越界条目根本不进提取名单，写不出去。
+    """
     try:
         import py7zr
     except ImportError:
         return ("解不了 7z：本机缺开源库 py7zr。这是纯 Python 包（不碰闭源 7-Zip），"
                 "可先确认是否安装：pip install py7zr；装好后再来解。")
     ceiling = max(1, int(limit))
-    with py7zr.SevenZipFile(str(z), "r") as zf:
-        entries = zf.list()
-        names = [e.filename for e in entries if not e.is_directory]
-        bad = [n for n in names if not _safe_name(n)]
-        if bad:
-            return (f"挡下 {len(bad)} 个越界条目（zip-slip 风险），整个包没解："
-                    f"{'、'.join(bad[:5])}")
-        if len(names) > ceiling:
-            return f"包内 {len(names)} 个条目，超出上限 {ceiling}；调大 limit 再解"
-        d.mkdir(parents=True, exist_ok=True)
-        zf.extractall(str(d))
-    got = [p.name for p in d.rglob("*") if p.is_file()]
-    return f"已解压到 {d}：{len(got)} 个文件" + (f"（前几个：{'、'.join(got[:5])}）" if got else "")
+    wrote = skip = evil = big = fail = 0
+    total = 0
+    names, refused = [], []
+    try:
+        with py7zr.SevenZipFile(str(z), "r") as zf:
+            entries = [e for e in zf.list() if not e.is_directory]
+            targets = []
+            for e in entries:
+                raw = e.filename
+                if not _safe_name(raw):
+                    evil += 1
+                    if len(refused) < 5:
+                        refused.append(raw)
+                    continue
+                size = getattr(e, "uncompressed", None) or 0
+                if size and size > MAX_ENTRY:
+                    big += 1
+                    continue
+                if wrote + len(targets) >= ceiling:
+                    skip += 1
+                    continue
+                target = d / PurePosixPath(raw.replace("\\", "/"))
+                try:
+                    target.resolve().relative_to(d.resolve())
+                except (ValueError, OSError):
+                    evil += 1
+                    if len(refused) < 5:
+                        refused.append(raw)
+                    continue
+                if target.exists() and not overwrite:
+                    skip += 1
+                    continue
+                targets.append(raw)
+                if len(names) < 5:
+                    names.append(raw)
+            if targets:
+                d.mkdir(parents=True, exist_ok=True)
+                zf.extract(path=str(d), targets=targets)
+                wrote = len(targets)
+                total = sum((getattr(e, "uncompressed", None) or 0)
+                             for e in entries if e.filename in targets)
+    except Exception as e:                        # noqa: BLE001  包损坏 / 加密 / 库异常
+        return f"打不开这个 7z：{type(e).__name__}: {e}（包损坏、加密，或不是 7z）"
+
+    if not wrote and not skip:
+        return (f"包是空的，或条目全被挡了（越界 {evil} 个、超大 {big} 个）。"
+                f"{('可疑条目：' + '、'.join(refused)) if refused else ''}").strip()
+
+    msg = f"已解压到 {d}：{wrote} 个文件（{size_text(total)}）"
+    if names:
+        msg += f"\n解开的前几个：{'、'.join(names)}" + ("…" if wrote > 5 else "")
+    if skip:
+        msg += f"\n跳过 {skip} 个（同名已存在或超出 {ceiling} 个上限；overwrite=true 可覆盖）"
+    if evil:
+        msg += f"\n挡下 {evil} 个可疑条目（越界路径，没写盘）：{'、'.join(refused)}"
+    if big:
+        msg += f"\n跳过 {big} 个超大条目（单个超 {size_text(MAX_ENTRY)}）"
+    if fail:
+        msg += f"\n写入失败 {fail} 个（文件被占用或无权限）"
+    return msg
 
 
 @tool(
@@ -305,7 +356,7 @@ def zip_extract(path: str, dest: str = "", overwrite: bool = False,
             return f"{z} 不是 zip（或文件坏了）。"
         return _extract_zip(z, d, overwrite, limit)
     if suffix == ".7z":
-        return _extract_7z(z, d, limit)
+        return _extract_7z(z, d, overwrite, limit)
     if suffix == ".rar":
         return ("解不了 rar：rar 格式没有开源纯 Python 后端，本机也没装 7-Zip / UnRAR。"
                 "这属于闭源免费工具，要不要下载安装请先确认；装好后再来解。")
