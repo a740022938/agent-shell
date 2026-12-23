@@ -92,6 +92,9 @@ def main():
     ok(tts.rate_level() == "fast", "快档可回读")
     tts.set_rate_level("bogus")
     ok(tts.rate_level() == "normal", "非法档位回落正常")
+    # Qt rate 范围 -1~1，0.0 为正常；正常档必须锚 0.0，慢负快正，不能再锚到 0.5 一类偏快值
+    ok(tts._QT_RATE["normal"] == 0.0, "正常档对齐 Qt 0.0 语速")
+    ok(tts._QT_RATE["slow"] < 0.0 < tts._QT_RATE["fast"], "慢档为负、快档为正")
     tts.set_rate_level("normal")
 
     print(f"\n朗读测试 {PASS + FAIL}/{PASS + FAIL}，通过 {PASS}，失败 {FAIL}")

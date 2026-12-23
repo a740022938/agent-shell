@@ -20,9 +20,9 @@ _speaker = None
 _fail = ""
 _done_cb = None
 
-# 三档语速：键是统一档位，值是 Qt QTextToSpeech 的 rate（0.5 为正常，越小越慢）
+# 三档语速：键是统一档位，值是 Qt QTextToSpeech 的 rate（范围 -1~1，0.0 为正常语速，负慢正快）
 RATE_LEVELS = ("slow", "normal", "fast")
-_QT_RATE = {"slow": 0.35, "normal": 0.5, "fast": 0.65}
+_QT_RATE = {"slow": -0.3, "normal": 0.0, "fast": 0.3}
 _rate_level = "normal"
 
 # 打断钩子：开始念新一段之前，由界面层挂上来清掉上一行按钮的高亮
