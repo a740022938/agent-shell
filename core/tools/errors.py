@@ -57,7 +57,7 @@ _TEXT_RULES = [
         "502", "503", "504", "connection refused", "连接被拒绝", "无法连接",
         "connection error", "connectionreset", "connectionaborted",
         "name or service not known", "dns", "socket timeout", "urlerror",
-        "connectionclosed", "remote end closed",
+        "connectionclosed", "remote end closed", "broken pipe", "管道断开",
     )),
     (PARAM, (
         "缺少必填参数", "类型应为", "取值须是", "参数校验未通过", "未知工具",
@@ -91,13 +91,27 @@ def _by_type(exc) -> str | None:
         return PERMISSION
     if isinstance(exc, FileNotFoundError) or isinstance(exc, NotADirectoryError):
         return NOT_FOUND
+    # IsADirectoryError 是 OSError 子类：把目录当文件访问，对象口径不符，先确认目标。
+    # 必须排在下面的 OSError errno 分支之前，否则会被兜底成 None。
+    if isinstance(exc, IsADirectoryError):
+        return NOT_FOUND
     if isinstance(exc, TimeoutError):
         return TIMEOUT
     # subprocess.TimeoutExpired 不是 TimeoutError 的子类，单独认
     if exc.__class__.__name__ == "TimeoutExpired":
         return TIMEOUT
+    # subprocess.CalledProcessError：命令自身退出码非 0，属程序/命令错，不重试。
+    # 按类名判，对齐 TimeoutExpired 写法，不引入 subprocess 硬依赖。
+    if exc.__class__.__name__ == "CalledProcessError":
+        return RUNTIME
     if isinstance(exc, (ConnectionError, socket.gaierror, socket.timeout)):
+        # BrokenPipeError 是 ConnectionError 子类：管道/连接被断开，偏瞬时抖动，
+        # 按 network 口径可短退避重试，与现有网络错一致。
         return NETWORK
+    # FileExistsError：目标已存在 / 写冲突，非瞬时，不重试。
+    # 同样是 OSError 子类，排在 errno 分支之前显式归类。
+    if isinstance(exc, FileExistsError):
+        return RUNTIME
     # OSError 按 errno 细分：EPERM/EACCES 归权限，ENOENT 归找不到
     if isinstance(exc, OSError):
         if exc.errno in (errno.EPERM, errno.EACCES):

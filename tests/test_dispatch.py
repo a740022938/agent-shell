@@ -7,6 +7,7 @@ REGISTRY，走 registry.call。判定只看结构化结果 {ok, kind, cached} �
 跑法：venv\\Scripts\\python.exe tests\\test_dispatch.py
 """
 import os
+import subprocess
 import sys
 import tempfile
 import time
@@ -53,6 +54,21 @@ chk("FileNotFoundError 归找不到",
 chk("TimeoutError 归超时", errors.classify(TimeoutError("等满"))[0] == errors.TIMEOUT)
 chk("ConnectionError 归网络", errors.classify(ConnectionError("连不上"))[0] == errors.NETWORK)
 chk("RuntimeError 归程序错", errors.classify(RuntimeError("崩了"))[0] == errors.RUNTIME)
+
+# 补齐常见异常类型的显式归类（P1-1）
+chk("CalledProcessError 归程序错",
+    errors.classify(subprocess.CalledProcessError(1, ["x"]))[0] == errors.RUNTIME)
+chk("FileExistsError 归程序错",
+    errors.classify(FileExistsError("已存在"))[0] == errors.RUNTIME)
+chk("IsADirectoryError 归找不到",
+    errors.classify(IsADirectoryError("是目录"))[0] == errors.NOT_FOUND)
+chk("BrokenPipeError 归网络",
+    errors.classify(BrokenPipeError("管道断了"))[0] == errors.NETWORK)
+# 可重试口径：命令错/已存在/目录不符不重试；管道断按网络可重试
+chk("新归类不可重试口径",
+    not errors.is_retryable(errors.RUNTIME)
+    and not errors.is_retryable(errors.NOT_FOUND)
+    and errors.is_retryable(errors.NETWORK))
 
 print("— 错误文本兜底归类 —")
 chk("文本『路径越界』归权限", errors.classify(None, "路径越界，不在工作目录内")[0] == errors.PERMISSION)
