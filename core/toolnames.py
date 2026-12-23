@@ -25,6 +25,7 @@ ZH = {
     "edit_file": "改片段",
     "doc_write": "写文档",
     "doc_patch": "改文档",
+    "pdf_patch": "改 PDF",
     "zip_pack": "打包",
     "zip_extract": "解压",
     "media_probe": "媒体信息",
@@ -94,6 +95,7 @@ ZH = {
     # ---- 本地出图（core/tools/builtin/imagegen.py）----
     "image_generate": "文生图",
     "image_edit": "图生图改",
+    "image_ops": "图片处理",
     # ---- 浏览器（mcp/browser_server.py）----
     "browser:open": "打开网址",
     "browser:read": "读正文",

@@ -1449,6 +1449,8 @@ class Agent:
         "restore_file": "path",
         "download_file": "save_to",
         "convert_media": "out",
+        "pdf_patch": ("out", "path"),
+        "image_ops": ("out", "path"),
     }
 
     def _emit_artifact(self, name: str, args: dict) -> None:
@@ -1464,7 +1466,11 @@ class Agent:
         key = self.ARTIFACT_ARGS.get(name)
         if not key:
             return
-        raw = str((args or {}).get(key) or "").strip()
+        raw = ""
+        for k in (key if isinstance(key, tuple) else (key,)):
+            raw = str((args or {}).get(k) or "").strip()
+            if raw:
+                break
         if not raw:
             return
         try:

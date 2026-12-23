@@ -174,45 +174,16 @@ def zip_pack(path: str, items, root: str = "", overwrite: bool = True) -> str:
     return msg
 
 
-@tool(
-    "zip_extract",
-    "把 zip 解开到一个目录（不给 dest 就在旁边建一个同名文件夹）。"
-    "条目会先查越界：绝对路径、`..`、带盘符、空字节的一律跳过不写（zip-slip 防护）。"
-    "同名文件默认跳过、不覆盖；`overwrite=true` 才覆盖。"
-    "回执里报解出几个、跳过几个、有没有可疑条目。",
-    {
-        "type": "object",
-        "properties": {
-            "path": {"type": "string", "description": "zip 文件路径"},
-            "dest": {"type": "string",
-                     "description": "解到哪个目录；默认在 zip 旁边建同名文件夹"},
-            "overwrite": {"type": "boolean",
-                          "description": "同名文件是否覆盖，默认 false（跳过）"},
-            "limit": {"type": "integer",
-                      "description": "最多解出多少个文件，默认 2000（防塞进来一个十万条目的包）"},
-        },
-        "required": ["path"],
-    },
-    group="fs",
-    mode="write",
-)
-def zip_extract(path: str, dest: str = "", overwrite: bool = False,
-                limit: int = 2000) -> str:
-    z = resolve(path)
-    if not z.is_file():
-        return f"zip 不存在：{z}"
-    if not zipfile.is_zipfile(z):
-        return f"{z} 不是 zip（或文件坏了）。rar / 7z 得先用别的工具解。"
-
+def _dest_dir(z: Path, dest: str) -> Path:
     if dest.strip():
-        d = resolve(dest)
-    else:
-        d = z.with_suffix("")
-        if d == z or not d.name:
-            d = z.with_name(z.name + "-解压")
-    if d.exists() and d.is_file():
-        return f"目标位置 {d} 是个文件，不能当目录解"
+        return resolve(dest)
+    d = z.with_suffix("")
+    if d == z or not d.name:
+        d = z.with_name(z.name + "-解压")
+    return d
 
+
+def _extract_zip(z: Path, d: Path, overwrite: bool, limit: int) -> str:
     wrote = skip = evil = big = fail = 0
     total = 0
     names, refused = [], []
@@ -272,3 +243,70 @@ def zip_extract(path: str, dest: str = "", overwrite: bool = False,
     if fail:
         msg += f"\n写入失败 {fail} 个（文件被占用或无权限）"
     return msg
+
+
+def _extract_7z(z: Path, d: Path, limit: int) -> str:
+    """解 7z：py7zr 是开源纯 Python 库；没装就回执，不擅自下载外部工具。"""
+    try:
+        import py7zr
+    except ImportError:
+        return ("解不了 7z：本机缺开源库 py7zr。这是纯 Python 包（不碰闭源 7-Zip），"
+                "可先确认是否安装：pip install py7zr；装好后再来解。")
+    ceiling = max(1, int(limit))
+    with py7zr.SevenZipFile(str(z), "r") as zf:
+        entries = zf.list()
+        names = [e.filename for e in entries if not e.is_directory]
+        bad = [n for n in names if not _safe_name(n)]
+        if bad:
+            return (f"挡下 {len(bad)} 个越界条目（zip-slip 风险），整个包没解："
+                    f"{'、'.join(bad[:5])}")
+        if len(names) > ceiling:
+            return f"包内 {len(names)} 个条目，超出上限 {ceiling}；调大 limit 再解"
+        d.mkdir(parents=True, exist_ok=True)
+        zf.extractall(str(d))
+    got = [p.name for p in d.rglob("*") if p.is_file()]
+    return f"已解压到 {d}：{len(got)} 个文件" + (f"（前几个：{'、'.join(got[:5])}）" if got else "")
+
+
+@tool(
+    "zip_extract",
+    "把压缩包解开到一个目录（不给 dest 就在旁边建同名文件夹）。认 zip / 7z；"
+    "rar 没有开源纯 Python 后端，需另装 7-Zip / UnRAR。"
+    "条目先查越界：绝对路径、`..`、带盘符、空字节一律跳过不写（zip-slip 防护）。"
+    "同名默认跳过、不覆盖；`overwrite=true` 才覆盖。回执报解出几个、跳过几个、可疑条目。",
+    {
+        "type": "object",
+        "properties": {
+            "path": {"type": "string", "description": "压缩包路径：.zip 或 .7z"},
+            "dest": {"type": "string",
+                     "description": "解到哪个目录；默认在包旁边建同名文件夹"},
+            "overwrite": {"type": "boolean",
+                          "description": "同名文件是否覆盖，默认 false（跳过）"},
+            "limit": {"type": "integer",
+                      "description": "最多解出多少个文件，默认 2000"},
+        },
+        "required": ["path"],
+    },
+    group="fs",
+    mode="write",
+)
+def zip_extract(path: str, dest: str = "", overwrite: bool = False,
+                limit: int = 2000) -> str:
+    z = resolve(path)
+    if not z.is_file():
+        return f"压缩包不存在：{z}"
+    d = _dest_dir(z, dest)
+    if d.exists() and d.is_file():
+        return f"目标位置 {d} 是个文件，不能当目录解"
+
+    suffix = z.suffix.lower()
+    if suffix == ".zip":
+        if not zipfile.is_zipfile(z):
+            return f"{z} 不是 zip（或文件坏了）。"
+        return _extract_zip(z, d, overwrite, limit)
+    if suffix == ".7z":
+        return _extract_7z(z, d, limit)
+    if suffix == ".rar":
+        return ("解不了 rar：rar 格式没有开源纯 Python 后端，本机也没装 7-Zip / UnRAR。"
+                "这属于闭源免费工具，要不要下载安装请先确认；装好后再来解。")
+    return f"{z.suffix} 不是支持的压缩格式（认 .zip / .7z）。"

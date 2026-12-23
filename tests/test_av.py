@@ -206,7 +206,7 @@ def main():
     # ---- 4. 边界与登记 ----
     print("4. 边界")
     check("ffmpeg 找得到（找不到会明说）", media.missing() == "", media.missing())
-    check("工具数是 70", len(registry.REGISTRY) == 70, len(registry.REGISTRY))
+    check("工具数是 72", len(registry.REGISTRY) == 72, len(registry.REGISTRY))
     from core.toolnames import ZH
     check("三个工具都有中文名",
           all(ZH.get(k) for k in ("media_probe", "video_frames", "audio_text")),

@@ -141,10 +141,19 @@ def main():
     check("只解到上限为止", len(got) == 2, got)
     check("回执说跳过了", "跳过" in r10, r10)
 
-    # ---- 11. 不是 zip ----
-    print("11. 不是 zip")
+    # ---- 11. 不支持的格式 ----
+    print("11. 不支持的格式")
     r11 = call("zip_extract", {"path": "a.txt"})
-    check("老实说不是 zip", "不是 zip" in r11, r11)
+    check("老实说格式不认", "支持的压缩格式" in r11, r11)
+
+    # ---- 11b. 7z 缺库 / rar 无后端 ----
+    print("11b. 7z / rar")
+    (work / "x.7z").write_bytes(b"7z\xbc\xaf\x27\x1c")
+    r11b = call("zip_extract", {"path": "x.7z"})
+    check("7z 缺 py7zr 回执", "py7zr" in r11b, r11b)
+    (work / "x.rar").write_bytes(b"Rar!\x1a\x07")
+    r11c = call("zip_extract", {"path": "x.rar"})
+    check("rar 说明无开源后端", "rar" in r11c and "7-Zip" in r11c, r11c)
 
     # ---- 12. 两个内部函数的暗门 ----
     print("12. 名称与编码")

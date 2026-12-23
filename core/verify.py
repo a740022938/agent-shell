@@ -19,7 +19,7 @@ RETRY = 2
 # 只核这几类"落了盘、且参数里能推出预期结果"的工具。
 # 别的工具（run_shell / run_python / fs_batch / zip_extract）效果不透明，一律记为"没核"。
 VERIFIABLE = ("write_file", "restore_file", "edit_file", "doc_write", "doc_patch", "zip_pack",
-              "convert_media")
+              "convert_media", "pdf_patch", "image_ops")
 
 # 改跨会话记忆的这几个：也落盘（data/memory.md），但不是"写一段我指定的内容"，
 # 得换一种核法——remember/forget 的参数里就带着那句话，直接去文件里找它还在不在。
@@ -121,6 +121,14 @@ def note(artifacts: list, name: str, args: dict) -> None:
         # 这里不去猜——拿源文件当产物核出一个 ✓，比说「没核」糟得多。
         if args.get("out"):
             artifacts.append({"tool": name, "path": args["out"]})
+        else:
+            artifacts.append({"tool": name, "path": "", "opaque": True})
+        return
+    if name in ("pdf_patch", "image_ops"):
+        # 产物在 out（另存）或原 path（覆盖改）；取得到就核，取不到算没核。
+        target = args.get("out") or args.get("path")
+        if target:
+            artifacts.append({"tool": name, "path": target})
         else:
             artifacts.append({"tool": name, "path": "", "opaque": True})
         return
@@ -322,7 +330,7 @@ def check(artifacts: list, work_dir: str, answer: str = "", ask: str = "") -> di
             msg = f"{f.name} 是 0 字节（恢复了但内容空）"
             lines.append("✗ " + msg)
             bad.append(msg)
-        elif a.get("tool") in ("doc_write", "doc_patch", "zip_pack"):
+        elif a.get("tool") in ("doc_write", "doc_patch", "zip_pack", "pdf_patch", "image_ops"):
             # 这几类产物是二进制（docx/xlsx/pdf/zip），读首行只会读出乱码——报规模就够了
             lines.append(f"✓ {f.name} 在（{size} 字节）")
         else:
