@@ -179,6 +179,9 @@ class MainWindow(CommonMixin, NoteMixin, ProbesMixin, TrayMixin, StatusMixin,
 
     def apply_config(self, cfg: dict, reload_tools: bool = False) -> None:
         self.cfg = cfg
+        from ui.widgets import tts as _tts
+        _voice = cfg.get("voice") or {}
+        _tts.set_rate_level(_voice.get("rate", "normal"))
         app = QApplication.instance()
         if app:
             theme.apply(app)

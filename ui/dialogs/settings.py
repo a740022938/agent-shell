@@ -225,6 +225,14 @@ class SettingsDialog(QDialog):
         self.notify_sound.setChecked(bool(notify.get("sound", True)))
         self.notify_sound.setToolTip("跑完 / 失败 / 盯出结论时响一声；不想被叮就关掉")
 
+        self.speak_rate = QComboBox()
+        for key, label in (("slow", "慢"), ("normal", "正常"), ("fast", "快")):
+            self.speak_rate.addItem(label, key)
+        _voice = self.cfg.get("voice") or {}
+        self.speak_rate.setCurrentIndex(
+            max(0, self.speak_rate.findData(_voice.get("rate", "normal"))))
+        self.speak_rate.setToolTip("朗读回复时的语速；只影响桌面端朗读，不影响配音合成")
+
         ctx = self.cfg.get("context") or {}
         self.ctx_max = QSpinBox()
         self.ctx_max.setRange(8, 512)
@@ -277,6 +285,7 @@ class SettingsDialog(QDialog):
         form.addRow("", self.shell)
         form.addRow("托盘气泡", self.notify_tray)
         form.addRow("提示音", self.notify_sound)
+        form.addRow("朗读语速", self.speak_rate)
 
         # --- 模型页专属的动作：接管 / 探测 / 测试，留在这一页里 ---
         #     放页签外面会在「工具」页也杵着，跟那一页毫无关系
@@ -798,6 +807,7 @@ class SettingsDialog(QDialog):
             "enable_shell": self.shell.isChecked(),
             "notify": {"tray": self.notify_tray.isChecked(),
                        "sound": self.notify_sound.isChecked()},
+            "voice": {"rate": self.speak_rate.currentData()},
             "memory": config.set_memory_mode(
                 self.cfg, self.mem_mode.currentData(),
                 name=self.combo.currentData()),

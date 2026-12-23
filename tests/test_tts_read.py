@@ -38,12 +38,14 @@ def main():
     app = QApplication.instance() or QApplication([])
 
     print("— 手机端：PAGE 朗读接线 —")
-    for anchor in ("speechSynthesis", "selSpeak", "selVoice", "Speaker", "attachSpeak",
-                   "mdToPlain", "autoRead", "自动朗读新回复", "voiceName",
-                   "fillVoiceOptions", "_cantonese", "普通话优先"):
+    for anchor in ("speechSynthesis", "selSpeak", "selVoice", "selRate", "Speaker",
+                   "attachSpeak", "mdToPlain", "autoRead", "自动朗读新回复", "voiceName",
+                   "voiceRate", "fillVoiceOptions", "_cantonese", "普通话优先"):
         ok(anchor in PAGE, f"PAGE 含 {anchor}")
     ok('localStorage.getItem("autoRead")' in PAGE, "自动朗读偏好存 localStorage")
     ok('localStorage.getItem("voiceName")' in PAGE, "语音选择偏好存 localStorage")
+    ok('localStorage.getItem("voiceRate")' in PAGE, "语速偏好存 localStorage")
+    ok("u.rate = this._webRate" in PAGE, "朗读语速取档位映射")
     ok("attachSpeak(msgEl, currentBubble)" in PAGE, "done 后给实时气泡挂喇叭")
     ok("attachSpeak(b, bub)" in PAGE, "历史助手气泡也挂喇叭")
     ok("Speaker.stop()" in PAGE, "发送/新会话/切会话时打断朗读")
@@ -71,6 +73,14 @@ def main():
     chat._deselect_speak()                       # 清高亮，不该炸
     tts.stop()                                   # 离线打断，不该炸
     ok(isinstance(tts.is_speaking(), bool), "is_speaking 返回布尔")
+
+    tts.set_rate_level("slow")
+    ok(tts.rate_level() == "slow", "慢档可回读")
+    tts.set_rate_level("fast")
+    ok(tts.rate_level() == "fast", "快档可回读")
+    tts.set_rate_level("bogus")
+    ok(tts.rate_level() == "normal", "非法档位回落正常")
+    tts.set_rate_level("normal")
 
     print(f"\n朗读测试 {PASS + FAIL}/{PASS + FAIL}，通过 {PASS}，失败 {FAIL}")
     return 0 if FAIL == 0 else 1

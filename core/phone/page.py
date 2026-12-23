@@ -172,6 +172,13 @@ PAGE = r"""<!DOCTYPE html>
         <option value="auto">自动（普通话优先）</option>
       </select>
     </label>
+    <label>语速
+      <select id="selRate">
+        <option value="slow">慢</option>
+        <option value="normal">正常</option>
+        <option value="fast">快</option>
+      </select>
+    </label>
     <div class="meta" id="setMeta"></div>
     <div class="note-err" id="setErr"></div>
     <div class="row">
@@ -219,6 +226,7 @@ const inTimeout = document.getElementById("inTimeout");
 const selThink = document.getElementById("selThink");
 const selSpeak = document.getElementById("selSpeak");
 const selVoice = document.getElementById("selVoice");
+const selRate = document.getElementById("selRate");
 const setMeta = document.getElementById("setMeta");
 const setErr = document.getElementById("setErr");
 const btnSave = document.getElementById("btnSave");
@@ -313,6 +321,8 @@ const Speaker = {
   ok: !!window.speechSynthesis,
   voice: null,
   voiceName: localStorage.getItem("voiceName") || "",
+  rate: localStorage.getItem("voiceRate") || "normal",
+  _webRate: {slow: 0.75, normal: 1.0, fast: 1.3},
   _norm(v) { return (v.locale || v.lang || v.name || "").replace(/_/g, "-").toLowerCase(); },
   _cantonese(v) {
     const l = this._norm(v);
@@ -346,7 +356,7 @@ const Speaker = {
     const u = new SpeechSynthesisUtterance(text);
     if (this.voice) { u.voice = this.voice; u.lang = this.voice.lang; }
     else u.lang = "zh-CN";
-    u.rate = 1.0;
+    u.rate = this._webRate[this.rate] || 1.0;
     u.onend = () => onEnd && onEnd();
     u.onerror = () => onEnd && onEnd();
     speechSynthesis.speak(u);
@@ -378,6 +388,12 @@ selVoice.onchange = () => {
   Speaker.voiceName = selVoice.value === "auto" ? "" : selVoice.value;
   localStorage.setItem("voiceName", Speaker.voiceName);
   Speaker._pick();
+  Speaker.stop();
+};
+selRate.value = Speaker.rate;
+selRate.onchange = () => {
+  Speaker.rate = selRate.value in Speaker._webRate ? selRate.value : "normal";
+  localStorage.setItem("voiceRate", Speaker.rate);
   Speaker.stop();
 };
 

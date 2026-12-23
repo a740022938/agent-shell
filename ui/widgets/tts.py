@@ -20,9 +20,30 @@ _speaker = None
 _fail = ""
 _done_cb = None
 
+# 三档语速：键是统一档位，值是 Qt QTextToSpeech 的 rate（0.5 为正常，越小越慢）
+RATE_LEVELS = ("slow", "normal", "fast")
+_QT_RATE = {"slow": 0.35, "normal": 0.5, "fast": 0.65}
+_rate_level = "normal"
+
 # 打断钩子：开始念新一段之前，由界面层挂上来清掉上一行按钮的高亮
 # （tts 模块不知道有哪些按钮，跟音频卡的 _HUSH_HOOK 一个思路）
 _INTERRUPT = [None]
+
+
+def set_rate_level(level: str) -> None:
+    """设朗读语速档位（slow/normal/fast）；引擎已起来就立刻套用。"""
+    global _rate_level
+    _rate_level = level if level in _QT_RATE else "normal"
+    sp = _speaker
+    if sp is not None:
+        try:
+            sp.setRate(_QT_RATE[_rate_level])
+        except Exception:          # noqa: BLE001
+            pass
+
+
+def rate_level() -> str:
+    return _rate_level
 
 
 def set_interrupt_hook(fn) -> None:
@@ -54,6 +75,7 @@ def _ensure():
                          if v.locale().name().lower().startswith("zh") and not _cantonese(v)), None)
         if zh:
             sp.setVoice(zh)
+        sp.setRate(_QT_RATE[_rate_level])
         sp.stateChanged.connect(_on_state)
         _speaker = sp
     except Exception as e:          # noqa: BLE001
@@ -87,6 +109,7 @@ def speak(text: str, done=None) -> bool:
     if _INTERRUPT[0] is not None:
         _INTERRUPT[0]()             # 先让界面层撤掉上一行的「朗读中」高亮
     sp.stop()                       # 打断上一段，避免两句叠在一起
+    sp.setRate(_QT_RATE[_rate_level])
     _done_cb = done
     sp.say(plain)
     return True
