@@ -125,6 +125,9 @@ res = [e for e in got if e["type"] == events.TOOL_RESULT]
 chk("事件里的输出也干净", all("[[attach:" not in (e.get("output") or "") for e in res))
 chk("工具确实调了两个", [e["name"] for e in res] == ["fake_shot", "fake_ping"],
     [e["name"] for e in res])
+img_ev = [e for e in got if e["type"] == events.IMAGE]
+chk("回传图推给界面（能看图档）", len(img_ev) == 1 and img_ev[0]["images"] == [AID],
+    str(img_ev))
 
 VISION = False
 print("— 不看图的模型 —")
@@ -134,6 +137,9 @@ chk("全程没有图", all(imgs_of(r) == [] for r in reqs), [imgs_of(r) for r in
 flat = json.dumps(reqs[1], ensure_ascii=False)
 chk("告诉模型有几张图没看", "不能看图" in flat and "1 张图" in flat, flat[-300:])
 chk("标记照样剥掉", "[[attach:" not in flat)
+img_ev0 = [e for e in got if e["type"] == events.IMAGE]
+chk("回传图照样推给界面（不能看图档）",
+    len(img_ev0) == 1 and img_ev0[0]["images"] == [AID], str(img_ev0))
 
 print(f"\n截图回灌测试 {OK}/{OK + BAD}"
       + ("" if not BAD else "：有失败"))

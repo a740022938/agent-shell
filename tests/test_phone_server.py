@@ -169,6 +169,18 @@ def main():
     check("artifact 换成 file token 且不下发绝对路径",
           bool(rw) and "file" in rw and "path" not in rw, str(rw))
 
+    # 回传图（附件库）：IMAGE 事件换 token，文件可回传
+    img_ev = {"type": "image", "images": [att_id]}
+    rw = ps._rewrite(img_ev)
+    check("image 事件附件 id 换成 token",
+          bool(rw) and len(rw.get("images") or []) == 1
+          and rw["images"][0] != att_id, str(rw))
+    if rw:
+        r = _get(base, f"/file/{rw['images'][0]}", token)
+        check("回传图文件回传 200 且字节一致",
+              r.status == 200 and r.read() == png, str(r.status))
+    check("不认的附件 id 被拒", ps._register_att("ffffffffffffffff") is None)
+
     # SSE：订阅后事件回流
     print("3. SSE 事件回流")
     es = _get(base, "/events", token)

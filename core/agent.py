@@ -1338,7 +1338,8 @@ class Agent:
         if tail_tip:
             out = f"{out}{tail_tip}"
 
-        imgs = ATTACH_RE.findall(out or "")
+        raw_imgs = ATTACH_RE.findall(out or "")
+        imgs = raw_imgs
         if imgs:
             out = ATTACH_RE.sub("", out).strip()
             if not self.can_see:                 # 塞给睁眼瞎的模型只烧 token
@@ -1351,6 +1352,9 @@ class Agent:
         self.emit({"type": events.TOOL_RESULT, "name": name, "call_id": call["id"],
                    "ok": ok, "output": out, "elapsed": elapsed, "args": args,
                    "kind": kind})
+        if raw_imgs:
+            # 回传图推给界面（出图/截图/抽帧）；不管模型看不看图，人在界面都要见着。
+            self.emit({"type": events.IMAGE, "images": list(raw_imgs)})
         self._ui_tool(name, args, ok, elapsed)
         self._trace_tool(name, ok, kind, out)
         return out, imgs

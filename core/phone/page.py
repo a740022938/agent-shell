@@ -66,6 +66,8 @@ PAGE = """<!DOCTYPE html>
   .artifact audio, .artifact video { width: 100%; margin-top: 6px; border-radius: 10px; }
   .artifact .art-meta { font-size: 12px; color: var(--sub); }
   .artifact a.art-dl { display: inline-block; margin-top: 6px; color: var(--me); font-size: 13px; }
+  .images { display: flex; flex-wrap: wrap; gap: 8px; }
+  .images .img-cell img { width: 96px; height: 96px; object-fit: cover; border-radius: 10px; display: block; }
   .thumbs { display: flex; gap: 8px; flex-wrap: wrap; padding: 6px 2px; }
   .thumbs .thumb { position: relative; width: 64px; height: 64px; }
   .thumbs .thumb img { width: 64px; height: 64px; object-fit: cover; border-radius: 10px; display: block; }
@@ -168,6 +170,15 @@ function makeReason() {
 function fileUrl(tok) {
   if (!tok) return "";
   return `/file/${encodeURIComponent(tok)}?token=` + encodeURIComponent(TOKEN);
+}
+
+function renderImages(toks) {
+  if (!toks || !toks.length) return;
+  const box = addDiv("images");
+  box.innerHTML = toks.map(t => {
+    const src = fileUrl(t);
+    return `<a class="img-cell" href="${src}" target="_blank"><img src="${src}" alt="" onerror="this.closest('.img-cell').remove()"></a>`;
+  }).join("");
 }
 
 function renderArtifact(ev) {
@@ -290,6 +301,7 @@ function handle(ev) {
     case "approval": renderApproval(ev); break;
     case "grant": renderGrant(ev); break;
     case "artifact": renderArtifact(ev); break;
+    case "image": renderImages(ev.images); break;
     case "note":
       addDiv("note", esc(ev.text || ""));
       break;

@@ -89,17 +89,31 @@ class PhoneServer:
             self._files[tok] = p
         return tok
 
-    def _rewrite(self, ev: dict) -> dict | None:
-        """artifact 事件不下发绝对路径，换成文件 token；打不开的卡直接丢掉。"""
-        if ev.get("type") != events.ARTIFACT:
-            return ev
-        tok = self._register_file(ev.get("path"))
-        if not tok:
+    def _register_att(self, att_id) -> str | None:
+        """附件库的图 id → 文件 token；id 不认或文件不在就返回 None。"""
+        p = attach.path_of(str(att_id or ""))
+        if p is None:
             return None
-        out = dict(ev)
-        out["file"] = tok
-        out.pop("path", None)
-        return out
+        return self._register_file(p)
+
+    def _rewrite(self, ev: dict) -> dict | None:
+        """artifact / image 事件不下发绝对路径，换成文件 token；打不开的丢掉。"""
+        if ev.get("type") == events.ARTIFACT:
+            tok = self._register_file(ev.get("path"))
+            if not tok:
+                return None
+            out = dict(ev)
+            out["file"] = tok
+            out.pop("path", None)
+            return out
+        if ev.get("type") == events.IMAGE:
+            toks = [t for t in (self._register_att(i) for i in ev.get("images") or []) if t]
+            if not toks:
+                return None
+            out = dict(ev)
+            out["images"] = toks
+            return out
+        return ev
 
     # ── 生命周期 ──────────────────────────────────────────────
 
