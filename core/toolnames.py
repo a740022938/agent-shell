@@ -25,6 +25,8 @@ ZH = {
     "edit_file": "改片段",
     "doc_write": "写文档",
     "doc_patch": "改文档",
+    "ppt_write": "生成 PPT",
+    "ppt_patch": "改 PPT",
     "pdf_patch": "改 PDF",
     "zip_pack": "打包",
     "zip_extract": "解压",
@@ -96,6 +98,7 @@ ZH = {
     "image_generate": "文生图",
     "image_edit": "图生图改",
     "image_ops": "图片处理",
+    "chart_make": "出图表",
     # ---- 浏览器（mcp/browser_server.py）----
     "browser:open": "打开网址",
     "browser:read": "读正文",

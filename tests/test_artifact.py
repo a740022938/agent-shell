@@ -86,7 +86,8 @@ def main() -> None:
     ok(events.ARTIFACT == "artifact", f"events.ARTIFACT = {events.ARTIFACT!r}")
     ok(set(Agent.ARTIFACT_ARGS) == {"write_file", "edit_file", "doc_write", "doc_patch",
                                     "zip_pack", "restore_file", "download_file", "convert_media",
-                                    "pdf_patch", "image_ops"},
+                                    "pdf_patch", "image_ops", "chart_make",
+                                    "ppt_write", "ppt_patch"},
        f"认这些落盘工具，实际 {sorted(Agent.ARTIFACT_ARGS)}")
     ok("fs_batch" not in Agent.ARTIFACT_ARGS, "fs_batch 不进（一次几十个，卡片列不下）")
 

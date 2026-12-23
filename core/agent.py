@@ -1451,6 +1451,9 @@ class Agent:
         "convert_media": "out",
         "pdf_patch": ("out", "path"),
         "image_ops": ("out", "path"),
+        "chart_make": "out",
+        "ppt_write": "path",
+        "ppt_patch": "path",
     }
 
     def _emit_artifact(self, name: str, args: dict) -> None:
