@@ -179,6 +179,7 @@ PAGE = r"""<!DOCTYPE html>
         <option value="fast">快</option>
       </select>
     </label>
+    <div id="voiceDiag" class="meta"></div>
     <div class="meta" id="setMeta"></div>
     <div class="note-err" id="setErr"></div>
     <div class="row">
@@ -227,6 +228,7 @@ const selThink = document.getElementById("selThink");
 const selSpeak = document.getElementById("selSpeak");
 const selVoice = document.getElementById("selVoice");
 const selRate = document.getElementById("selRate");
+const voiceDiag = document.getElementById("voiceDiag");
 const setMeta = document.getElementById("setMeta");
 const setErr = document.getElementById("setErr");
 const btnSave = document.getElementById("btnSave");
@@ -379,16 +381,37 @@ function fillVoiceOptions() {
   });
   selVoice.value = Speaker.voiceName || "auto";
 }
+function voiceTag(v) {
+  if (Speaker._cantonese(v)) return "粤";
+  if (Speaker._mandarin(v)) return "普";
+  if (/^zh/i.test(Speaker._norm(v))) return "中";
+  return "?";
+}
+function renderVoiceDiag() {
+  if (!voiceDiag) return;
+  if (!Speaker.ok) { voiceDiag.textContent = "本浏览器不支持语音合成"; return; }
+  const vs = speechSynthesis.getVoices() || [];
+  const cur = Speaker.voice;
+  const lines = [
+    `当前选中：${cur ? `${cur.name}（${cur.locale || cur.lang || "?"}）` : "未选到，将用系统默认音"}`,
+    `本地偏好：${Speaker.voiceName ? Speaker.voiceName : "（自动）"}`,
+    `共 ${vs.length} 个语音：`
+  ];
+  vs.forEach(v => lines.push(`· [${voiceTag(v)}] ${v.name}（${v.locale || v.lang || "?"}）`));
+  voiceDiag.textContent = lines.join("\n");
+}
 if (Speaker.ok) {
   Speaker._pick();
   fillVoiceOptions();
-  speechSynthesis.onvoiceschanged = () => { Speaker._pick(); fillVoiceOptions(); };
+  renderVoiceDiag();
+  speechSynthesis.onvoiceschanged = () => { Speaker._pick(); fillVoiceOptions(); renderVoiceDiag(); };
 }
 selVoice.onchange = () => {
   Speaker.voiceName = selVoice.value === "auto" ? "" : selVoice.value;
   localStorage.setItem("voiceName", Speaker.voiceName);
   Speaker._pick();
   Speaker.stop();
+  renderVoiceDiag();
 };
 selRate.value = Speaker.rate;
 selRate.onchange = () => {

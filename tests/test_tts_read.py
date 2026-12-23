@@ -46,6 +46,8 @@ def main():
     ok('localStorage.getItem("voiceName")' in PAGE, "语音选择偏好存 localStorage")
     ok('localStorage.getItem("voiceRate")' in PAGE, "语速偏好存 localStorage")
     ok("u.rate = this._webRate" in PAGE, "朗读语速取档位映射")
+    ok('id="voiceDiag"' in PAGE, "抽屉里有语音诊断块")
+    ok("renderVoiceDiag" in PAGE, "语音清单与判定被渲染出来")
     ok("attachSpeak(msgEl, currentBubble)" in PAGE, "done 后给实时气泡挂喇叭")
     ok("attachSpeak(b, bub)" in PAGE, "历史助手气泡也挂喇叭")
     ok("Speaker.stop()" in PAGE, "发送/新会话/切会话时打断朗读")
