@@ -97,6 +97,20 @@ def _tail(out: str, lines: int = EVIDENCE_LINES) -> str:
     return "\n".join(parts[-lines:])
 
 
+def _int(value, fallback: int) -> int:
+    """超时取数：取不到 / 转不成整数回落默认；负数收口 ≥0，不把脏值抛穿。"""
+    try:
+        n = int(value)
+    except (TypeError, ValueError):
+        return fallback
+    return n if n >= 0 else 0
+
+
+def _exc_brief(e: Exception) -> str:
+    """异常短摘：只存状态 / 一行短摘，不贴完整堆栈。"""
+    return " ".join(str(e).splitlines())[:160]
+
+
 def _norm_path(raw: str) -> str | None:
     """归一化产物路径到绝对路径串；空 / 越界 / 不可解析时返回 None。
 
@@ -136,12 +150,12 @@ def _check_file(acc: dict) -> tuple[bool, str]:
         return False, "file 判据缺 path"
     try:
         p = registry.resolve(raw)
-    except PermissionError as e:
-        return False, str(e)
-    if not p.exists():
-        return False, f"文件不存在：{p}"
-    if p.is_file() and p.stat().st_size == 0:
-        return False, f"文件为空：{p}"
+        if not p.exists():
+            return False, f"文件不存在：{p}"
+        if p.is_file() and p.stat().st_size == 0:
+            return False, f"文件为空：{p}"
+    except (PermissionError, OSError) as e:
+        return False, f"文件检查异常：{_exc_brief(e)}"
     return True, f"存在且非空：{p}"
 
 
@@ -151,13 +165,18 @@ def _check_command(acc: dict, runner) -> tuple[bool, str, str]:
     if not cmd:
         return False, "", "命令为空"
     cwd = (acc.get("cwd") or "").strip()
-    timeout = int(acc.get("timeout") or 120)
+    timeout = _int(acc.get("timeout"), 120)
     try:
         r = runner(cmd, cwd, timeout)
     except Exception as e:                    # noqa: BLE001
-        return False, "", f"验收命令没跑起来：{e}"
+        return False, "", f"验收命令没跑起来：{_exc_brief(e)}"
 
-    code = int(r.get("code", -1))
+    if not isinstance(r, dict):
+        return False, "", f"执行器返回结构异常：{type(r).__name__}"
+    try:
+        code = int(r.get("code", -1))
+    except (TypeError, ValueError):
+        code = -1
     out = r.get("out", "") or ""
     evidence = f"exit={code}\n{_tail(out)}"
 
@@ -197,13 +216,18 @@ def _check_build_exe(acc: dict, runner) -> tuple[bool, str, str]:
         return True, evidence, ""
 
     cwd = (acc.get("cwd") or "").strip()
-    timeout = int(acc.get("timeout") or 60)
+    timeout = _int(acc.get("timeout"), 60)
     try:
         r = runner(smoke, cwd, timeout)
     except Exception as e:                    # noqa: BLE001
-        return False, evidence, f"冒烟命令没跑起来：{e}"
+        return False, evidence, f"冒烟命令没跑起来：{_exc_brief(e)}"
 
-    code = int(r.get("code", -1))
+    if not isinstance(r, dict):
+        return False, evidence, f"执行器返回结构异常：{type(r).__name__}"
+    try:
+        code = int(r.get("code", -1))
+    except (TypeError, ValueError):
+        code = -1
     out = r.get("out", "") or ""
     evidence += f"\n冒烟 exit={code}\n{_tail(out)}"
     if code != 0:
@@ -225,6 +249,10 @@ def validate(acceptance: list[dict]) -> dict:
     """
     issues: list[dict] = []
     for i, acc in enumerate(acceptance or []):
+        if not isinstance(acc, dict):
+            issues.append({"index": i, "kind": type(acc).__name__,
+                           "msg": "判据条目格式非法，已跳过"})
+            continue
         kind = str(acc.get("kind") or "").strip()
         if kind not in VALID_KINDS:
             issues.append({"index": i, "kind": kind,
@@ -239,12 +267,13 @@ def validate(acceptance: list[dict]) -> dict:
         timeout = acc.get("timeout")
         if timeout is not None:
             try:
-                if float(timeout) <= 0:
+                t = int(timeout)
+                if t <= 0:
                     issues.append({"index": i, "kind": kind,
                                    "msg": f"timeout 必须大于 0：{timeout}"})
             except (TypeError, ValueError):
                 issues.append({"index": i, "kind": kind,
-                                "msg": f"timeout 不是数字：{timeout}"})
+                               "msg": f"timeout 不是数字：{timeout}"})
     return {"valid": not issues, "issues": issues}
 
 
@@ -270,16 +299,34 @@ def evaluate(acceptance: list[dict], runner=None, artifacts=None) -> dict:
         }
 
     for i, acc in enumerate(acceptance):
-        kind = acc.get("kind")
-        note = acc.get("note") or ""
-        if kind == FILE:
-            ok, msg = _check_file(acc)
-            evidence = msg
-            b = "" if ok else msg
-        elif kind == BUILD_EXE:
-            ok, evidence, b = _check_build_exe(acc, runner)
-        else:
-            ok, evidence, b = _check_command(acc, runner)
+        kind = acc.get("kind") if isinstance(acc, dict) else None
+        note = acc.get("note") or "" if isinstance(acc, dict) else ""
+        try:
+            if kind == FILE:
+                ok, msg = _check_file(acc)
+                evidence = msg
+                b = "" if ok else msg
+            elif kind == BUILD_EXE:
+                ok, evidence, b = _check_build_exe(acc, runner)
+            elif kind is None:
+                # 非 dict 条目：跳过可见，不静默吞（P1-2）。
+                ok = False
+                evidence = "验收条目格式非法，已跳过"
+                b = evidence
+            else:
+                ok, evidence, b = _check_command(acc, runner)
+        except Exception as e:                    # noqa: BLE001
+            # 单条判据执行异常：记未过 + 可见证据 + 归类标签，继续后续判据；
+            # 不打断整轮验收、不一路撞到 advance 兜底落 FAILED。
+            brief = _exc_brief(e)
+            cat = classify_fail(kind or "", brief, "")
+            ok = False
+            evidence = f"验收执行异常：{brief}"
+            b = f"【{cat}】{brief}"
+            results.append({"index": i, "kind": kind, "ok": ok,
+                            "evidence": evidence, "bad": b, "note": note})
+            bad.append(f"#{i + 1} [{kind or CAT_OTHER}] {b or note}")
+            continue
 
         # 文件 / exe 类判据挂钩本轮产物：路径不在清单里追加脱钩提示。
         # 只提示、不翻否；命令类判据（exit_code/tests）不挂钩。
