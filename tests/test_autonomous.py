@@ -921,6 +921,33 @@ def main() -> int:
         check("回炉主体引导句保留", "上一轮验收没通过" in msg_rw, msg_rw)
         taskmod.delete(rw["id"])
 
+        # 坏账条目（非 dict）遍历不抛穿：产物收集 / 清理目录 / 回炉消息 / 续跑提示。
+        bad = taskmod.new("坏账遍历", "sbad")
+        bad["state"] = taskmod.RUNNING
+        (tmp / "good_bad.py").write_text("x = 1\n", encoding="utf-8")
+        bad["artifacts"] = [{"path": "good_bad.py", "name": "good_bad.py"}, "字符串", None, 9]
+        bad["evidence"] = [{"index": 0, "kind": "file", "ok": False,
+                            "evidence": "e", "bad": "b"}, "串", None]
+        taskmod.save(bad)
+        fake_bad = FakeAgent()
+        rt_bad = Runtime(fake_bad, emit=lambda e: None, limits=limits, work_dir=str(tmp))
+        rt_bad.load(bad["id"])
+        raised = False
+        try:
+            rt_bad._collect_artifacts()
+            rt_bad._cleanup_tmp()
+            rt_bad._rework_message()
+            rt_bad._resume_hint()
+        except Exception as e:
+            raised = True
+            print("  坏账遍历抛穿：", e)
+        check("坏账产物/证据条目遍历不抛穿", not raised, "")
+        check("坏账产物条目被跳过、正常条目保留",
+              len(rt_bad.task["artifacts"]) == 1
+              and rt_bad.task["artifacts"][0]["path"] == "good_bad.py",
+              rt_bad.task["artifacts"])
+        taskmod.delete(bad["id"])
+
         # 4.7 终态交付摘要汇总落账（5.5）
         print("== 4.7 终态交付摘要 ==")
         rep = taskmod.new("收尾任务", "srep")

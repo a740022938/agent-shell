@@ -369,6 +369,8 @@ class Runtime:
         ev = self.task["evidence"] or []
         lines = ["上一轮验收没通过，请针对以下问题修复，不要改动验收标准："]
         for e in ev:
+            if not isinstance(e, dict):
+                continue
             if not e.get("ok"):
                 cat = critic.classify_fail(e.get("kind"), e.get("bad") or "",
                                            e.get("evidence") or "")
@@ -397,6 +399,8 @@ class Runtime:
         seen: set[str] = set()
         out: list[dict] = []
         for a in (self.task.get("artifacts") or []):
+            if not isinstance(a, dict):
+                continue
             p = a.get("path")
             if not p or p in seen:
                 continue
@@ -422,6 +426,8 @@ class Runtime:
         """
         dirs = {Path(self.work_dir)}
         for a in (self.task or {}).get("artifacts") or []:
+            if not isinstance(a, dict):
+                continue
             p = a.get("path")
             if p:
                 dirs.add(Path(p).parent)
