@@ -47,6 +47,27 @@ chk("不留临时文件", not (journal.DIR / f"{sid}.tmp").exists())
 journal.clear(sid)
 chk("销账之后读不到", journal.load(sid) == {}, journal.load(sid))
 
+print("— 工作面字段：落盘读回 / 老账缺字段兜底 —")
+sid3 = "test-resume-face"
+journal.clear(sid3)
+face = {"cwd": "D:\\work", "blockers": [{"name": "run_shell", "out": "exit 1", "n": 3, "src": "dog"}],
+        "scratch": "先改配置；再跑测试；收尾"}
+rec3 = {"step": 1, "of": 8, "turn": [{"role": "tool", "content": "x"}],
+        "answered": 1, "user_text": "干活", **face}
+journal.save(sid3, rec3)
+fback = journal.load(sid3)
+chk("工作面字段落盘读回",
+    fback.get("cwd") == "D:\\work"
+    and fback["blockers"][0]["name"] == "run_shell"
+    and fback["scratch"] == "先改配置；再跑测试；收尾",
+    fback)
+brief = journal.face_brief(fback)
+chk("工作面短摘要拼出目录/阻塞/结论",
+    "工作目录：D:\\work" in brief and "阻塞：run_shell" in brief
+    and "临时结论：先改配置" in brief, brief)
+chk("老账缺字段兜底不炸", journal.face_brief({}) == "", journal.face_brief({}))
+journal.clear(sid3)
+
 print("— 什么账能接、什么账必须扔 —")
 
 

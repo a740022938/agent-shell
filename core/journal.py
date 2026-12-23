@@ -152,6 +152,30 @@ def open_brief(rec: dict) -> str:
     return f"上一轮跑到{where}" + (f"，落了 {len(arts)} 个文件" if arts else "")
 
 
+def face_brief(rec: dict) -> str:
+    """工作面短摘要：工作目录 / 阻塞问题 / 临时结论各一行（老账缺字段按空兜底）。
+
+    只回短摘要、路径与状态，不塞完整工具输出；恢复时随断点提示进上下文。
+    """
+    lines = []
+    cwd = (rec.get("cwd") or "").strip()
+    if cwd:
+        lines.append(f"工作目录：{cwd}")
+    blockers = rec.get("blockers") or []
+    for b in blockers:
+        if isinstance(b, dict):
+            name = b.get("name") or ""
+            out = (b.get("out") or "").strip().replace("\n", " ")
+            if out:
+                lines.append(f"阻塞：{name} —— {out}")
+            elif name:
+                lines.append(f"阻塞：{name}")
+    scratch = (rec.get("scratch") or "").strip()
+    if scratch:
+        lines.append(f"临时结论：{scratch}")
+    return "；".join(lines)
+
+
 def summary(rec: dict) -> str:
     """给人看的一句话：停在哪、已经干了几步。"""
     step = int(rec.get("step") or 0)

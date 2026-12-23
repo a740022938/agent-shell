@@ -493,6 +493,41 @@ class Agent:
                    "text": f"接着上次的断点 · {journal.summary(rec)}"})
         return rec
 
+    def _face_fields(self) -> dict:
+        """断点账要补的工作面字段：工作目录 / 阻塞问题 / 临时结论。
+
+        只留短摘要、路径与状态，不存完整工具输出；老账缺字段按空兜底。
+        """
+        # 阻塞：硬停那一组（_wall），截断回执，避免长错误现场进账。
+        blockers = []
+        w = getattr(self, "_wall", None) or {}
+        if w.get("name"):
+            blockers.append({
+                "name": w.get("name"),
+                "out": (w.get("out") or "")[:200],
+                "n": w.get("n"),
+                "src": w.get("src"),
+            })
+        # 临时结论：最近计划里进行中 / 待办的短要点，再补最后正文一句。
+        pts = []
+        for st in getattr(self, "_plan_steps", []) or []:
+            if not isinstance(st, dict):
+                continue
+            state = st.get("state") or ""
+            if state in ("doing", "todo", ""):
+                txt = str(st.get("text") or "").strip()
+                if txt:
+                    pts.append(txt)
+        tail = (getattr(self, "_said", "") or "").strip()
+        scratch = "；".join(pts[:4])
+        if tail and tail not in scratch:
+            scratch = (scratch + "；" + tail) if scratch else tail
+        return {
+            "cwd": str(getattr(tools, "WORK_DIR", "") or ""),
+            "blockers": blockers,
+            "scratch": scratch[:300],
+        }
+
     def _save(self, step: int, of: int, turn: list) -> None:
         """把"走到哪了"落到盘上。正常收工由 _finish 删掉。"""
         try:
@@ -509,6 +544,7 @@ class Agent:
                 "artifacts": self._artifacts,
                 "fails": self._fails,
                 "verifies": self._verifies,
+                **self._face_fields(),
                 # 只数真正发言的（user / assistant）：note 是系统留的证据，
                 # 什么时候落的都有可能，算进条数会让续跑对不上账。
                 "answered": len([m for m in msgs if m.get("role") != "note"]),
@@ -539,6 +575,7 @@ class Agent:
                 "artifacts": self._artifacts,
                 "fails": self._fails,
                 "verifies": self._verifies,
+                **self._face_fields(),
                 "wrap": (getattr(self, "_said", "") or "")[:400],
                 "answered": len(msgs),
                 "started": getattr(self, "_started", time.time()),
@@ -560,6 +597,7 @@ class Agent:
         self._turn_saved = False            # 这一轮落过 assistant 没有，收尾别重复记
         self._artifacts = []                # 收尾自检要核的产物
         self._verifies = 0
+        self._plan_steps = []               # 最近一次 update_plan 的步骤（留作断点临时结论）
         self._empty_retries = 0             # 空回已补几次（见 EMPTY_RETRY）
         self._small = False                 # 这一轮是不是寒暄（见 core/smalltalk.py）
         self._open = {}                     # 上一轮"跑满待续"的账（有就在提示里给它接上）
@@ -732,6 +770,9 @@ class Agent:
                 max_steps = step0 + 2
             line = ("接着上一轮跑满的地方 · " + journal.open_brief(pick)
                     if pick.get("open") else f"接上上次的断点 · {journal.summary(pick)}")
+            face = journal.face_brief(pick)
+            if face:
+                line = line + "\n" + face
             self.session.add_note(line)         # 人和将来的自己都能看见这一轮是接的
             self.emit({"type": events.NOTE, "ok": True, "text": line})
 
@@ -1413,6 +1454,12 @@ class Agent:
         except Exception:
             return out
         self.emit({"type": events.PLAN, **plan})
+        # 留存最近计划步骤：断点账的 scratch 从中取进行中 / 待办要点，
+        # 只留短文本与状态，不堆整条工具回执。
+        try:
+            self._plan_steps = list(plan.get("steps") or [])
+        except Exception:
+            self._plan_steps = []
         return obj.get("text") or "计划已更新"
 
     def _on_metrics(self, m: dict) -> None:
