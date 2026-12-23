@@ -90,6 +90,26 @@ def main():
            or w.ctl.runtime_task()["id"] != td["id"])
         ok("状态栏记恢复失败", "恢复失败" in w.status.text(), w.status.text())
 
+        # 「恢复 / 删除」三选：Yes=恢复、No=删除、Cancel=取消
+        with mock.patch("ui.window.runner.QMessageBox.question",
+                        return_value=QMessageBox.No):
+            ok("选 No 判为删除", w._confirm_resume_or_delete(ta["id"]) == "delete")
+        with mock.patch("ui.window.runner.QMessageBox.question",
+                        return_value=QMessageBox.Yes):
+            ok("选 Yes 判为恢复", w._confirm_resume_or_delete(ta["id"]) == "resume")
+        with mock.patch("ui.window.runner.QMessageBox.question",
+                        return_value=QMessageBox.Cancel):
+            ok("选 Cancel 判为取消", w._confirm_resume_or_delete(ta["id"]) == "cancel")
+
+        # 面板「停止并删除」：信号触发后账文件消失、门面 runtime 清空
+        with mock.patch("ui.window.runner.QMessageBox.question",
+                        return_value=QMessageBox.No):
+            w._resume_autonomous(ta["id"])
+        w._on_panel_delete_auto()
+        ok("面板删除后账文件消失", not (tmp / f"{ta['id']}.json").exists())
+        ok("面板删除后门面 runtime 清空", w.ctl.runtime_task() is None)
+        ok("删除后面板按钮禁用", not w.auto_panel._del_btn.isEnabled())
+
         # 终态交付摘要：面板只在终态显示 report 一行短摘，非终态清空。
         panel = AutonomousPanel()
         done_task = taskmod.new("做完的活", "panel-done")

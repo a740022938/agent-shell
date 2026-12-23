@@ -468,6 +468,7 @@ class MainWindow(CommonMixin, NoteMixin, ProbesMixin, TrayMixin, StatusMixin,
         pv.addWidget(self.plan_view, 0)
         pv.addWidget(self.task_view, 1)
         self.auto_panel = AutonomousPanel()
+        self.auto_panel.delete_requested.connect(self._on_panel_delete_auto)
         self.auto_panel_box = Panel("自治任务", self.auto_panel, expanded=False)
         self.auto_panel_box.hide()      # 平时右栏只剩进度；开自治任务时再摊出来
         pv.addWidget(self.auto_panel_box, 0)

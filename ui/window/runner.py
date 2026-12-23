@@ -29,7 +29,7 @@ class RunnerMixin:
     # ---------- 自治长程任务 ----------
 
     def _start_autonomous(self):
-        """左侧入口：有未完成任务时先选「恢复」还是「新建」，否则直接开新任务。"""
+        """左侧入口：有未完成任务时先选「恢复 / 删除 / 新建」，否则直接开新任务。"""
         if self._busy():
             return
         active = auto_task.list_active()
@@ -37,11 +37,44 @@ class RunnerMixin:
             choice = self._pick_resume_target(active)
             if choice is None:
                 return
-            if choice:                      # 非空 tid → 恢复已有任务
+            if choice:                      # 非空 tid → 恢复或删除已有任务
+                action = self._confirm_resume_or_delete(choice)
+                if action == "cancel":
+                    return
+                if action == "delete":
+                    self._delete_autonomous(choice)
+                    return
                 self._resume_autonomous(choice)
                 return
             # 空串 → 落到新建
         self._open_new_autonomous()
+
+    def _confirm_resume_or_delete(self, tid: str) -> str:
+        """选中一条已有任务后：恢复 / 删除 / 取消。返回 resume/delete/cancel。"""
+        ans = QMessageBox.question(
+            self, "自治任务",
+            "这条未完成任务要接着恢复，还是直接删掉？",
+            QMessageBox.Yes | QMessageBox.No | QMessageBox.Cancel, QMessageBox.Cancel)
+        if ans == QMessageBox.Yes:
+            return "resume"
+        if ans == QMessageBox.No:
+            return "delete"
+        return "cancel"
+
+    def _delete_autonomous(self, tid: str) -> None:
+        """删除一条自治任务账并刷新面板 / 侧边栏 / 状态栏。"""
+        self.ctl.delete_autonomous(tid)
+        self.auto_panel.update_task(self.ctl.runtime_task())
+        self._save_session()
+        self._refresh_sidebar()
+        self._refresh_status()
+        self.status.setText("自治任务已删除")
+
+    def _on_panel_delete_auto(self) -> None:
+        """面板「停止并删除」按钮：作用于当前加载的那条自治任务。"""
+        task = self.ctl.runtime_task()
+        if task and task.get("id"):
+            self._delete_autonomous(task["id"])
 
     def _pick_resume_target(self, active: list) -> str | None:
         """弹选择框：「新建自治任务」或某条未完成任务。返回 tid / "" / None（取消）。"""

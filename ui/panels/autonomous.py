@@ -3,7 +3,8 @@
 数据来自 runtime 账（task dict），这里只显示：顶部状态 + 轮次/回炉，
 下面是最近一轮验收的失败项，最后是产物路径。规划步骤仍走计划面板。
 """
-from PySide6.QtWidgets import QLabel, QVBoxLayout, QWidget
+from PySide6.QtCore import Signal
+from PySide6.QtWidgets import QHBoxLayout, QPushButton, QLabel, QVBoxLayout, QWidget
 
 from core.autonomous import task as taskmod
 
@@ -22,6 +23,8 @@ _STATE_TEXT = {
 
 
 class AutonomousPanel(QWidget):
+    delete_requested = Signal()
+
     def __init__(self, parent=None):
         super().__init__(parent)
         self._v = QVBoxLayout(self)
@@ -51,6 +54,17 @@ class AutonomousPanel(QWidget):
         self._arts.setWordWrap(True)
         self._v.addWidget(self._arts)
 
+        self._del_btn = QPushButton("停止并删除")
+        self._del_btn.setObjectName("ghost")
+        self._del_btn.setToolTip("停止当前自治任务并删掉这条账")
+        self._del_btn.clicked.connect(self.delete_requested.emit)
+        self._del_btn.setEnabled(False)
+        bar = QHBoxLayout()
+        bar.setContentsMargins(0, 0, 0, 0)
+        bar.addStretch(1)
+        bar.addWidget(self._del_btn)
+        self._v.addLayout(bar)
+
         self._v.addStretch(1)
 
     def update_task(self, task: dict) -> None:
@@ -60,7 +74,9 @@ class AutonomousPanel(QWidget):
             self._bad.setText("")
             self._arts.setText("")
             self._report.setText("")
+            self._del_btn.setEnabled(False)
             return
+        self._del_btn.setEnabled(True)
 
         state = task.get("state", taskmod.IDLE)
         self._state.setText(f"🤖 {_STATE_TEXT.get(state, state)}")

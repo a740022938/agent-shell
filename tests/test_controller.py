@@ -94,6 +94,23 @@ def main():
     finally:
         taskmod._OVERRIDE_DIR = saved_dir
 
+    # 删除门面：删当前 runtime 对应账后，账文件消失、门面 runtime 清空
+    tmp3 = Path(tempfile.mkdtemp(prefix="ctl-del-"))
+    saved_dir3 = taskmod._OVERRIDE_DIR
+    taskmod._OVERRIDE_DIR = tmp3
+    try:
+        td = taskmod.new("要删掉的活", "sess-x")
+        td["state"] = taskmod.RUNNING
+        taskmod.save(td)
+        ctl3 = Controller(Agent(cfg, lambda ev: None, session=Session()))
+        ctl3.resume_autonomous(td["id"])
+        check("删除前账文件在", (tmp3 / f"{td['id']}.json").exists())
+        ctl3.delete_autonomous(td["id"])
+        check("删除后账文件消失", not (tmp3 / f"{td['id']}.json").exists())
+        check("删除后门面 runtime 清空", ctl3.runtime_task() is None)
+    finally:
+        taskmod._OVERRIDE_DIR = saved_dir3
+
     ok = all(checks)
     print(f"\n门面契约测试 {sum(checks)}/{len(checks)}:", "通过" if ok else "失败")
     return 0 if ok else 1

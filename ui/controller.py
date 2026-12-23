@@ -13,6 +13,7 @@
 from __future__ import annotations
 
 from core import context
+from core.autonomous import task as auto_task
 from core.autonomous.runtime import Runtime
 
 
@@ -99,6 +100,18 @@ class Controller:
     def stop_autonomous(self) -> None:
         if self.runtime:
             self.runtime.stop()
+
+    def delete_autonomous(self, tid: str) -> None:
+        """停止并物理删除一条自治任务账。
+
+        当前 runtime 正好是这条时先停线程/置终态，再删文件；删完把门面持有的
+        runtime 清掉，避免面板接着显示一条已经不存在的任务。
+        """
+        if self.runtime and self.runtime.task and self.runtime.task.get("id") == tid:
+            self.runtime.stop()
+        auto_task.delete(tid)
+        if self.runtime and self.runtime.task and self.runtime.task.get("id") == tid:
+            self.runtime = None
 
     def confirm_acceptance(self, acceptance: list) -> None:
         if self.runtime:
