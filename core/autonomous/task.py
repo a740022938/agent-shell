@@ -166,6 +166,11 @@ def verify_artifacts(task: dict, work_dir: str = None) -> dict:
     base = Path(work_dir or (config.load().get("work_dir")) or Path.cwd())
     present, missing = [], []
     for a in task.get("artifacts") or []:
+        if not isinstance(a, dict):
+            # 坏账条目（str/None/数字等）：记一条可见缺失，不抛穿恢复流程。
+            missing.append({"path": "", "reason": "产物条目格式非法",
+                            "raw": str(a)[:80]})
+            continue
         raw = (a.get("path") or "").strip()
         if not raw:
             missing.append({**a, "reason": "账上无路径"})

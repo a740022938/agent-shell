@@ -232,6 +232,7 @@ def main() -> int:
             {"path": "ghost.py", "name": "ghost.py"},
             {"path": "blank.py", "name": "blank.py"},
             {"path": "", "name": "无路径"},
+            "一条字符串坏账", None, 7,
         ]}
         v = taskmod.verify_artifacts(sample, work_dir=str(tmp))
         check("存在非空入 present",
@@ -241,6 +242,9 @@ def main() -> int:
               any("ghost.py" in p for p in miss_paths)
               and any("blank.py" in p for p in miss_paths)
               and any("无路径" in (m.get("reason") or "") for m in v["missing"]),
+              v["missing"])
+        check("非 dict 条目记可见缺失不抛穿",
+              sum("格式非法" in (m.get("reason") or "") for m in v["missing"]) == 3,
               v["missing"])
 
         # ── 2. 护栏 ──
