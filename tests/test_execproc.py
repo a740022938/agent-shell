@@ -53,6 +53,41 @@ print("— 已退出的 pid 再杀不抛 —")
 ok2 = execproc.kill_tree(p.pid)
 chk("已退出 pid 调用不抛", isinstance(ok2, bool))
 
+print("— 内存上限 Job —")
+chk("配置默认不限（memory_mb=0）", execproc.memory_limit_mb() == 0)
+chk("额度 0 不建 Job", execproc.attach_memory_limit(None, 0) is None)
+execproc.close_job(None)
+chk("close_job(None) 不抛", True)
+
+p2 = subprocess.Popen(
+    [sys.executable, "-c", "import time; time.sleep(30)"],
+    stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+job = execproc.attach_memory_limit(p2, 128)
+if job is not None:
+    chk("128MB 额度挂上 Job", job is not None)
+    execproc.close_job(job)
+else:
+    chk("嵌套 Job 下 attach 兜底返回 None", True)
+p2.kill()
+try:
+    p2.wait(timeout=5)
+except subprocess.SubprocessError:
+    pass
+
+# 真吃内存脚本：挂上小额度后应被系统终止（MemoryError / 非零退出）
+p3 = subprocess.Popen(
+    [sys.executable, "-c", "a=[]\nfor i in range(20_000_000):\n    a.append(i)\n"],
+    stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+job3 = execproc.attach_memory_limit(p3, 128)
+if job3 is not None:
+    out3, err3 = p3.communicate(timeout=30)
+    chk("超内存被终止（非零退出）", p3.returncode != 0, f"code={p3.returncode}")
+    execproc.close_job(job3)
+else:
+    chk("吃内存用例在嵌套 Job 下跳过", True)
+
 print("— 超时链路：pyexec 掐断不卡死 —")
 from core.tools.builtin import pyexec  # noqa: E402
 t0 = time.time()

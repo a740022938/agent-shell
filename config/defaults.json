@@ -37,7 +37,8 @@
       "cache": true,
       "retry": true,
       "timeout": { "read": 30, "write": 120, "exec": 120 }
-    }
+    },
+    "exec": { "memory_mb": 0 }
   },
   "ui": {
     "font_size": 13,

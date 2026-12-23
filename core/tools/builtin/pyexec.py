@@ -77,11 +77,13 @@ def run_python(code: str = "", file: str = "", args: str = "",
     env["PYTHONPATH"] = str(config.ROOT)        # 能在脚本里 import core.xxx
 
     p = None
+    job = None
     try:
         p = subprocess.Popen(
             cmd, cwd=str(registry.WORK_DIR), env=env,
             stdout=subprocess.PIPE, stderr=subprocess.PIPE,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        job = execproc.attach_memory_limit(p, execproc.memory_limit_mb())
         out_b, err_b = p.communicate(timeout=limit)
         out = (out_b or b"").decode("utf-8", "replace")
         err = (err_b or b"").decode("utf-8", "replace")
@@ -104,6 +106,7 @@ def run_python(code: str = "", file: str = "", args: str = "",
     except Exception as e:                      # noqa: BLE001
         return f"启动失败：{type(e).__name__}: {e}"
     finally:
+        execproc.close_job(job)
         if tmp is not None:
             try:
                 tmp.unlink()

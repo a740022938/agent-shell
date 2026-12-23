@@ -131,7 +131,8 @@ DEFAULTS = {
     # 结构是 {服务商名: [停用的工具名]}，没配过的那档就是全开。
     "tools": {"disabled": {}, "lazy": True,
               "scheduler": {"cache": True, "retry": True,
-                            "timeout": {"read": 30, "write": 120, "exec": 120}}},
+                            "timeout": {"read": 30, "write": 120, "exec": 120}},
+              "exec": {"memory_mb": 0}},   # 子进程内存上限 MB，0=不限（Job Object）
     "mcp": {                    # 外部 MCP server：命令 + 参数，见 core/mcp.py
         "servers": {},
     },

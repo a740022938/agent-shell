@@ -125,6 +125,7 @@ class _Session:
         self.lock = threading.RLock()
         self.exe = _shell_exe()
         self.p = None
+        self.job = None
         self.out = None
         self.buf = []
         self.cond = threading.Condition()
@@ -145,6 +146,8 @@ class _Session:
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
                 env=_child_env(),
             )
+            self.job = execproc.attach_memory_limit(
+                self.p, execproc.memory_limit_mb())
         except (FileNotFoundError, OSError) as e:
             self.p = None
             raise RuntimeError(f"找不到 PowerShell 解释器（{self.exe}）：{e}") from None
@@ -213,6 +216,7 @@ class _Session:
 
     def kill(self):
         p, self.p = self.p, None
+        job, self.job = self.job, None
         self.out = None
         if p is None:
             return
@@ -222,6 +226,7 @@ class _Session:
             p.wait(timeout=3)
         except Exception:                      # noqa: BLE001
             pass
+        execproc.close_job(job)
 
     def restart(self):
         self.kill()
@@ -366,6 +371,7 @@ def exec_once(command: str, cwd: str = "", timeout: int = 120) -> dict:
                 "out": f"命令要切到未授权目录：{outside}。只能在工作目录及已授权目录内操作。",
                 "cwd": cwd_path}
     p = None
+    job = None
     try:
         p = subprocess.Popen(
             [exe, "-NoProfile", "-NonInteractive", "-Command", command],
@@ -378,6 +384,7 @@ def exec_once(command: str, cwd: str = "", timeout: int = 120) -> dict:
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             env=_child_env(),
         )
+        job = execproc.attach_memory_limit(p, execproc.memory_limit_mb())
         out_b, err_b = p.communicate(timeout=timeout)
         out = out_b or ""
         if err_b:
@@ -395,6 +402,8 @@ def exec_once(command: str, cwd: str = "", timeout: int = 120) -> dict:
         return {"code": -1, "out": f"超时（{timeout}s）", "cwd": cwd_path}
     except (FileNotFoundError, OSError) as e:
         return {"code": -1, "out": f"起不了 shell（{exe}）：{e}", "cwd": cwd_path}
+    finally:
+        execproc.close_job(job)
 
 
 def _run_once(command: str, timeout: int) -> str:
