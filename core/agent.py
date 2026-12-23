@@ -396,6 +396,7 @@ class Agent:
         # 模型提问：ask_user 工具执行时挂起，等界面把选择送回来
         self._answer_event = threading.Event()
         self._answer = None
+        self._answer_lock = threading.Lock()
         # 目录授权：grant/revoke 待用户确认，界面回话后叫醒
         self._grant_event = threading.Event()
         self._grant = None
@@ -468,9 +469,14 @@ class Agent:
         self._approval_event.set()
 
     def resolve_answer(self, call_id: str, picks: list) -> None:
-        """界面调用：用户选完了，picks 是选中的 label 列表。"""
-        self._answer = {"call_id": call_id, "picks": list(picks or [])}
-        self._answer_event.set()
+        """界面调用：用户选完了，picks 是选中的 label 列表。
+
+        加锁包住「写答案 + 叫醒」：和等待方的清空 / 比对步调一致，避免上一轮的
+        旧答案漏进下一轮提问（call_id 对不上的答案在 _ask_user 里会被丢掉）。
+        """
+        with self._answer_lock:
+            self._answer = {"call_id": call_id, "picks": list(picks or [])}
+            self._answer_event.set()
 
     def resolve_grant(self, call_id: str, allow: bool) -> None:
         """界面调用：用户确认了目录授权（允许/拒绝）。"""
@@ -1622,7 +1628,8 @@ class Agent:
             log(f"自治任务：ask_user 短路，按首选「{label}」自行决策")
             return (f"这是自治任务，不需要停下来询问用户。请按推荐方案"
                     f"「{label}」自行决策并继续推进，不要再反问用户。")
-        self._answer = None
+        with self._answer_lock:
+            self._answer = None
         self._answer_event.clear()
         call_id = f"ask_{int(time.time() * 1000)}"
         self.emit({"type": events.QUESTION, "call_id": call_id,
@@ -1630,13 +1637,18 @@ class Agent:
                    "multi": multi, "hint": hint})
 
         answered = self._answer_event.wait(timeout=self.answer_timeout)
-        res = self._answer or {}
-        self._answer = None
+        with self._answer_lock:
+            res = self._answer or {}
+            self._answer = None
 
         if self._stop:
             return "用户中断了这次任务，不用继续了。"
-        if not answered or res.get("call_id") != call_id:
-            log("提问超时，没有拿到用户选择")
+        if not answered:
+            log(f"提问超时（{self.answer_timeout:g}s），没有拿到用户选择")
+            return ("用户没有在时限内选择。你可以按你判断的最佳方案继续，"
+                    "但要在回答里说明你替他做了哪个决定。")
+        if res.get("call_id") != call_id:
+            log(f"提问答案串轮：call_id 对不上（等到 {res.get('call_id')}，本轮 {call_id}），按未选处理")
             return ("用户没有在时限内选择。你可以按你判断的最佳方案继续，"
                     "但要在回答里说明你替他做了哪个决定。")
         picks = res.get("picks") or []

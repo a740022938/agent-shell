@@ -27,6 +27,12 @@ _BACKOFF = 0.5
 # 默认超时（秒），按工具 mode 分档；配置 tools.scheduler.timeout 可覆盖。
 _DEFAULT_TIMEOUT = {"read": 30, "write": 120, "exec": 120}
 
+# 挂起等人 / 改面板类工具：不套调度层限时。它们的等待口径归内核自己管
+# （ask_user 走 answer_timeout，审批 / 授权闸门各有定时）；read 档 30 秒
+# 会把一个等人的提问当成超时掐断——人还没点，回执先被丢弃，界面定格成
+# "已选"、内核却记成"没选"，两边对不上。
+_NO_DEADLINE = {"ask_user", "update_plan"}
+
 # 允许缓存的本地纯读工具白名单。网络读（web_search/fetch_page）结果随时间变，不收；
 # 写 / 执行 / 改面板 / 挂起等人的工具也不收。
 CACHEABLE = {
@@ -123,11 +129,14 @@ def _cache_put(name: str, args: dict, result: str, allowed: bool) -> None:
         _cache[key] = entry
 
 
-def _exec_with_timeout(backend, name: str, args: dict, timeout: float) -> str:
-    """把底层执行放进线程，到点不等了。线程不可强杀，超时后结果丢弃。"""
+def _exec_with_timeout(backend, name: str, args: dict, timeout: float | None) -> str:
+    """把底层执行放进线程，到点不等了。线程不可强杀，超时后结果丢弃。
+
+    timeout 为 None 表示不套限时（挂起等人 / 改面板类工具），一直等到底层返回。
+    """
     fut = _pool.submit(backend, name, args)
     try:
-        return fut.result(timeout=timeout)
+        return fut.result() if timeout is None else fut.result(timeout=timeout)
     except concurrent.futures.TimeoutError:
         fut.cancel()
         raise TimeoutError(f"工具 {name} 超过 {timeout:.0f}s 未返回")
@@ -160,15 +169,15 @@ def run(name: str, args: dict, backend=None) -> dict:
             return {"ok": True, "output": cached, "kind": "ok",
                     "cached": True, "elapsed": 0.0}
 
-    timeout = _CFG["timeout"].get(getattr(tool, "mode", "read"),
-                                  _DEFAULT_TIMEOUT["read"])
+    deadline = None if name in _NO_DEADLINE else _CFG["timeout"].get(
+        getattr(tool, "mode", "read"), _DEFAULT_TIMEOUT["read"])
     attempts = 1 + (1 if _CFG["retry"] else 0)
     t0 = time.time()
     last_kind = errors.RUNTIME
 
     for i in range(attempts):
         try:
-            out = _exec_with_timeout(backend, name, args or {}, timeout)
+            out = _exec_with_timeout(backend, name, args or {}, deadline)
             _cache_put(name, args or {}, out, allowed_cache)
             return {"ok": True, "output": out, "kind": "ok",
                     "cached": False, "elapsed": time.time() - t0}

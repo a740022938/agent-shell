@@ -110,6 +110,20 @@ def main():
         {"label": "甲", "description": ""}, {"label": "乙", "description": ""}]))
     checks.append(("选项上限 8 个", len(_norm([f"选项{i}" for i in range(20)])) == 8))
 
+    # ── call_id 串轮收口：旧答案不能漏进下一轮提问 ──
+    # 先塞一条上一轮的旧答案并叫醒；新一轮 _ask_user 应先清空旧答案，
+    # 旧 call_id 对不上 → 按未选处理，不能把旧 picks 当成本轮用户选择。
+    lock_agent = Agent(cfg, lambda ev: None)
+    lock_agent.answer_timeout = 1.0
+    lock_agent._answer = {"call_id": "ask_old", "picks": ["A. 先备份"]}
+    lock_agent._answer_event.set()
+    old = lock_agent._ask_user("新一问？", [
+        {"label": "A. 先备份", "description": ""},
+        {"label": "B. 直接改", "description": ""}])
+    checks.append(("串轮旧答案按未选处理", "最佳方案" in old))
+    checks.append(("串轮答案没被当成用户选择", "用户选择了" not in old))
+    lock_agent.stop()
+
     # ── 自治模式：ask_user 直接短路，不发提问、不挂起，按首选自行决策 ──
     auto_got = []
 

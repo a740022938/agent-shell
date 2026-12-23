@@ -214,6 +214,26 @@ r = dispatch.run("read_file", {"path": "x.txt"}, backend=backend_slow)
 chk("超时判失败", r["ok"] is False)
 chk("超时类别", r["kind"] == errors.TIMEOUT, r["kind"])
 
+# ---------- 4b. 挂起等人工具不套调度限时 ----------
+print("— ask_user 等人超过 read 档限时也不被掐 —")
+# read 档限时仍是 0.1s；ask_user 属于 _NO_DEADLINE，后端睡 0.3s 也得完整返回，
+# 不能被 30s/0.1s 的只读超时当成超时丢弃（真机上提问等人被 30s 截胡的回归）。
+calls["n"] = 0
+
+
+def backend_ask(name, args):
+    calls["n"] += 1
+    time.sleep(0.3)
+    return "用户选择了：A. 覆盖旧文件（推荐）"
+
+
+dispatch.clear_cache()
+r = dispatch.run("ask_user", {"question": "选哪个？", "options": ["A", "B"]},
+                 backend=backend_ask)
+chk("等人工具不被调度限时掐断", r["ok"] and "用户选择了" in r["output"], r)
+chk("等人工具返回耗时超过 read 限时", r["elapsed"] >= 0.3, r["elapsed"])
+chk("等人工具不算超时类", r["kind"] != errors.TIMEOUT, r["kind"])
+
 # ---------- 5. 克制重试（注入后端） ----------
 print("— 瞬时网络错重试一次，第二次成功 —")
 state = {"n": 0}
