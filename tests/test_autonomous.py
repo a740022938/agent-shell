@@ -376,6 +376,40 @@ def main() -> int:
         res = critic.evaluate([{"kind": "file", "path": "empty.py"}], runner=runner_ok)
         check("空文件 → 不通过", not res["ok"], res)
 
+        # file 判据可选 contains 内容片段核对（5.2 内容级证据）
+        c = tmp / "note.txt"
+        c.write_text("def add(a, b):\n    return a + b\n", encoding="utf-8")
+        res = critic.evaluate(
+            [{"kind": "file", "path": "note.txt", "contains": "return a + b"}],
+            runner=runner_ok)
+        check("contains 命中片段 → 通过", res["ok"], res)
+
+        res = critic.evaluate(
+            [{"kind": "file", "path": "note.txt", "contains": "return a - b"}],
+            runner=runner_ok)
+        check("contains 缺片段 → 不通过", not res["ok"] and "未含片段" in res["bad"][0],
+              res)
+
+        res = critic.evaluate(
+            [{"kind": "file", "path": "note.txt",
+              "contains": ["def add", "return a + b"]}],
+            runner=runner_ok)
+        check("contains 列表全在 → 通过", res["ok"], res)
+
+        res = critic.evaluate(
+            [{"kind": "file", "path": "note.txt",
+              "contains": ["def add", "missing token"]}],
+            runner=runner_ok)
+        check("contains 列表缺一项 → 不通过", not res["ok"], res)
+
+        # 二进制后缀传 contains：不做文本核对，只核存在非空，不翻否。
+        b = tmp / "pic.png"
+        b.write_bytes(b"\x89PNG\r\n")
+        res = critic.evaluate(
+            [{"kind": "file", "path": "pic.png", "contains": "x"}],
+            runner=runner_ok)
+        check("二进制文件 contains 跳过内容核对", res["ok"], res)
+
         # build_exe 判据：产物存在非空；可选冒烟命令 + 期望字样
         exe = tmp / "demo.exe"
         exe.write_text("MZ fake", encoding="utf-8")
@@ -495,6 +529,18 @@ def main() -> int:
         check("五类问题都被点出", not v["valid"] and len(v["issues"]) == 5, v["issues"])
         kinds = [i["kind"] for i in v["issues"]]
         check("未知类型被识别", "weird" in kinds, kinds)
+
+        # file 判据 contains 类型体检：非字符串/非列表、列表混非字符串都被点出。
+        v = critic.validate([
+            {"kind": "file", "path": "note.txt", "contains": 123},
+            {"kind": "file", "path": "note.txt", "contains": ["ok", 45]},
+        ])
+        check("contains 类型非法被点出",
+              not v["valid"] and len(v["issues"]) == 2, v["issues"])
+        v = critic.validate([
+            {"kind": "file", "path": "note.txt", "contains": ["a", "b"]},
+        ])
+        check("contains 字符串列表体检通过", v["valid"] and v["issues"] == [], v)
 
         # ── 3.0c 判据异常兜底 / 条目脏值 / 超时脏值（5.2/5.1 第二轮）──
         print("== 3.0c 异常兜底与脏值收口 ==")

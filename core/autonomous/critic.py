@@ -16,6 +16,17 @@ from ..tools import registry
 
 EVIDENCE_LINES = 30
 
+# 内容核对的体积上限：超过只核存在非空，不整文件读进内存（与 verify.BIG 同口径）
+_BIG = 512 * 1024
+
+# 二进制 / 打包产物后缀：不做文本片段核对（读出来是乱码），只核存在非空。
+_BINARY_EXT = {
+    ".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif", ".tif", ".tiff",
+    ".wav", ".mp3", ".m4a", ".flac", ".ogg", ".aac",
+    ".mp4", ".mov", ".mkv", ".avi",
+    ".exe", ".dll", ".zip", ".docx", ".xlsx", ".pdf", ".pptx", ".pptm",
+}
+
 # tests 判据的失败标记（小写匹配）。error 不单独列进去，避免正常输出里
 # 出现 "error handling" 这类字样被误伤；真失败一般带 failed / traceback / 失败。
 _FAIL_MARKS = ("failed", "failure", "traceback", "失败", "断言失败", "assertionerror")
@@ -144,6 +155,25 @@ def _default_runner(cmd: str, cwd: str, timeout: int) -> dict:
     return shell.exec_once(cmd, cwd=cwd, timeout=timeout)
 
 
+def _contains_patterns(acc: dict) -> tuple[list[str], str | None]:
+    """归一化 file 判据的可选 `contains` 片段。
+
+    返回 (patterns, bad_type)；bad_type 非空表示字段类型非法（供 validate 体检）。
+    str → 单片段；list[str] → 多片段；其他类型记非法。缺省返回空列表。
+    """
+    raw = acc.get("contains")
+    if raw is None:
+        return [], None
+    if isinstance(raw, str):
+        return [raw] if raw.strip() else [], None
+    if isinstance(raw, list):
+        pats = [x for x in raw if isinstance(x, str) and x.strip()]
+        if len(pats) != len(raw):
+            return pats, "contains 列表须全为字符串"
+        return pats, None
+    return [], "contains 须为字符串或字符串列表"
+
+
 def _check_file(acc: dict) -> tuple[bool, str]:
     raw = (acc.get("path") or "").strip()
     if not raw:
@@ -152,11 +182,28 @@ def _check_file(acc: dict) -> tuple[bool, str]:
         p = registry.resolve(raw)
         if not p.exists():
             return False, f"文件不存在：{p}"
-        if p.is_file() and p.stat().st_size == 0:
+        size = p.stat().st_size
+        if p.is_file() and size == 0:
             return False, f"文件为空：{p}"
     except (PermissionError, OSError) as e:
         return False, f"文件检查异常：{_exc_brief(e)}"
-    return True, f"存在且非空：{p}"
+
+    patterns, _bad = _contains_patterns(acc)
+    if not patterns:
+        return True, f"存在且非空：{p}（{size} 字节）"
+
+    if p.suffix.lower() in _BINARY_EXT or size > _BIG:
+        # 二进制 / 超大文件不做文本片段核对，维持存在非空口径，不翻否。
+        return True, f"存在且非空：{p}（{size} 字节，二进制/超大文件只核存在非空）"
+    try:
+        body = p.read_text(encoding="utf-8", errors="replace")
+    except OSError as e:
+        return False, f"文件读不出来：{_exc_brief(e)}"
+    miss = [x for x in patterns if x not in body]
+    if miss:
+        shown = [x if len(x) <= 24 else x[:24] + "…" for x in miss]
+        return False, f"文件未含片段：{', '.join(shown)}"
+    return True, f"存在且非空且含全部片段：{p}（{size} 字节）"
 
 
 def _check_command(acc: dict, runner) -> tuple[bool, str, str]:
@@ -256,6 +303,10 @@ def validate(acceptance: list[dict]) -> dict:
         if kind in (FILE, BUILD_EXE):
             if not str(acc.get("path") or "").strip():
                 issues.append({"index": i, "kind": kind, "msg": f"{kind} 判据缺 path"})
+        if kind == FILE:
+            _pats, cbad = _contains_patterns(acc)
+            if cbad:
+                issues.append({"index": i, "kind": kind, "msg": cbad})
         timeout = acc.get("timeout")
         if timeout is not None:
             try:
