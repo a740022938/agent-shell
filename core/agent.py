@@ -214,6 +214,37 @@ OFF_HINT = ("（这一档没开跨会话记忆，所以上面没有历史事实�
             "想让它每次开工自动带上，去 设置 → 模型 → 跨会话记忆 打开。）")
 
 
+# 注入段出口统一总字数上限：记忆结论 + 项目卡 + 最近会话索引相加后收口。
+# system 段恒留、不会被 fit 二次裁剪，过长会直接挤压这一轮能带上的历史。
+DIGEST_TOTAL_CHARS = 4000
+
+
+def _cap_digest(text: str, proj: str, recent: str, limit: int) -> str:
+    """按固定顺序收口三段：先砍最近会话索引 → 再砍项目卡尾部 → 记忆结论最后动。
+
+    只在出口收口，不改各段内部单段预算与策略；装不下的段整段剥离，不从
+    记忆结论 / 项目卡字段中间硬切断。
+    """
+    def join(*parts: str) -> str:
+        return "\n\n".join(p for p in parts if p)
+
+    if len(join(text, proj, recent)) <= limit:
+        return join(text, proj, recent)
+
+    # 1) 先砍最近会话索引（纯索引，需要时可 find_sessions 现查）。
+    recent = ""
+    if len(join(text, proj, recent)) <= limit:
+        return join(text, proj, recent)
+
+    # 2) 再剥离项目卡整段；仍超才动记忆结论。
+    proj = ""
+    if len(join(text, proj, recent)) <= limit:
+        return join(text, proj, recent)
+
+    # 3) 记忆结论段最后动：仍超才从结论尾部截断（保开头结论性信息）。
+    return text[:limit].rstrip() + "…"
+
+
 def memory_digest(sid: str = "", cfg: dict = None) -> str:
     """跨会话记忆 → system prompt 里的一段。后面接最近会话的索引。
 
@@ -241,14 +272,12 @@ def memory_digest(sid: str = "", cfg: dict = None) -> str:
         proj = projects.digest_for(str(treg.WORK_DIR))
     except Exception:
         proj = ""
-    if proj:
-        text = f"{text}\n\n{proj}"
 
-    if mode == "facts":
-        return text
+    recent = ""
+    if mode != "facts":
+        recent = recent_digest(sid)
 
-    recent = recent_digest(sid)
-    return f"{text}\n\n{recent}" if recent else text
+    return _cap_digest(text, proj, recent, DIGEST_TOTAL_CHARS)
 
 
 # 工具把图片回传给我时的标记。MCP server 的 image content 由 core/mcp.py# 存进附件仓库后只回一个 id，这里剥出来换成真正的图。
