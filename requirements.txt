@@ -3,4 +3,7 @@
 PySide6>=6.6
 Pillow>=10.0
 
+# 可选：手机端扫码二维码（软导入，缺库时回退手动输地址，不影响对话）
+# qrcode>=7.4
+
 # 仅开发 / 验收用依赖见 requirements-dev.txt

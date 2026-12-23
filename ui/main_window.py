@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
 
 from core import config, jobs, store, tools
 from core.agent import Agent
+from core.phone import PhoneServer, netutil
 from core.session import Session
 from ui import theme
 from ui.controller import Controller
@@ -94,6 +95,16 @@ class MainWindow(CommonMixin, NoteMixin, ProbesMixin, TrayMixin, StatusMixin,
 
         self.agent = Agent(self.cfg, lambda ev: None, session=session)
         self.ctl = Controller(self.agent)
+        self.phone_server = None
+        self.phone_url = ""
+        try:
+            if (self.cfg.get("phone") or {}).get("enabled", False):
+                self.phone_server = PhoneServer(self.cfg)
+                self.phone_server.start()
+                self.phone_url = self.phone_server.page_url()
+        except Exception as e:  # noqa: BLE001  手机接入起不来不挡桌面主流程
+            self.phone_server = None
+            print(f"[手机接入] 启动失败：{e}")
         self.worker = None
         self.auto_worker = None
         self.mcp = None
@@ -243,6 +254,15 @@ class MainWindow(CommonMixin, NoteMixin, ProbesMixin, TrayMixin, StatusMixin,
         self.status = QLabel("")
         self.status.setObjectName("statusText")
         sl.addWidget(self.status, 1)
+        self.phone_btn = QPushButton("手机")
+        self.phone_btn.setObjectName("phoneBadge")
+        self.phone_btn.setCursor(Qt.PointingHandCursor)
+        self.phone_btn.setFixedHeight(20)
+        self.phone_btn.setToolTip("手机扫码连接本机 Agent（同一局域网）")
+        self.phone_btn.clicked.connect(self._show_phone)
+        if not self.phone_url:
+            self.phone_btn.hide()
+        sl.addWidget(self.phone_btn, 0, Qt.AlignRight)
         # 角标：右栏被预览占着的时候，「进度」还剩这么一颗小方块在地上。
         # 它同时是「进度没丢」的凭据和回进度的门——不然预览一开，人以为进度没了。
         self.plan_badge = QPushButton("")
@@ -493,6 +513,35 @@ class MainWindow(CommonMixin, NoteMixin, ProbesMixin, TrayMixin, StatusMixin,
         self._fit_plan_view()
         return right
 
+    def _show_phone(self) -> None:
+        """手机连接对话框：二维码 + 地址，同一局域网扫码进入。"""
+        from PySide6.QtWidgets import QDialog, QLabel, QPushButton, QVBoxLayout
+        from PySide6.QtWidgets import QApplication
+        dlg = QDialog(self)
+        dlg.setWindowTitle("手机连接")
+        lay = QVBoxLayout(dlg)
+        url = self.phone_url
+        png = netutil.qr_png_bytes(url)
+        if png:
+            from PySide6.QtGui import QPixmap
+            pix = QPixmap()
+            pix.loadFromData(png)
+            img = QLabel()
+            img.setPixmap(pix.scaled(220, 220))
+            lay.addWidget(img, alignment=Qt.AlignCenter)
+        else:
+            lay.addWidget(QLabel("未装 qrcode 库，扫不了码，在手机浏览器手动打开下面地址"))
+        link = QLabel(url)
+        link.setWordWrap(True)
+        lay.addWidget(link)
+        note = QLabel("手机和电脑需连同一个 WiFi；地址带令牌，别发给别人")
+        note.setWordWrap(True)
+        lay.addWidget(note)
+        copy = QPushButton("复制地址")
+        copy.clicked.connect(lambda: QApplication.clipboard().setText(url))
+        lay.addWidget(copy)
+        dlg.exec()
+
     def closeEvent(self, event) -> None:
         # 托盘驻留：不是从托盘菜单点「退出」，就只藏窗口不退出——后台任务继续跑、
         # 还能弹托盘气泡。真退出走 _quit_app（置 _quitting）再到这里。
@@ -516,6 +565,11 @@ class MainWindow(CommonMixin, NoteMixin, ProbesMixin, TrayMixin, StatusMixin,
             try:
                 self.mcp.close()
             except Exception:                 # noqa: BLE001  关窗口别为了它报错
+                pass
+        if getattr(self, "phone_server", None):
+            try:
+                self.phone_server.stop()
+            except Exception:                 # noqa: BLE001
                 pass
         self._save_session()
         if getattr(self, "tray", None):

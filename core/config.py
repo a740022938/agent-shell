@@ -151,6 +151,8 @@ DEFAULTS = {
     "ui": {"font_size": 13, "window": [1240, 780], "thinking": False},
     # 后台任务外送通知：托盘气泡 + 提示音。tray/sound 各管一路，设置里可关。
     "notify": {"tray": True, "sound": True},
+    # 手机局域网接入：同一 WiFi 下浏览器扫码/输地址连本机；token 空则运行时随机。
+    "phone": {"enabled": False, "host": "0.0.0.0", "port": 8765, "token": ""},
     # 自治长程任务：标准档护栏。max_tokens=0 表示按上下文长度自动算；
     # 普通聊天的 max_steps=8 不受这里影响，自治单轮步长单独走 autonomous.max_steps。
     "autonomous": {
