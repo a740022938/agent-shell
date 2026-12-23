@@ -206,11 +206,11 @@ def main():
     # ---- 4. 边界与登记 ----
     print("4. 边界")
     check("ffmpeg 找得到（找不到会明说）", media.missing() == "", media.missing())
-    check("工具数是 75", len(registry.REGISTRY) == 75, len(registry.REGISTRY))
+    check("工具数是 76", len(registry.REGISTRY) == 76, len(registry.REGISTRY))
     from core.toolnames import ZH
-    check("三个工具都有中文名",
-          all(ZH.get(k) for k in ("media_probe", "video_frames", "audio_text")),
-          {k: ZH.get(k) for k in ("media_probe", "video_frames", "audio_text")})
+    check("四个工具都有中文名",
+          all(ZH.get(k) for k in ("media_probe", "video_frames", "audio_text", "tts_speak")),
+          {k: ZH.get(k) for k in ("media_probe", "video_frames", "audio_text", "tts_speak")})
     from core.agent import Agent
     check("抽帧不冒充产物（不进产物卡）",
           all(k not in Agent.ARTIFACT_ARGS for k in ("media_probe", "video_frames", "audio_text")),

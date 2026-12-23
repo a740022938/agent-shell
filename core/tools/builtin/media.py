@@ -1,16 +1,19 @@
-"""音视频三件事：看元信息、抽帧给模型看、把说话转成字。
+"""音视频四件事：看元信息、抽帧给模型看、把说话转成字、把文字合成配音。
 
-为什么分成三个工具、而不是一个大 `analyze_video`：
+为什么分成四个工具、而不是一个大 `analyze_video`：
   模型自己知道这一轮要什么——只想报个帧率就调 `media_probe`（几十毫秒）；
   要「看看画面里发生了什么」才抽帧（每帧一张图，费上下文）；要「听听说了什么」才转写
-  （CPU 上 30 倍速，但也比读文件慢）。合成一个工具，它每次都得全跑一遍，白花钱和时间。
+  （CPU 上 30 倍速，但也比读文件慢）；要出旁白/解说才合成配音。合成一个工具，
+  它每次都得全跑一遍，白花钱和时间。
 
-抽出来的帧只在工作目录的 `.frames` 下堆着，是中间件不是产物，所以**不出产物卡**。
+抽出来的帧只在工作目录的 `.frames` 下堆着，是中间件不是产物，所以**不出产物卡**；
+合成的配音 wav 落在产物目录，走音频产物卡。
 """
+import re
 import time
 from pathlib import Path
 
-from ... import asr
+from ... import artifacts, asr, config, tts as tts_engine
 from ... import media as _m
 from ...readers import size_text
 from .. import registry
@@ -220,3 +223,51 @@ def audio_text(path: str, start: str = "", end: str = "", limit: int = AUDIO_LIM
     if res.get("noise"):
         body += f"\n（另有 {res['noise']} 段是纯音乐 / 环境音，没算进来）"
     return head + "\n" + body + "\n（识别结果，可能有个别错字）"
+
+
+# ── 语音合成：文字 → 配音 wav（对称于上面的 audio_text 转写）──────────────
+
+_BAD_NAME = re.compile(r'[\\/:*?"<>|\r\n\t]')
+
+
+def _audio_dir() -> Path:
+    d = Path(config.DATA_DIR) / artifacts.ROOT_NAME / "tts"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+@tool(
+    "tts_speak",
+    "把一段文字合成成中文配音音频（本机 sherpa-onnx 离线语音，不联网不花钱）。"
+    "要做旁白、解说、有声稿、提示语这类就用它；合成完会附一段可播放的 wav。"
+    "代码块、链接和排版符号不会被念出来；单次别太长，长稿子可以分段合成。",
+    {
+        "type": "object",
+        "properties": {
+            "text": {"type": "string", "description": "要念出来的文本（纯文案，不用带 Markdown 符号）"},
+            "name": {"type": "string", "description": "音频文件名（不含扩展名），不给就按时间戳"},
+            "speed": {"type": "number", "description": "语速，0.5~2.0，默认 1.0"},
+        },
+        "required": ["text"],
+    },
+    group="av",
+    mode="write",
+)
+def tts_speak(text: str, name: str = "", speed: float = 1.0) -> str:
+    err = tts_engine.available()
+    if err:
+        return err
+    text = (text or "").strip()
+    if not text:
+        return "要合成的文本不能为空：先说念什么。"
+    safe = _BAD_NAME.sub("", (name or "").strip()).strip(" .")
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    stem = safe or f"tts-{stamp}"
+    out = _audio_dir() / f"{stem}.wav"
+    try:
+        res = tts_engine.synthesize(text, out, speed=speed)
+    except RuntimeError as e:
+        return f"配音没合成出来：{e}"
+    head = (f"配音完成 → {out}（{res['seconds']}s，{size_text(out.stat().st_size)}，"
+            f"耗时 {res['took']}s）")
+    return f"{head}\n{artifacts.MARK}{out}"

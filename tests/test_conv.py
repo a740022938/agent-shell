@@ -207,7 +207,7 @@ def main():
 
     # ---- 6. 登记 ----
     print("6. 登记")
-    check("工具数是 75", len(registry.REGISTRY) == 75, len(registry.REGISTRY))
+    check("工具数是 76", len(registry.REGISTRY) == 76, len(registry.REGISTRY))
     from core.toolnames import ZH
     check("中文名叫格式转换", ZH.get("convert_media") == "格式转换", ZH.get("convert_media"))
     from core.agent import Agent
