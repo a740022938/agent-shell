@@ -110,6 +110,13 @@ def main():
     state = json.loads(r.read().decode("utf-8"))
     check("状态接口返回 busy/history", "busy" in state and "history" in state, str(state))
 
+    # 二维码 PNG（装了 qrcode 才出图，缺库回 404）
+    r = _get(base, "/qr", token)
+    png = r.read()
+    ctype = r.headers.get("Content-Type", "")
+    check("二维码 /qr 返回 PNG", r.status == 200 and ctype.startswith("image/png")
+          and png[:8] == b"\x89PNG\r\n\x1a\n", ctype)
+
     # 404
     try:
         _get(base, "/nope", token)
