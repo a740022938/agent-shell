@@ -177,6 +177,26 @@ def main() -> int:
               not any(x.get("title") == "多行塞引号（工具层）" for x in jobs.load()),
               [x.get("title") for x in jobs.load()])
 
+        print("== 5c. cwd 起前围栏 ==")
+        # 越界 cwd 不起进程、按失败写账；合法 cwd（工作目录内）照常跑。
+        from core.tools import registry as reg  # noqa: E402
+        out_dir = str(ROOT)  # 工程根在例外根内，合法
+        outside = "C:\\Windows\\Temp\\__no_such_dir__"
+        obad = jobs.add("run", cmd=f'"{PY}" -c "print(1)"',
+                        cwd=outside, timeout=30, title="越界目录")
+        sc.tick()
+        ob = wait_state(obad["id"], ("done", "failed"), 30)
+        check("越界 cwd 落 failed", ob.get("state") == "failed", ob.get("state"))
+        check("说明目录越界", "越界" in ((ob.get("last") or {}).get("text") or ""),
+              (ob.get("last") or {}).get("text"))
+        check("越界没起进程（秒数≈0）", float(ob.get("seconds", 99)) < 1, ob.get("seconds"))
+
+        ogood = jobs.add("run", cmd=f'"{PY}" -c "print(99)"',
+                         cwd=out_dir, timeout=30, title="合法目录")
+        sc.tick()
+        og = wait_state(ogood["id"], ("done", "failed"), 30)
+        check("合法 cwd 照常 done", og.get("state") == "done", og.get("state"))
+
         print("== 6. 参数校验 ==")
         for kw, hint in ((dict(cmd=""), "cmd"), (dict(cmd="   "), "cmd")):
             try:

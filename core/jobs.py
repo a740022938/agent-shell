@@ -24,6 +24,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from . import desktop, execenv, execproc, flows, logging as logmod, probes
+from .tools import registry
 
 ROOT = Path(__file__).resolve().parents[1]
 # 测试期间（回归脚本设了 AGENT_LOG_DIR）任务账和跑批产物也一起改道，
@@ -667,6 +668,11 @@ class Scheduler:
         code, err = None, ""
         t0 = time.time()
         raw_cmd = cmd
+        # cwd 起前过目录围栏：越界不起进程，按失败写账（对齐 exec_once 回包口径）。
+        cwd_arg = str(j.get("cwd") or "").strip()
+        if cwd_arg and not registry.is_inside(cwd_arg):
+            code, err = -1, (f"目录越界：{cwd_arg} 不在工作目录或已授权目录内"
+                             "（要放行请到 设置→额外目录）")
         try:
             cmd, bat_note = _as_bat(cmd, jid)
         except ValueError as e:
