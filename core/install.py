@@ -21,6 +21,8 @@ import shutil
 import subprocess
 from pathlib import Path
 
+from . import execenv, execproc
+
 # msiexec 的退出码是 Windows Installer 的官方表，常见的这几个占了九成现场
 MSI_CODES = {
     0: "装好了",
@@ -188,16 +190,16 @@ def check(verify: str) -> tuple[bool, str]:
                 exe = what.split()[0]
                 ok = bool(shutil.which(exe)) if not Path(exe).exists() else True
                 if ok:
-                    r = subprocess.run(what, shell=True, capture_output=True,
-                                       timeout=60,
-                                       creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-                    ok = r.returncode == 0
+                    code, out = _run_verify(what)
+                    ok = code == 0
+                    if out:
+                        what = f"{what}（{out}）"
                 got.append(f"命令{'能跑' if ok else '跑不起来'}：{what}")
             elif kind == "reg":
-                r = subprocess.run(f'reg query "{what}"', shell=True, capture_output=True,
-                                   timeout=60,
-                                   creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-                ok = r.returncode == 0
+                code, out = _run_verify(f'reg query "{what}"')
+                ok = code == 0
+                if out:
+                    what = f"{what}（{out}）"
                 got.append(f"注册表{'有' if ok else '没有'}：{what}")
             if not ok:
                 miss.append(ln)
@@ -207,3 +209,44 @@ def check(verify: str) -> tuple[bool, str]:
         tail = f"\n（验过的：{'；'.join(got)}）" if got else ""
         return False, "装后验收没通过：\n- " + "\n- ".join(miss) + tail
     return True, "装后验收通过：" + "；".join(got)
+
+
+# 校验命令输出截断：只留短回执，对齐后台 TEXT_KEEP / 前台 MAX_OUT 口径
+_VERIFY_KEEP = 300
+
+
+def _run_verify(cmd: str, timeout: int = 60) -> tuple[int, str]:
+    """跑一条装后校验命令。返回 (退出码, 截断后的短输出)。
+
+    子进程走环境最小化（不下放密钥）；超时按进程树杀透；校验命令通常轻量，
+    不挂内存 Job（对齐方案口径）。
+    """
+    p = None
+    try:
+        p = subprocess.Popen(
+            cmd, shell=True,
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            env=execenv.child_env(),
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        try:
+            out_b, _ = p.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            execproc.kill_tree(p.pid)
+            try:
+                p.wait(timeout=5)
+            except Exception:                    # noqa: BLE001
+                pass
+            return -1, f"超时（{timeout}s）"
+        out = (out_b or b"").decode("utf-8", "replace").strip().replace("\r\n", "\n")
+        if len(out) > _VERIFY_KEEP:
+            out = out[:_VERIFY_KEEP] + "…"
+        return p.returncode, out
+    except (FileNotFoundError, OSError) as e:
+        return -1, f"起不来：{e}"
+    finally:
+        if p is not None:
+            try:
+                p.wait(timeout=2)
+            except Exception:                    # noqa: BLE001
+                pass

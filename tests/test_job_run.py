@@ -294,6 +294,19 @@ def main() -> int:
         ok, why = install.check("")
         check("空 verify 算过但要说清没验", ok and "没要求" in why, why)
 
+        # 校验子进程走最小化 env：密钥类不下放；超长输出被截断
+        import os as _os  # noqa: E402
+        _os.environ["AGENT_VERIFY_TEST_KEY"] = "sk-secret-xyz"
+        try:
+            code, out = install._run_verify(f'"{PY}" -c "import os;print(os.environ.get(\'AGENT_VERIFY_TEST_KEY\',\'gone\'))"')
+            check("校验子进程不下放密钥", "gone" in out, out)
+            code2, out2 = install._run_verify(
+                f'"{PY}" -c "print(\'x\'*800)"')
+            check("校验输出超长被截断", len(out2) <= install._VERIFY_KEEP + 1,
+                  f"len={len(out2)}")
+        finally:
+            _os.environ.pop("AGENT_VERIFY_TEST_KEY", None)
+
         print("== 12. 工具层 install_app ==")
         r = itools.install_app(str(tmp / "没有.msi"))
         check("包不在 → 拦住并说清", "不在这里" in r, r)
