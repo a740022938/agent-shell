@@ -77,9 +77,15 @@ def estimate(messages: list, extra_chars: int = 0, ratio: float = 1.0) -> int:
 
 def fit(messages: list, budget: int, extra_chars: int = 0,
         ratio: float = 1.0, min_keep: int = 2):
-    """按预算从尾部往前装，头部丢掉。返回 (消息列表, 丢掉条数)。
+    """按预算裁剪，分层保优先级。返回 (消息列表, 丢掉条数)。
 
-    messages[0] 必须是 system，永远保留。
+    三层优先级（高的先保，低的先裁）：
+      1. system（messages[0]，含跨会话记忆 / 项目卡 / 接续前情）——永远保留；
+      2. 最近消息——尾部至少留 min_keep 条，宁可挤也别只剩系统提示；
+      3. 早期消息——超预算时最先从头部丢掉。
+
+    工具说明书走独立 extra 预算，不在本函数里被普通消息挤掉。
+    messages[0] 必须是 system。
     """
     if len(messages) <= 1:
         return messages, 0
@@ -96,6 +102,7 @@ def fit(messages: list, budget: int, extra_chars: int = 0,
         used += cost
         start = i
 
+    # 最近消息保底：超预算也至少留 min_keep 条，系统提示之外不空手。
     if len(rest) - start < min_keep:
         start = max(0, len(rest) - min_keep)
 

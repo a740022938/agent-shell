@@ -71,6 +71,21 @@ check("开头不是孤立的 tool 消息", roles[1] != "tool", str(roles))
 tiny, _ = context.fit(chat(30), 50, TOOL_CHARS, 1.0, min_keep=2)
 check("预算极小也留内容", len(tiny) >= 2, f"{len(tiny)} 条")
 
+# 5b 分层优先级：system（记忆/项目卡/前情）恒留，早期先裁，最近保底
+sys_rich = {"role": "system",
+            "content": "记忆与项目卡：" + "项" * 200}
+msgs = [sys_rich]
+for i in range(20):
+    msgs.append({"role": "user", "content": f"早期问题 {i}" + "啊" * 30})
+    msgs.append({"role": "assistant", "content": f"早期回答 {i}" + "嗯" * 30})
+trim, dropped = context.fit(msgs, 1500, TOOL_CHARS, 1.0, min_keep=2)
+check("超预算 system 高优先级段仍保留", trim[0] is sys_rich, str(trim[0].get("content"))[:20])
+check("最近消息保底没被裁光", len(trim) - 1 >= 2, f"{len(trim)} 条")
+check("早期消息被最先裁掉", dropped > 0, f"dropped={dropped}")
+check("留下的是尾部最近几条",
+      trim[-1].get("content") == msgs[-1].get("content"),
+      str(trim[-1].get("content"))[:20])
+
 # 6 校准
 r = 1.0
 for _ in range(12):
