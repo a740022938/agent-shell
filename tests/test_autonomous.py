@@ -577,6 +577,73 @@ def main() -> int:
         taskmod.delete(rec["id"])
         taskmod.delete(done_rec["id"])
 
+        # 4.5 续跑提示带已落产物与验收证据（防重复副作用操作）
+        print("== 4.5 续跑产物/证据可见性 ==")
+
+        def last_user(agent) -> str:
+            for m in reversed(agent.session.messages):
+                if m.get("role") == "user":
+                    return m.get("content", "")
+            return ""
+
+        # 构造一条已有产物 + 未过证据的账，恢复后首次执行轮消息应带前缀。
+        h = taskmod.new("接着上次做", "shint")
+        h["state"] = taskmod.RUNNING
+        h["round"] = 1
+        h["artifacts"] = [
+            {"path": "src/main.py", "name": "main.py", "tool": "write_file"},
+            {"path": "tests/test_main.py", "name": "test_main.py", "tool": "write_file"},
+        ]
+        h["evidence"] = [
+            {"index": 0, "kind": "tests", "ok": False, "evidence": "1 failed", "bad": "断言 1 == 2 不成立"},
+            {"index": 1, "kind": "file", "ok": True, "evidence": "文件存在", "bad": ""},
+        ]
+        taskmod.save(h)
+
+        fake_h = FakeAgent()
+        rt_h = Runtime(fake_h, emit=lambda e: None, limits=limits, work_dir=str(tmp))
+        rt_h.load(h["id"])
+        rt_h.advance()                                   # running → checking
+        msg_h = last_user(fake_h)
+        check("续跑消息含已落产物路径", "src/main.py" in msg_h and "tests/test_main.py" in msg_h,
+              msg_h)
+        check("续跑消息带未过项摘要", "断言 1 == 2 不成立" in msg_h, msg_h)
+        check("续跑消息带已通过项", "已通过项" in msg_h, msg_h)
+        # 回炉坏项主体仍由 _rework_message 给出，前缀不吞掉它
+        check("回炉坏项主体保留", "上一轮验收没通过" in msg_h, msg_h)
+
+        # 无产物、无证据 → 不带产物段 / 证据段，消息回落到主体。
+        h2 = taskmod.new("全新接着做", "shint2")
+        h2["state"] = taskmod.RUNNING
+        h2["round"] = 1
+        taskmod.save(h2)
+        fake_h2 = FakeAgent()
+        rt_h2 = Runtime(fake_h2, emit=lambda e: None, limits=limits, work_dir=str(tmp))
+        rt_h2.load(h2["id"])
+        rt_h2.advance()
+        msg_h2 = last_user(fake_h2)
+        check("无产物不带产物段", "已落产物" not in msg_h2, msg_h2)
+        check("无证据不带证据段", "最近验收" not in msg_h2, msg_h2)
+        check("空 hint 不加多余空行", not msg_h2.startswith("\n"), msg_h2)
+
+        # 产物超 10 条只列前 10 并提示其余略过。
+        h3 = taskmod.new("多产物", "shint3")
+        h3["state"] = taskmod.RUNNING
+        h3["round"] = 1
+        h3["artifacts"] = [{"path": f"f{i}.py", "name": f"f{i}.py"} for i in range(12)]
+        taskmod.save(h3)
+        fake_h3 = FakeAgent()
+        rt_h3 = Runtime(fake_h3, emit=lambda e: None, limits=limits, work_dir=str(tmp))
+        rt_h3.load(h3["id"])
+        rt_h3.advance()
+        msg_h3 = last_user(fake_h3)
+        check("产物列前 10", "f0.py" in msg_h3 and "f9.py" in msg_h3, msg_h3)
+        check("超出部分提示略过", "其余 2 项略" in msg_h3, msg_h3)
+
+        taskmod.delete(h["id"])
+        taskmod.delete(h2["id"])
+        taskmod.delete(h3["id"])
+
     finally:
         taskmod._OVERRIDE_DIR = saved_dir
         registry.WORK_DIR = saved_work

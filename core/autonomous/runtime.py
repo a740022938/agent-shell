@@ -267,6 +267,9 @@ class Runtime:
             msg = self.task["goal"]
         else:
             msg = self._rework_message()
+        # 续跑防重复提醒：已落产物 + 最近验收证据作前缀，不改变回炉坏项主体。
+        hint = self._resume_hint()
+        msg = f"{hint}\n{msg}" if hint else msg
         self.agent.add_user(msg)
         self.task["round"] += 1
         self._save()
@@ -318,6 +321,48 @@ class Runtime:
         self._to(taskmod.REWORK, note="验收未通过，回炉修复")
 
     # ── 内部工具 ──
+
+    def _resume_hint(self) -> str:
+        """拼一段续跑防重复提醒：已落产物路径 + 最近一轮验收证据摘要。
+
+        只带路径与短摘要，不贴整段输出；账上无产物、无证据时返回空串。
+        这段是防重复副作用操作的可见性兜底，不改变回炉坏项主体。
+        """
+        lines: list[str] = []
+        arts = self.task.get("artifacts") or []
+        if arts:
+            paths = [a.get("path") for a in arts if isinstance(a, dict) and a.get("path")]
+            if paths:
+                head = paths[:10]
+                more = "" if len(paths) <= 10 else f"（其余 {len(paths) - 10} 项略）"
+                lines.append("已落产物（勿重复创建 / 覆盖，先核对现状）：")
+                for p in head:
+                    lines.append(f"- {p}")
+                if more:
+                    lines.append(more)
+
+        ev = self.task.get("evidence") or []
+        if ev:
+            bad_lines: list[str] = []
+            ok_lines: list[str] = []
+            for e in ev:
+                if not isinstance(e, dict):
+                    continue
+                idx = e.get("index", 0)
+                tag = "通过" if e.get("ok") else "未过"
+                brief = (e.get("bad") or e.get("evidence") or "").strip().splitlines()
+                brief = brief[0].strip() if brief else ""
+                if len(brief) > 80:
+                    brief = brief[:80] + "…"
+                item = f"- #{idx + 1} [{tag}] {brief}".rstrip()
+                (ok_lines if e.get("ok") else bad_lines).append(item)
+            if bad_lines:
+                lines.append("最近验收未过项：")
+                lines += bad_lines
+            if ok_lines:
+                lines.append("最近验收已通过项：")
+                lines += ok_lines
+        return "\n".join(lines)
 
     def _rework_message(self) -> str:
         ev = self.task["evidence"] or []
