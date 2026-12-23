@@ -56,6 +56,8 @@ def main():
     ok("_ensureAudio" in PAGE, "后端音频复用挂页面的隐藏节点")
     ok("appendChild" in PAGE, "音频节点插入文档避免游离元素限制")
     ok("vs[0] || null" in PAGE, "无普通话时兜底任意语音，先保证出声")
+    ok('"busy"' in PAGE or "busy" in PAGE, "后端合成期按钮置忙碌态")
+    ok("离线合成中" in PAGE, "等待期提示离线合成中")
     ok("attachSpeak(msgEl, currentBubble)" in PAGE, "done 后给实时气泡挂喇叭")
     ok("attachSpeak(b, bub)" in PAGE, "历史助手气泡也挂喇叭")
     ok("Speaker.stop()" in PAGE, "发送/新会话/切会话时打断朗读")

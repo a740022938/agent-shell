@@ -72,6 +72,7 @@ PAGE = r"""<!DOCTYPE html>
   .speak-btn { background: var(--chip); border: 1px solid var(--line); color: var(--sub);
     border-radius: 8px; width: 30px; height: 26px; font-size: 13px; cursor: pointer; line-height: 1; }
   .speak-btn.on { background: var(--me); color: #fff; border-color: var(--me); }
+  .speak-btn.busy { opacity: .55; }
   .thumbs { display: flex; gap: 8px; flex-wrap: wrap; padding: 6px 2px; }
   .thumbs .thumb { position: relative; width: 64px; height: 64px; }
   .thumbs .thumb img { width: 64px; height: 64px; object-fit: cover; border-radius: 10px; display: block; }
@@ -500,14 +501,16 @@ function attachSpeak(msgEl, textEl) {
   bar.className = "bot-actions";
   const b = document.createElement("button");
   b.className = "speak-btn";
+  const reset = () => { b.classList.remove("on", "busy"); b.textContent = "🔊"; b.title = "朗读这条"; };
   b.textContent = "🔊";
   b.title = "朗读这条";
   b.onclick = () => {
-    if (Speaker.speaking()) { Speaker.stop(); b.classList.remove("on"); return; }
+    if (Speaker.speaking()) { Speaker.stop(); reset(); return; }
     const txt = mdToPlain(textEl.textContent);
     if (!txt) return;
     b.classList.add("on");
-    Speaker.speak(txt, () => b.classList.remove("on"));
+    if (Speaker.useBackend()) { b.classList.add("busy"); b.textContent = "⏳"; b.title = "离线合成中…"; }
+    Speaker.speak(txt, reset);
   };
   bar.appendChild(b);
   msgEl.appendChild(bar);
