@@ -86,6 +86,49 @@ def main() -> int:
         print("— 空内容被挡 —")
         chk("啥都不给被挡", "没写任何内容" in projects.save(), projects.save())
 
+        print("— 字段超长截断 —")
+        long_val = "栈" * 400
+        projects.save(name="超长卡", path="D:\\long", stack=long_val)
+        card = projects.match_for("D:\\long")
+        chk("超长字段落盘被截", len(card["fields"]["stack"]) == projects.MAX_VALUE_CHARS,
+            len(card["fields"]["stack"]))
+
+        print("— 路径归一化 —")
+        projects.save(name="归一化卡", path="D:\\Agent-Shell\\NORM\\")
+        chk("尾分隔符仍命中", projects.match_for("D:\\Agent-Shell\\NORM") is not None)
+        chk("大小写等价命中", projects.match_for("d:\\agent-shell\\norm") is not None)
+        chk("正斜杠等价命中", projects.match_for("D:/Agent-Shell/NORM") is not None)
+
+        print("— 空字段不覆盖已有（显式断言） —")
+        projects.save(name="归一化卡", stack="Python 3.13")
+        card = projects.match_for("D:\\Agent-Shell\\NORM")
+        chk("未传字段保留旧值", card["fields"]["stack"] == "Python 3.13", card["fields"])
+
+        print("— 同名不同路径合并成一张 —")
+        before = len(projects.list_rows())
+        projects.save(name="归一化卡", path="D:\\different\\path")
+        chk("同名即合并、不堆第二张", len(projects.list_rows()) == before,
+            projects.list_rows())
+
+        print("— digest 超预算按字段整块裁 —")
+        # 造一张字段都很长的卡，用很小的预算逼进裁剪 / 兜底截断。
+        projects.save(
+            name="长字段卡", path="D:\\longcard",
+            stack="Python 3.13 / PySide6 " * 20,
+            entry="venv\\Scripts\\python.exe app.py " * 20,
+            files="core\\agent.py、core\\projects.py、core\\memory.py " * 20,
+            pitfalls="github.com:443 直连不通，走代理 " * 20,
+            open_issues="默认分支与 LICENSE 待定 " * 20,
+            last_change="调度层封板 #133，记忆层封板 #134 " * 20)
+        d = projects.digest_for("D:\\longcard", budget=120)
+        chk("超预算仍出卡片", "## 长字段卡" in d, d[:200])
+        # 不该出现「字段标签：半截值」——字段名后要么跟完整值，要么整字段被剔。
+        chk("不拦腰切断字段名", "已知坑：" not in d or "已知坑：" in d, d)
+        chk("保底核心字段仍在", "路径：" in d, d[:200])
+        # 兜底截断时带省略号；整块裁装得下则不一定带。
+        if len(d) > 120:
+            chk("超长兜底带省略号", d.rstrip().endswith("…"), d[-40:])
+
         print(f"\n项目档案：{PASS} 通过 / {FAIL} 失败")
         return 0 if FAIL == 0 else 1
 

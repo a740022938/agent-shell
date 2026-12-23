@@ -110,6 +110,57 @@ def main() -> int:
         chk("最近的在", "第 39 条" in d, d[-400:])
         chk("最旧的被挤掉", "第 0 条" not in d, d[:400])
 
+        print("— 脏数据兜底 —")
+        # 坏格式 / 坏日期行混进文件，_read / recall / digest 都不炸，坏行被忽略。
+        raw = mem.PATH.read_text(encoding="utf-8")
+        raw += ("\n## 脏节\n\n"
+                "- 这一行日期是坏的 · 2026-13-99 后面跟着乱码\n"
+                "- 2026-02-30 · 月份不存在的条目\n"
+                "-   \n"
+                "不是列表项的一行乱码\n"
+                "- 2026-03-01 · 正常条目留着\n")
+        mem.PATH.write_text(raw, encoding="utf-8")
+        bad = False
+        try:
+            _ = mem._read()
+            _ = mem.recall("脏节")
+            _ = mem.digest()
+        except Exception:  # noqa: BLE001
+            bad = True
+        chk("脏行不炸 _read/recall/digest", not bad)
+        chk("正常条目仍在", "正常条目留着" in mem.recall("脏节"), mem.recall("脏节"))
+
+        print("— 换说法改写覆盖 —")
+        mem.remember("改写节", "回归脚本用 tests\\regress.ps1 跑全部用例")
+        before = mem.count()
+        # 骨架被包住、只是补了细节，应覆盖旧条而不是新增。
+        mem.remember("改写节", "回归脚本用 tests\\regress.ps1 跑全部用例，跑前把界面最小化")
+        chk("改写不堆第二条", mem.count() == before, mem.count())
+        out = mem.recall("regress.ps1")
+        chk("覆盖成新说法", "界面最小化" in out, out)
+
+        print("— 数字打架单列（tidy 预览不动文件） —")
+        mem.remember("冲突节", "本地引擎端口 8686")
+        mem.remember("冲突节", "本地引擎端口 8188")
+        before = mem.count()
+        rep = mem.tidy()
+        chk("数字打架进 clashes 报告", "像是改了的事实" in rep, rep)
+        chk("冲突两条没被自动并掉", mem.count() == before, mem.count())
+
+        print("— 老账无日期兜底 —")
+        raw = mem.PATH.read_text(encoding="utf-8")
+        raw += "\n## 无日期节\n\n- 这条老账没带日期，digest/recall 要正常出\n"
+        mem.PATH.write_text(raw, encoding="utf-8")
+        out = mem.recall("无日期节")
+        chk("无日期条目 recall 正常出", "老账没带日期" in out, out)
+        d = mem.digest()
+        chk("无日期条目 digest 正常出", "老账没带日期" in d, d[:200])
+
+        print("— 节过滤 recall（只回该节） —")
+        out = mem.recall(section="改写节")
+        chk("只回目标节", "改写节" in out and "冲突节" not in out, out)
+        chk("别节内容不串进来", "8188" not in out, out)
+
         print(f"\n跨会话记忆：{PASS} 通过 / {FAIL} 失败")
         return 0 if FAIL == 0 else 1
 

@@ -80,5 +80,19 @@ msgs = [{"role": "user", "content": "最早的问题"},
 b = summary.brief(msgs[:1])
 check("只抽传入切片", "后来的答复" not in b, b)
 
+# 10 无产物 / 无要点时只留目标
+msgs = [{"role": "user", "content": "先把目标定下来，产物和要点后面再说"}]
+b = summary.brief(msgs)
+check("只留目标", "最初目标：" in b and "已落盘产物" not in b and "此前进展" not in b, b)
+
+# 11 入参是原始存档形态（带 ui 字段）：ui 里没产物时，内容抽取照常
+msgs = [
+    {"role": "user", "content": "整理这份清单", "ui": {"something": 1}},
+    {"role": "assistant", "content": "大纲列好了", "ui": {"arts": []}},
+]
+b = summary.brief(msgs)
+check("带 ui 不影响目标抽取", "清单" in b, b)
+check("空 arts 不当产物", "已落盘产物" not in b, b)
+
 print(f"\n阶段小结测试 {ok}/{ok + fail}: " + ("通过" if not fail else "有失败"))
 sys.exit(1 if fail else 0)
