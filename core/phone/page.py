@@ -56,7 +56,8 @@ PAGE = """<!DOCTYPE html>
   textarea { flex: 1; resize: none; border: 1px solid var(--line); border-radius: 12px; padding: 10px; font-size: 15px; max-height: 120px; font-family: inherit; }
   #send { background: var(--me); color: #fff; border: none; border-radius: 12px; padding: 10px 16px; font-size: 15px; }
   #send:disabled { opacity: .5; }
-  .reason { font-size: 12px; color: var(--sub); border-left: 2px solid var(--line); padding-left: 8px; margin: 4px 0; }
+  .reason { font-size: 12px; color: var(--sub); border-left: 2px solid var(--line); padding-left: 8px; margin: 4px 0; white-space: pre-wrap; word-break: break-word; }
+  .reason::before { content: "思考 · "; color: var(--me); opacity: .7; }
 </style>
 </head>
 <body>
@@ -82,6 +83,7 @@ const input = document.getElementById("input");
 const sendBtn = document.getElementById("send");
 let busy = false;
 let currentBubble = null;
+let currentReason = null;
 
 function setBusy(on) {
   busy = on;
@@ -215,7 +217,10 @@ function handle(ev) {
       break;
     }
     case "reasoning": {
-      const d = addDiv("reason", esc(ev.text || ""));
+      if (!currentReason) {
+        currentReason = addDiv("reason");
+      }
+      currentReason.textContent += ev.text || "";
       break;
     }
     case "tool_call":
@@ -238,6 +243,7 @@ function handle(ev) {
       break;
     case "done":
       currentBubble = null;
+      currentReason = null;
       setBusy(false);
       break;
     default:
@@ -275,6 +281,7 @@ sendBtn.onclick = async () => {
   input.value = "";
   setBusy(true);
   currentBubble = null;
+  currentReason = null;
   await postJSON("/api/chat", { text });
 };
 
