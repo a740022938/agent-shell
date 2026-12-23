@@ -541,12 +541,26 @@ function clearFeed() {
   currentReason = null;
 }
 
+function renderArtCard(art) {
+  const box = addDiv("artifact");
+  const name = art.name || "产物";
+  const kind = art.kind || "file";
+  const src = art.file ? fileUrl(art.file) : "";
+  let html = `<div class="art-meta">📎 ${esc(name)}</div>`;
+  if (kind === "image" && src) html += `<img class="art-img" src="${src}" alt="" onerror="this.remove()">`;
+  else if (kind === "audio" && src) html += `<audio controls src="${src}"></audio>`;
+  else if (kind === "video" && src) html += `<video controls src="${src}"></video>`;
+  else if (src) html += `<a class="art-dl" href="${src}" download="${esc(name)}">下载文件</a>`;
+  box.innerHTML = html;
+}
+
 function renderHistory(msgs) {
   clearFeed();
   (msgs || []).forEach(m => {
     if (m.role === "user") appendUser(m.content || "");
     else if (m.role === "assistant") {
       const b = addDiv("msg bot"); b.innerHTML = `<div class="bubble">${esc(m.content || "")}</div>`;
+      ((m.ui && m.ui.arts) || []).forEach(renderArtCard);
     } else if (m.role === "note") addDiv("note", esc(m.content || ""));
   });
 }

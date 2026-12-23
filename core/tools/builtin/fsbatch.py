@@ -6,8 +6,9 @@
 from __future__ import annotations
 
 import os
+from pathlib import Path
 
-from ... import fsbatch
+from ... import config, artifacts, fsbatch
 from ..registry import tool
 
 
@@ -175,4 +176,18 @@ def fs_batch(op: str = "rename", from_dir: str = ".", pattern: str = "*",
     if res["undo"]:
         lines.append(f"退回清单：{res['undo']}")
         lines.append(f"（不满意就调 fs_batch(undo=\"{res['undo']}\") 原路退回）")
+
+    # 落进本场产物目录的图片，补一行机器标记：内核的 marked 通道会把它记成
+    # 一张可预览的图卡（进产物账、随会话落盘）。批量归档进工作目录/下载夹的
+    # 普通文件不在此列，不会被误标成产物。
+    art_root = (Path(config.DATA_DIR) / artifacts.ROOT_NAME).resolve()
+    for r in res["done"]:
+        try:
+            rp = Path(r["dst"]).resolve()
+            rp.relative_to(art_root)
+        except (ValueError, OSError):
+            continue
+        if rp.suffix.lower() in artifacts.IMAGE and rp.is_file():
+            lines.append(f"{artifacts.MARK}{rp}")
+
     return "\n".join(lines)

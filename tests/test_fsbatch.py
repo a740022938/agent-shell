@@ -252,6 +252,30 @@ def main() -> int:
     else:
         ok(False, "报告里应该有退回清单那一行")
 
+    # ---------------------------------------------------------- 12. 产物目录图片补标记
+    print("\n[12] 拷进产物目录的图片登记成产物卡")
+    from core import config as cfg_mod
+    from core import artifacts as art_mod
+    old_data_dir = cfg_mod.DATA_DIR
+    cfg_mod.DATA_DIR = tmp
+    try:
+        art_dir = tmp / "artifacts" / "sess-demo"
+        (src / "pic.png").write_bytes(b"\x89PNG\r\n\x1a\n")
+        t_img = fs_tool.fs_batch(op="copy", from_dir=str(src), pattern="pic.png",
+                                 to_dir=str(art_dir), apply=True)
+        marked = [ln[len(art_mod.MARK):].strip()
+                  for ln in t_img.splitlines() if ln.startswith(art_mod.MARK.strip())]
+        ok(len(marked) == 1 and Path(marked[0]).name == "pic.png"
+           and Path(marked[0]).parent == art_dir,
+           "产物目录里的图片补一行 __ART__ 标记")
+
+        t_txt = fs_tool.fs_batch(op="copy", from_dir=str(src), pattern="note.txt",
+                                 to_dir=str(art_dir), apply=True)
+        ok(not any(ln.startswith(art_mod.MARK.strip()) for ln in t_txt.splitlines()),
+           "非图片产物不补标记")
+    finally:
+        cfg_mod.DATA_DIR = old_data_dir
+
     print(f"\n{'=' * 46}\n  PASS {PASS}   FAIL {FAIL}\n{'=' * 46}")
     registry.configure({"work_dir": str(OLD_WORK)})
     return 0 if FAIL == 0 else 1

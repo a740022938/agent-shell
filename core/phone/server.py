@@ -115,6 +115,29 @@ class PhoneServer:
             return out
         return ev
 
+    def _wrap_history(self, msgs: list) -> list:
+        """历史消息回传前，把产物路径换成文件 token（同 _rewrite 口径），不下发绝对路径。"""
+        out = []
+        for m in msgs or []:
+            if not isinstance(m, dict):
+                out.append(m)
+                continue
+            m = dict(m)
+            ui = m.get("ui")
+            if isinstance(ui, dict) and ui.get("arts"):
+                arts = []
+                for a in ui["arts"]:
+                    if not isinstance(a, dict):
+                        continue
+                    tok = self._register_file(a.get("path"))
+                    if not tok:
+                        continue
+                    arts.append({"name": a.get("name"), "kind": a.get("kind"),
+                                 "size": a.get("size"), "file": tok})
+                m["ui"] = {**ui, "arts": arts}
+            out.append(m)
+        return out
+
     # ── 生命周期 ──────────────────────────────────────────────
 
     def start(self) -> None:
@@ -218,7 +241,7 @@ class _Handler(BaseHTTPRequestHandler):
             r = self._phone().remote
             self._json({
                 "busy": r.busy,
-                "history": r.history(),
+                "history": self._phone()._wrap_history(r.history()),
                 "settings": r.current(),
                 "session": r.current_session(),
                 "sessions": r.list_sessions(),
@@ -402,7 +425,7 @@ class _Handler(BaseHTTPRequestHandler):
             try:
                 remote.new_session()
                 self._json({"ok": True, "session": remote.current_session(),
-                            "history": remote.history(),
+                            "history": self._phone()._wrap_history(remote.history()),
                             "sessions": remote.list_sessions()})
             except RuntimeError as e:
                 self._json({"ok": False, "error": str(e)}, 409)
@@ -412,7 +435,7 @@ class _Handler(BaseHTTPRequestHandler):
             try:
                 remote.load_session(str(body.get("sid", "")))
                 self._json({"ok": True, "session": remote.current_session(),
-                            "history": remote.history(),
+                            "history": self._phone()._wrap_history(remote.history()),
                             "sessions": remote.list_sessions()})
             except ValueError as e:
                 self._json({"ok": False, "error": str(e)}, 400)

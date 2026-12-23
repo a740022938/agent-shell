@@ -284,6 +284,19 @@ def main():
     check("artifact 换成 file token 且不下发绝对路径",
           bool(rw) and "file" in rw and "path" not in rw, str(rw))
 
+    # 历史回填：历史消息里的产物路径同样换成 file token，不下发绝对路径
+    hist_msgs = [
+        {"role": "assistant", "content": "见图",
+         "ui": {"arts": [{"path": str(art), "name": "out.png",
+                           "kind": "image", "size": len(png)}]}}
+    ]
+    wh = ps._wrap_history(hist_msgs)
+    ha = wh[0]["ui"]["arts"][0]
+    check("历史产物路径换成 file token 且去掉绝对路径",
+          bool(ha.get("file")) and "path" not in ha, str(ha))
+    check("历史产物保留名称/类型",
+          ha.get("name") == "out.png" and ha.get("kind") == "image", str(ha))
+
     # 回传图（附件库）：IMAGE 事件换 token，文件可回传
     img_ev = {"type": "image", "images": [att_id]}
     rw = ps._rewrite(img_ev)
