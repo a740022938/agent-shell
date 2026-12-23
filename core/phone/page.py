@@ -169,7 +169,7 @@ PAGE = r"""<!DOCTYPE html>
     </label>
     <label>朗读方式
       <select id="selMode">
-        <option value="auto">自动（有普通话用浏览器，否则后端合成）</option>
+        <option value="auto">自动（有语音用浏览器，否则后端合成）</option>
         <option value="browser">浏览器语音</option>
         <option value="backend">后端合成（离线普通话）</option>
       </select>
@@ -361,13 +361,13 @@ const Speaker = {
       vs.find(v => /zh[-_]cn/i.test(v.locale)) ||                  // 精确：中国大陆普通话
       vs.find(v => this._mandarin(v) && !this._cantonese(v)) ||    // 简体/普通话变体
       vs.find(v => /^zh/i.test(this._norm(v)) && !this._cantonese(v)) || // 其它非粤非繁中文
-      null;
+      vs[0] || null;                                               // 兜底：任意可用语音，先保证能出声
   },
   useBackend() {
     if (this.mode === "backend") return true;
     if (this.mode === "browser") return false;
-    // auto：选到普通话用浏览器；没选到、或唯一可用是粤语，回落后端离线合成
-    return !this.voice || this._cantonese(this.voice);
+    // auto：浏览器有可用语音就走浏览器（哪怕是粤语，也比无声强）；完全没语音才回落后端
+    return !this.voice || !this.ok;
   },
   speak(text, onEnd) {
     if (!text) return;
@@ -382,25 +382,43 @@ const Speaker = {
     speechSynthesis.speak(u);
   },
   async _playBackend(text, onEnd) {
-    const done = () => { this._audio = null; this._pending = false; onEnd && onEnd(); };
+    const done = () => { this._pending = false; onEnd && onEnd(); };
     this._pending = true;
     try {
       const r = await postJSON("/api/tts", { text, rate: this.rate });
       const j = await r.json();
       if (!j.ok || !j.file) { done(); return; }
-      const a = new Audio(fileUrl(j.file));
-      this._audio = a;
+      const a = this._ensureAudio();
+      a.src = fileUrl(j.file);
       a.onended = done;
       a.onerror = done;
       a.play().catch(done);
     } catch { done(); }
   },
+  _ensureAudio() {
+    if (!this._audio) {
+      const a = new Audio();
+      a.preload = "auto";
+      a.style.display = "none";
+      document.body.appendChild(a);
+      this._audio = a;
+    }
+    return this._audio;
+  },
   stop() {
     this._pending = false;
     if (this.ok) speechSynthesis.cancel();
-    if (this._audio) { this._audio.pause(); this._audio = null; }
+    if (this._audio) {
+      this._audio.pause();
+      this._audio.removeAttribute("src");
+      this._audio.load();
+    }
   },
-  speaking() { return (this.ok && speechSynthesis.speaking) || !!this._audio || this._pending; }
+  speaking() {
+    const web = this.ok && speechSynthesis.speaking;
+    const be = this._audio && !this._audio.paused;
+    return web || be || this._pending;
+  }
 };
 function fillVoiceOptions() {
   if (!Speaker.ok) return;
