@@ -727,11 +727,13 @@ class Agent:
             pk = treg.parked()
             if not pk:
                 return ""
-            lines = ["", "还有这些组没挂上（省上下文，用到再说）："]
+            lines = ["", "以下功能组工具都已装好、对应服务也在线；本轮为省上下文"
+                         "暂不下发说明书，处于挂起待激活（不是未安装或未接入）："]
             for g, names in pk.items():
                 lines.append("  " + toolnames.group_brief(g, names))
-            lines.append("要用其中某类功能，先调 enable_group(组名) 把它挂上，"
-                         "挂上后下一步就能直接调；传 all 一次全挂。")
+            lines.append("需要哪类先调 enable_group(组名) 激活，下一步就能直接调；"
+                         "传 all 一次全部激活。这些组是挂起而非缺失，"
+                         "别把它们说成没接上、没装或缺失。")
             return "\n".join(lines)
 
         def open_text() -> str:

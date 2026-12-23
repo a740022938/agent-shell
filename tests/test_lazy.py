@@ -214,8 +214,8 @@ chk("确实发了两轮请求", len(SEEN) >= 2, len(SEEN))
 if len(SEEN) >= 2:
     chk("第一轮是懒加载的窄表", SEEN[0]["tools"] < full_n, SEEN[0]["tools"])
     chk("第一轮名单里没有截屏", "screen_shot" not in SEEN[0]["names"])
-    chk("第一轮 system 里写着「还有这些组没挂上」",
-        "还有这些组没挂上" in SEEN[0]["system"])
+    chk("第一轮 system 里写明这些组挂起待激活",
+        "挂起待激活" in SEEN[0]["system"])
     chk("第一轮 system 里点到了桌面",
         "【桌面】" in SEEN[0]["system"] or "桌面" in SEEN[0]["system"])
     chk("第二轮多带了那一组",

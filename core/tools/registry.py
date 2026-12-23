@@ -301,7 +301,7 @@ def is_active(group: str) -> bool:
 def parked() -> dict:
     """挂起中（没下发）的工具，按组汇总：{组名: [工具名]}。
 
-    给 system prompt 里那句「还有这些没挂上」用——不说这一句，
+    给 system prompt 里那句「挂起待激活」用——不说这一句，
     模型会以为手上没有这些能力，直接告诉用户「做不到」。
     """
     if ACTIVE_GROUPS is None:

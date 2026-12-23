@@ -169,6 +169,9 @@ GROUPS = {
     "image": "出图",
     "browser": "浏览器",
     "demo": "样例",
+    "media": "多媒体",
+    "freedl": "下载",
+    "disk": "磁盘清理",
     "system": "系统",
 }
 

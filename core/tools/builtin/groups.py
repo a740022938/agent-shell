@@ -21,8 +21,9 @@ PARAMS = {
             "type": "string",
             "description": "组名用英文：desktop 桌面 / ui 控件 / flow 流程 / "
                            "job 任务 / web 联网 / shell 命令 / fs 文件 / "
-                           "memory 记忆 / mcp:browser 浏览器 / mcp:demo 样例；"
-                           "传 all 一次全挂；不传则列出当前挂起的组",
+                           "memory 记忆 / mcp:browser 浏览器 / mcp:media 多媒体 / "
+                           "mcp:freedl 下载 / mcp:disk 磁盘清理 / mcp:demo 样例；"
+                           "传 all 一次全部激活；不传则列出当前挂起的组",
         }
     },
 }
@@ -46,8 +47,8 @@ def _title(g: str) -> str:
 
 @tool(
     "enable_group",
-    "手上暂时没有某类工具，就把那一组挂上来。挂上后下一步直接调它们。"
-    "先看 system prompt 末尾「还有这些组没挂上」那段写的有哪些组，别猜组名。",
+    "手上暂时没有某类工具，就把那一组激活挂上来。激活后下一步直接调它们。"
+    "先看 system prompt 末尾「挂起待激活」那段写的有哪些组，别猜组名。",
     PARAMS,
     group="meta",
     mode="read",
