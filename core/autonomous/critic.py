@@ -47,6 +47,48 @@ TESTS = "tests"
 FILE = "file"
 BUILD_EXE = "build_exe"
 
+# 回炉失败类别（面向验收场景，不套工具失败的 param/permission 那一套）。
+CAT_MISSING = "产物缺失"
+CAT_TEST_FAIL = "测试失败"
+CAT_CMD_ERR = "命令报错"
+CAT_EXE_FAIL = "exe 起不来"
+CAT_OTHER = "其他"
+
+# 关键词 → 类别（小写子串；越具体越靠前，先命中先给）。
+_CAT_RULES = [
+    (CAT_MISSING, ("文件不存在", "文件为空", "找不到", "does not exist",
+                   "file not found", "缺失", "空文件")),
+    (CAT_TEST_FAIL, ("断言", "assertion", "failed", "traceback", "失败标记",
+                     "测试", "passed", "未含期望字样")),
+    (CAT_EXE_FAIL, ("冒烟", "exe", "启动", "可执行")),
+    (CAT_CMD_ERR, ("退出码", "退出码非 0", "命令没跑起来", "起不来",
+                   "命令不存在", "not recognized", "非零")),
+]
+
+
+def classify_fail(kind: str, bad: str, evidence: str = "") -> str:
+    """按判据类型 + 坏项/证据关键词归成回炉失败类别。
+
+    只归类不改写证据原文；认不出归「其他」。类别给回炉材料做方向提示，
+    不影响判据判定与回炉主材料。
+    """
+    text = f"{bad or ''} {evidence or ''}".lower()
+    if kind == BUILD_EXE:
+        # exe 存在性问题归产物缺失，冒烟启动失败归 exe 起不来。
+        if any(k in text for k in ("文件不存在", "文件为空", "缺失", "does not exist")):
+            return CAT_MISSING
+        return CAT_EXE_FAIL
+    if kind == FILE:
+        return CAT_MISSING
+    if kind == TESTS:
+        return CAT_TEST_FAIL
+    if kind == EXIT_CODE:
+        return CAT_CMD_ERR
+    for cat, keys in _CAT_RULES:
+        if any(k in text for k in keys):
+            return cat
+    return CAT_OTHER
+
 
 def _tail(out: str, lines: int = EVIDENCE_LINES) -> str:
     parts = (out or "").splitlines()

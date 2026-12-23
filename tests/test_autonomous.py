@@ -382,6 +382,24 @@ def main() -> int:
             artifacts=[{"path": "hooked.py"}])
         check("命令类判据不挂钩提示", res_c["ok"], res_c)
 
+        # ── 3.0b 回炉失败类别归类（5.3）──
+        print("== 3.0b 失败归类 ==")
+        check("file 缺文件 → 产物缺失",
+              critic.classify_fail("file", "文件不存在：x.py") == critic.CAT_MISSING)
+        check("file 空文件 → 产物缺失",
+              critic.classify_fail("file", "文件为空：x.py") == critic.CAT_MISSING)
+        check("tests 断言失败 → 测试失败",
+              critic.classify_fail("tests", "输出含失败标记：failed",
+                                   "assertionerror") == critic.CAT_TEST_FAIL)
+        check("exit_code 非 0 → 命令报错",
+              critic.classify_fail("exit_code", "退出码 1") == critic.CAT_CMD_ERR)
+        check("build_exe 缺文件 → 产物缺失",
+              critic.classify_fail("build_exe", "文件不存在：x.exe") == critic.CAT_MISSING)
+        check("build_exe 冒烟非 0 → exe 起不来",
+              critic.classify_fail("build_exe", "exe 冒烟退出码 1") == critic.CAT_EXE_FAIL)
+        check("认不出 → 其他",
+              critic.classify_fail("weird", "奇怪的错") == critic.CAT_OTHER)
+
         # ── 3.1 判据事前体检（5.1）──
         print("== 3.1 验收标准校验 ==")
         v = critic.validate([
@@ -688,6 +706,27 @@ def main() -> int:
         taskmod.delete(h["id"])
         taskmod.delete(h2["id"])
         taskmod.delete(h3["id"])
+
+        # 4.6 回炉未过项带失败类别标签，证据原文紧随不改写
+        print("== 4.6 回炉类别标签 ==")
+        rw = taskmod.new("归类回炉", "srw")
+        rw["state"] = taskmod.REWORK
+        rw["evidence"] = [
+            {"index": 0, "kind": "tests", "ok": False,
+             "evidence": "exit=1\nAssertionError: 1 == 2", "bad": "输出含失败标记：failed"},
+            {"index": 1, "kind": "file", "ok": False,
+             "evidence": "文件不存在：miss.py", "bad": "文件不存在：miss.py"},
+        ]
+        taskmod.save(rw)
+        fake_rw = FakeAgent()
+        rt_rw = Runtime(fake_rw, emit=lambda e: None, limits=limits, work_dir=str(tmp))
+        rt_rw.load(rw["id"])
+        msg_rw = rt_rw._rework_message()
+        check("测试失败标签进回炉消息", "【测试失败】" in msg_rw, msg_rw)
+        check("产物缺失标签进回炉消息", "【产物缺失】" in msg_rw, msg_rw)
+        check("证据原文保留", "AssertionError: 1 == 2" in msg_rw, msg_rw)
+        check("回炉主体引导句保留", "上一轮验收没通过" in msg_rw, msg_rw)
+        taskmod.delete(rw["id"])
 
     finally:
         taskmod._OVERRIDE_DIR = saved_dir

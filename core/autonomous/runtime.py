@@ -370,7 +370,10 @@ class Runtime:
         lines = ["上一轮验收没通过，请针对以下问题修复，不要改动验收标准："]
         for e in ev:
             if not e.get("ok"):
-                lines.append(f"- #{e['index'] + 1} [{e['kind']}] {e.get('bad') or ''}")
+                cat = critic.classify_fail(e.get("kind"), e.get("bad") or "",
+                                           e.get("evidence") or "")
+                lines.append(f"- #{e['index'] + 1} [{e['kind']}] 【{cat}】"
+                             f" {e.get('bad') or ''}")
                 if e.get("evidence"):
                     lines.append("证据：\n" + e["evidence"])
         if len(self.task["result"]["bad"]) > len(ev):
