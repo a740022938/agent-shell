@@ -21,7 +21,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
-from . import config, execenv, execproc
+from . import execenv, execproc
 
 # msiexec 的退出码是 Windows Installer 的官方表，常见的这几个占了九成现场
 MSI_CODES = {
