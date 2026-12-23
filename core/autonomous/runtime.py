@@ -91,6 +91,53 @@ def clean_plan(text: str) -> list[str]:
     return out
 
 
+# STUCK 指纹：去路径 / 数字 / 多余空白后压成短关键词，避免同样的报错因
+# 绝对路径、行号、计数不同而判成两个动作；只存归一化短串，不存原文。
+_ERR_PATH = re.compile(r"[A-Za-z]:[\\/][^\s]*|/[^\s]+")
+_ERR_DIGIT = re.compile(r"\d+")
+_ERR_SPACE = re.compile(r"\s+")
+
+
+def _norm_brief(brief: str) -> str:
+    """把失败摘要归一化成短关键词：首行、小写、去路径/数字/空白、截 80 字。"""
+    line = ""
+    for ln in str(brief or "").splitlines():
+        if ln.strip():
+            line = ln.strip()
+            break
+    line = line.lower()
+    line = _ERR_PATH.sub(" ", line)
+    line = _ERR_DIGIT.sub(" ", line)
+    line = _ERR_SPACE.sub(" ", line).strip()
+    return line[:80]
+
+
+def _stuck_key(trace: list[dict]) -> str:
+    """从本轮工具留痕归一化出「动作 + 报错」指纹。
+
+    工具名排序去重；失败条目取归一化摘要。只在出现失败条目时才构成死循环
+    指纹（反复在同一报错上打转）；纯成功轮、无工具调用都返回空串，不臆造
+    死循环。
+    """
+    tools: set[str] = set()
+    errs: list[str] = []
+    for t in (trace or []):
+        if not isinstance(t, dict):
+            continue
+        name = t.get("name")
+        if name:
+            tools.add(str(name))
+        if not t.get("ok"):
+            eb = _norm_brief(t.get("brief") or "")
+            if eb:
+                errs.append(eb)
+    if not errs:
+        return ""
+    tools_s = ",".join(sorted(tools))
+    errs_s = ",".join(sorted(set(errs)))
+    return f"tools={tools_s}|err={errs_s}"
+
+
 class Runtime:
     def __init__(self, agent, emit, limits: dict = None, work_dir: str = None):
         self.agent = agent
@@ -229,6 +276,11 @@ class Runtime:
         said = (self.agent._said or "").strip()
         self._collect_artifacts()
         self._collect_usage()
+
+        # 死循环护栏：按本轮「动作 + 报错」指纹记一笔。指纹没变累加、变了归零，
+        # 由 guard.note_action 内部按 key 相等处理；指纹只存归一化短串。
+        stuck = _stuck_key(getattr(self.agent, "_trace", []) or [])
+        self.guard.note_action(self.task, stuck)
 
         if not said and not self.task["artifacts"]:
             self.guard.note_empty(self.task)

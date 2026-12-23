@@ -33,6 +33,7 @@ class FakeAgent:
         self.session = Session()
         self._said = said
         self._artifacts = artifacts or []
+        self._trace = []
         self.run_calls = 0
 
     def add_user(self, text, images=None):
@@ -443,6 +444,86 @@ def main() -> int:
         check("回炉触顶 → blocked", rt2.task["state"] == taskmod.BLOCKED,
               rt2.task["state"])
         check("回炉记到 1", rt2.task["rework"] == 1, rt2.task["rework"])
+
+        # 4.2b STUCK 死循环护栏接线：同一动作 + 同一报错连续 N 次 → 触顶 blocked。
+        print("== 4.2b STUCK 护栏接线 ==")
+        limits_stuck = {**limits, "max_rework": 99, "max_stuck": 3, "max_empty": 99}
+
+        def stuck_trace():
+            return [{"name": "run_shell", "ok": False, "kind": "runtime",
+                     "brief": "AssertionError: expected 1 got 2 at /tmp/a.py:42",
+                     "paths": [], "ts": 0.0}]
+
+        # 连续三轮相同工具 + 相同归一化报错 → stuck_count 累加，触顶判 STUCK。
+        evs_s = []
+        fake_s = FakeAgent()
+        fake_s._trace = stuck_trace()
+        rt_s = Runtime(fake_s, emit=lambda e: evs_s.append(e), limits=limits_stuck)
+        rt_s.start("反复修一个报错", "sstuck")
+        rt_s.advance()                                  # planning → awaiting
+        rt_s.confirm_acceptance([{"kind": "file", "path": "x.py"}])
+
+        rt_s.advance()                                  # running → checking（轮1）
+        check("首轮记一次 stuck", rt_s.task["guard"]["stuck_count"] == 1,
+              rt_s.task["guard"])
+        # 回炉：checking 未过 → rework → running，再喂相同指纹。
+        rt_s.advance()                                  # checking → rework
+        rt_s.advance()                                  # rework → running
+        rt_s.advance()                                  # running → checking（轮2）
+        check("次轮相同指纹累加", rt_s.task["guard"]["stuck_count"] == 2,
+              rt_s.task["guard"])
+        rt_s.advance()                                  # checking → rework
+        rt_s.advance()                                  # rework → running
+        rt_s.advance()                                  # running → checking（轮3）
+        check("三轮相同指纹累加到 3", rt_s.task["guard"]["stuck_count"] == 3,
+              rt_s.task["guard"])
+        rt_s.advance()                                  # checking 再过护栏 → blocked
+        check("触顶后 blocked", rt_s.task["state"] == taskmod.BLOCKED,
+              rt_s.task["state"])
+        stuck_ev = [e for e in evs_s if e["type"] == "guard"]
+        check("抛了 STUCK 护栏事件",
+              any(e["kind"] == "stuck" for e in stuck_ev),
+              [e.get("kind") for e in stuck_ev])
+
+        # 换动作 / 换报错 → 计数归零，不触顶。
+        evs_x = []
+        fake_x = FakeAgent()
+        fake_x._trace = [{"name": "read_file", "ok": True, "kind": "runtime",
+                          "brief": "", "paths": [], "ts": 0.0}]
+        rt_x = Runtime(fake_x, emit=lambda e: evs_x.append(e), limits=limits_stuck)
+        rt_x.start("换路子", "sx")
+        rt_x.advance()
+        rt_x.confirm_acceptance([{"kind": "file", "path": "x.py"}])
+        rt_x.advance()                                  # running → checking
+        check("成功动作不涨 stuck", rt_x.task["guard"]["stuck_count"] == 0,
+              rt_x.task["guard"])
+
+        # 本轮无工具调用、无失败条目 → 空指纹，不臆造死循环，计数不涨。
+        evs_e = []
+        fake_e = FakeAgent()
+        fake_e._trace = []
+        rt_e = Runtime(fake_e, emit=lambda e: evs_e.append(e), limits=limits_stuck)
+        rt_e.start("空转", "se")
+        rt_e.advance()
+        rt_e.confirm_acceptance([{"kind": "file", "path": "x.py"}])
+        rt_e.advance()                                  # running → checking
+        check("空指纹计数保持 0", rt_e.task["guard"]["stuck_count"] == 0,
+              rt_e.task["guard"])
+
+        # 归一化：路径 / 数字不同但报错关键词相同，应判同一指纹。
+        from core.autonomous.runtime import _stuck_key, _norm_brief
+        k1 = _stuck_key([{"name": "run_shell", "ok": False,
+                          "brief": "Error: cannot open /tmp/a.py line 12"}])
+        k2 = _stuck_key([{"name": "run_shell", "ok": False,
+                          "brief": "Error: cannot open /tmp/b.py line 99"}])
+        check("路径/数字归一后同指纹", k1 == k2, (k1, k2))
+        k3 = _stuck_key([{"name": "run_shell", "ok": False,
+                          "brief": "Error: permission denied"}])
+        check("换报错关键词判不同指纹", k1 != k3, (k1, k3))
+        check("归一化去路径数字",
+              _norm_brief("Error: cannot open /tmp/a.py line 12") ==
+              "error: cannot open line", _norm_brief("Error: cannot open /tmp/a.py line 12"))
+        check("空指纹", _stuck_key([]) == "" and _stuck_key(None) == "")
 
         # 4.3 终态不再推进
         before = rt2.task["state"]

@@ -43,12 +43,17 @@ class Guard:
         """记一个动作指纹。key 是「命令 / 工具 + 关键报错」的归一化串。
 
         同一指纹连续出现 → 死循环计数累加；换了动作 → 计数归零。
+        空 key（本轮无工具调用、无失败条目）不臆造死循环，计数保持不涨。
         """
         g = task.setdefault("guard", {})
-        if key and key == g.get("stuck_key"):
+        if not key:
+            g["stuck_key"] = ""
+            g["stuck_count"] = 0
+            return
+        if key == g.get("stuck_key"):
             g["stuck_count"] = int(g.get("stuck_count", 0)) + 1
         else:
-            g["stuck_key"] = key or ""
+            g["stuck_key"] = key
             g["stuck_count"] = 1
 
     def note_empty(self, task: dict) -> None:
