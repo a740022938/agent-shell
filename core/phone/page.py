@@ -84,10 +84,19 @@ PAGE = r"""<!DOCTYPE html>
   .tr-result.open .tr-body { display: block; }
   .tr-result .caret { transition: transform .15s; }
   .tr-result.open .caret { transform: rotate(90deg); }
-  /* 设置面板 */
+  /* 设置面板：底部抽屉浮层 */
+  #mask { position: fixed; inset: 0; background: rgba(20,24,32,.35); z-index: 10; display: none; }
+  #mask.open { display: block; }
   #gear { background: none; border: none; font-size: 18px; color: var(--sub); padding: 4px 6px; }
-  .settings { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 12px; display: none; flex-direction: column; gap: 10px; }
-  .settings.open { display: flex; }
+  .settings { position: fixed; left: 50%; bottom: 0; width: min(680px, 100%); z-index: 11;
+    background: var(--card); border: 1px solid var(--line); border-bottom: none;
+    border-radius: 16px 16px 0 0; padding: 16px; display: flex; flex-direction: column; gap: 10px;
+    max-height: 72vh; overflow-y: auto; transform: translateX(-50%) translateY(105%);
+    transition: transform .22s ease; }
+  .settings.open { transform: translateX(-50%) translateY(0); }
+  .settings .head { display: flex; align-items: center; justify-content: space-between; }
+  .settings .head h3 { font-size: 15px; margin: 0; }
+  .settings .close { background: none; border: none; font-size: 18px; color: var(--sub); padding: 4px 8px; }
   .settings label { font-size: 12px; color: var(--sub); display: flex; flex-direction: column; gap: 4px; }
   .settings select { border: 1px solid var(--line); border-radius: 10px; padding: 8px; font-size: 14px; background: #fff; color: var(--ink); }
   .settings .row { display: flex; gap: 8px; }
@@ -103,7 +112,9 @@ PAGE = r"""<!DOCTYPE html>
     <div class="status"><span class="dot" id="dot"></span><span id="stat">连接中…</span><button id="gear" title="设置">⚙</button></div>
   </header>
   <div id="feed"></div>
+  <div id="mask"></div>
   <div class="settings" id="settings">
+    <div class="head"><h3>设置</h3><button class="close" id="closeSettings" title="关闭">×</button></div>
     <label>服务商
       <select id="selProvider"></select>
     </label>
@@ -145,6 +156,8 @@ const attachBtn = document.getElementById("attach");
 const thumbs = document.getElementById("thumbs");
 const gearBtn = document.getElementById("gear");
 const settingsBox = document.getElementById("settings");
+const mask = document.getElementById("mask");
+const closeBtn = document.getElementById("closeSettings");
 const selProvider = document.getElementById("selProvider");
 const selModel = document.getElementById("selModel");
 const selThink = document.getElementById("selThink");
@@ -505,7 +518,15 @@ stopBtn.onclick = async () => {
   setBusy(false);
 };
 
-gearBtn.onclick = () => settingsBox.classList.toggle("open");
+function toggleSettings(open) {
+  const on = open == null ? !settingsBox.classList.contains("open") : open;
+  settingsBox.classList.toggle("open", on);
+  mask.classList.toggle("open", on);
+}
+
+gearBtn.onclick = () => toggleSettings();
+mask.onclick = () => toggleSettings(false);
+closeBtn.onclick = () => toggleSettings(false);
 
 selProvider.onchange = async () => {
   const r = await postJSON("/api/switch-provider", { name: selProvider.value });
