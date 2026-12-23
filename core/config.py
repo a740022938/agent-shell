@@ -450,15 +450,25 @@ _EXEC_DEFAULTS = {
 }
 
 
+# 阈值类型：超时类按下限 1 秒收口，截断 / 保留长度类按下限 0 收口。
+# 配置写成负数 / 脏值时在出口夹紧，不把负值传进 communicate(timeout) 或截断切片。
+_TIMEOUT_KEYS = {"default_timeout", "max_timeout", "background_timeout"}
+_LEN_KEYS = {"max_out", "text_keep"}
+
+
 def exec_cfg(key: str, fallback: int | None = None) -> int:
-    """读 tools.exec 下的整数阈值；缺省/读不到回落 _EXEC_DEFAULTS 或 fallback。"""
+    """读 tools.exec 下的整数阈值；缺省/读不到回落 _EXEC_DEFAULTS 或 fallback。
+
+    出口按阈值类型按下限夹紧：超时类 ≥1 秒，长度类 ≥0；非数字 / 空值回落默认。
+    """
+    floor = 1 if key in _TIMEOUT_KEYS else 0
     try:
         cfg = load()
         exec_cfg = (cfg.get("tools") or {}).get("exec") or {}
         raw = exec_cfg.get(key)
         val = int(raw) if raw is not None else None
         if val is not None:
-            return val
+            return val if val >= floor else floor
         return _EXEC_DEFAULTS.get(key, fallback if fallback is not None else 0)
     except (TypeError, ValueError, OSError):
         return _EXEC_DEFAULTS.get(key, fallback if fallback is not None else 0)
