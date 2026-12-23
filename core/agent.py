@@ -339,6 +339,11 @@ def wire_message(m: dict, can_see: bool) -> dict:
     # 也白白让模型去读一串它用不上的东西。
     if "ui" in m:
         m = {k: v for k, v in m.items() if k != "ui"}
+    # assistant 消息的 images 是工具回传图卡（翻历史还原用），不回灌模型；
+    # 多模态附件只认 user 上传图。
+    if m.get("role") != "user":
+        m.pop("images", None)
+        return m
     if not imgs:
         return m
     parts = []
@@ -424,6 +429,9 @@ class Agent:
         # 收尾自检：这轮落了盘的东西 + 已经被叫回来补过几次
         self._artifacts = []
         self._verifies = 0
+        # 本轮工具回传的附件图 id（read_file 看图 / 出图 / 截图）：实时推界面，
+        # 收尾落进 assistant 消息 images，翻历史时还能还原图卡。
+        self._turn_imgs: list[str] = []
         # 工具结果分层留痕：状态 / 一句话摘要 / 产物路径 / 时间戳（不存完整输出）。
         # 复用现有断点账，不另开大存储；跨轮恢复时能回溯每步成败与落点。
         self._trace = []
@@ -638,6 +646,7 @@ class Agent:
         self._said = ""                     # 这一轮最后那段正文
         self._turn_saved = False            # 这一轮落过 assistant 没有，收尾别重复记
         self._artifacts = []                # 收尾自检要核的产物
+        self._turn_imgs = []                # 本轮工具回传图，翻历史要还原
         self._verifies = 0
         self._trace = []                    # 工具结果分层留痕（状态/摘要/路径/时间）
         self._plan_steps = []               # 最近一次 update_plan 的步骤（留作断点临时结论）
@@ -948,14 +957,14 @@ class Agent:
                     if self._small:
                         # 寒暄没有产物，也没有假账可查：直接收尾。
                         # 让自检在这儿插一句"没核实"，只会把一句招呼变成一段报告。
-                        self.session.add_assistant(text, ui=self._ui_brief_data())
+                        self.session.add_assistant(text, ui=self._ui_brief_data(), images=self._turn_imgs or None)
                         self._turn_saved = True
                         self._finish("完成")
                         return
                     if self._plan_turn:
                         # 规划轮只交计划条目，不交付落盘产物：不进产物自检回炉，
                         # 直接把计划落会话收尾，交给自治运行时去转执行轮。
-                        self.session.add_assistant(text, ui=self._ui_brief_data())
+                        self.session.add_assistant(text, ui=self._ui_brief_data(), images=self._turn_imgs or None)
                         self._turn_saved = True
                         self._finish("完成")
                         return
@@ -974,7 +983,7 @@ class Agent:
                         continue
                     # 先落回答、再落证据：会话里的顺序要和界面上看到的一样
                     #（界面上回答是流式先出现的，提示跟在它后面）
-                    self.session.add_assistant(text, ui=self._ui_brief_data())
+                    self.session.add_assistant(text, ui=self._ui_brief_data(), images=self._turn_imgs or None)
                     self._turn_saved = True          # 已经落了，收尾别再补一条
                     # 结论留在会话里：过一周翻记录，也能看见当时核没核、核出了什么
                     note = verify.note_text(v, exhausted=not v["ok"])
@@ -1354,6 +1363,9 @@ class Agent:
                    "kind": kind})
         if raw_imgs:
             # 回传图推给界面（出图/截图/抽帧）；不管模型看不看图，人在界面都要见着。
+            for i in raw_imgs:
+                if i not in self._turn_imgs:
+                    self._turn_imgs.append(i)
             self.emit({"type": events.IMAGE, "images": list(raw_imgs)})
         self._ui_tool(name, args, ok, elapsed)
         self._trace_tool(name, ok, kind, out)
@@ -1707,7 +1719,7 @@ class Agent:
                 f"> {err}\n>\n"
                 f"> 接着说一句就行：换个办法绕过去 / 这活先不做了。")
         self.emit({"type": events.DELTA, "text": "\n\n" + text})
-        self.session.add_assistant(text, ui=self._ui_brief_data())
+        self.session.add_assistant(text, ui=self._ui_brief_data(), images=self._turn_imgs or None)
         self._turn_saved = True                  # 这条已经是那一轮的收尾了
         self._finish(why)
 
@@ -1765,7 +1777,7 @@ class Agent:
         if not said:
             said = f"> 这一轮没走到结论：{reason}。"
         try:
-            self.session.add_assistant(said, ui=self._ui_brief_data())
+            self.session.add_assistant(said, ui=self._ui_brief_data(), images=self._turn_imgs or None)
         except Exception as e:            # noqa: BLE001 落盘失败不该盖住真正的原因
             log(f"收尾落盘失败：{e}")
 

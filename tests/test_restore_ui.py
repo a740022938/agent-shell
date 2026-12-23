@@ -61,17 +61,20 @@ def main():
 
     print("— 存档 —")
     s = Session("t1")
-    s.add_assistant("干完了", ui=UI)
+    s.add_assistant("干完了", ui=UI, images=["abc"])
     m = s.messages[-1]
     ok(m.get("ui") == UI, "add_assistant 把 ui 原样留下")
+    ok(m.get("images") == ["abc"], "add_assistant 把回传图 id 落进 images")
     ok(m.get("content") == "干完了", "正文不变")
     s2 = Session("t2")
     s2.add_assistant("没工具的一轮")
     ok("ui" not in s2.messages[-1], "没摘要就不写这个字段（不塞空壳）")
+    ok("images" not in s2.messages[-1], "没回传图就不写 images 字段（不塞空壳）")
 
     print("— 不许发给模型 —")
     w = wire_message(dict(m), True)
     ok("ui" not in w, "wire_message 把 ui 剥掉")
+    ok("images" not in w, "assistant 回传图卡不回灌模型")
     ok(w.get("content") == "干完了", "正文还在")
     ui_msg = {"role": "user", "content": "看图", "images": ["abc"], "ui": {"x": 1}}
     w2 = wire_message(dict(ui_msg), True)

@@ -116,13 +116,19 @@ class PhoneServer:
         return ev
 
     def _wrap_history(self, msgs: list) -> list:
-        """历史消息回传前，把产物路径换成文件 token（同 _rewrite 口径），不下发绝对路径。"""
+        """历史消息回传前，把附件图 id / 产物路径换成文件 token（同 _rewrite 口径），不下发绝对路径。"""
         out = []
         for m in msgs or []:
             if not isinstance(m, dict):
                 out.append(m)
                 continue
             m = dict(m)
+            # 消息级附件图（用户上传 / 工具回传）：id 换成可访问的文件 token
+            imgs = [t for t in (self._register_att(i) for i in m.get("images") or []) if t]
+            if imgs:
+                m["images"] = imgs
+            else:
+                m.pop("images", None)
             ui = m.get("ui")
             if isinstance(ui, dict) and ui.get("arts"):
                 arts = []

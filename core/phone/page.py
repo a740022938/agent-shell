@@ -557,9 +557,12 @@ function renderArtCard(art) {
 function renderHistory(msgs) {
   clearFeed();
   (msgs || []).forEach(m => {
-    if (m.role === "user") appendUser(m.content || "");
-    else if (m.role === "assistant") {
+    if (m.role === "user") {
+      const urls = (m.images || []).map(fileUrl);
+      appendUser(m.content || "", urls);
+    } else if (m.role === "assistant") {
       const b = addDiv("msg bot"); b.innerHTML = `<div class="bubble">${esc(m.content || "")}</div>`;
+      renderImages(m.images);
       ((m.ui && m.ui.arts) || []).forEach(renderArtCard);
     } else if (m.role === "note") addDiv("note", esc(m.content || ""));
   });

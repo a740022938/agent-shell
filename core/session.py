@@ -102,7 +102,7 @@ class Session:
         if not self.title:
             self.title = self.make_title()
 
-    def add_assistant(self, text: str, ui: dict = None) -> None:
+    def add_assistant(self, text: str, ui: dict = None, images: list = None) -> None:
         """落一条回答。
 
         `ui` 是「这一轮在界面上长什么样」的摘要（工具流水、耗时、计费），
@@ -110,8 +110,13 @@ class Session:
         上下文预算也不数它。留这一份的理由：过一周翻旧会话，还能看见当时
         调了几个工具、哪一个失败、跑了多久；只有正文的话，读起来像它凭空
         把活干完了。
+
+        `images` 是这一轮工具回传的附件图 id（只存 id，图在 data/attachments），
+        翻历史时照着还原图卡；和用户上传图同一份口径。
         """
         m = {"role": "assistant", "content": text}
+        if images:
+            m["images"] = list(images)
         if ui:
             m["ui"] = ui
         self.messages.append(m)

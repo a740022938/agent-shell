@@ -46,8 +46,8 @@ class FakeSession:
     def __init__(self):
         self.msgs = []
 
-    def add_assistant(self, text, ui=None):
-        self.msgs.append({"role": "assistant", "text": text, "ui": ui})
+    def add_assistant(self, text, ui=None, images=None):
+        self.msgs.append({"role": "assistant", "text": text, "ui": ui, "images": images})
 
     def add_note(self, text):
         self.msgs.append({"role": "note", "text": text})
@@ -61,6 +61,7 @@ def make_agent():
     ag._dog = watchdog.Watchdog()
     ag._wall = None
     ag._artifacts = []
+    ag._turn_imgs = []
     ag._said = ""
     ag._turn_saved = False
     ag._ui_steps = []
