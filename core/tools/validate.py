@@ -77,6 +77,10 @@ def validate(parameters: dict, args: dict) -> list[str]:
         if key not in args:
             continue
         value = args[key]
+        # 可选参数显式给 None 视为「未提供」，跳过类型 / 枚举校验；
+        # 必填收到 None 已由上面 required 段拦下，这里不会放行。
+        if value is None:
+            continue
         typ = spec.get("type")
         if typ:
             coerced, ok = _coerce(typ, value)

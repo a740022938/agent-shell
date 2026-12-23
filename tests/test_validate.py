@@ -43,11 +43,18 @@ check("缺必填报缺", any("path" in e for e in errs), str(errs))
 errs = validate(PARAMS, {"path": None})
 check("必填空值也算缺", any("path" in e for e in errs), str(errs))
 
+# 2b 可选参数显式 None 视为未提供，放行不报错
+errs = validate(PARAMS, {"path": "x", "limit": None, "mode": None, "flag": None})
+check("可选空值放行", errs == [], str(errs))
+
 # 3 类型不符
 errs = validate(PARAMS, {"path": ["a"]})
 check("字符串收到数组报错", any("path" in e for e in errs), str(errs))
 errs = validate(PARAMS, {"path": "x", "limit": True})
 check("整数收到布尔报错", any("limit" in e for e in errs), str(errs))
+# 可选参数传错类型仍拦（None 放行不波及正常校验）
+errs = validate(PARAMS, {"path": "x", "limit": "abc"})
+check("整数串不可转仍报错", any("limit" in e for e in errs), str(errs))
 
 # 4 数字串宽松转
 args = {"path": "x", "limit": "12"}
