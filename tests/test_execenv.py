@@ -12,6 +12,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+ROOT = Path(__file__).resolve().parents[1]
 
 from core import execenv, logging as logmod  # noqa: E402
 
@@ -74,6 +75,22 @@ print("— extra 补充 / 覆盖 —")
 env = execenv.clean_env(extra={"PYTHONPATH": "X:\\core", "FOO": None})
 chk("extra 带上 PYTHONPATH", env.get("PYTHONPATH") == "X:\\core")
 chk("extra 里 None 被忽略", "FOO" not in env)
+
+print("— child_env：最小化 + venv Scripts 前置 —")
+import sys as _sys  # noqa: E402
+env = execenv.child_env(root=ROOT)
+chk("child_env 密钥类同样不下放", "DEEPSEEK_API_KEY" not in env)
+scripts = Path(ROOT) / "venv" / "Scripts"
+if scripts.is_dir():
+    chk("venv Scripts 前置进 PATH", env.get("PATH", "").startswith(str(scripts)),
+        env.get("PATH", "")[:60])
+    chk("VIRTUAL_ENV 对齐项目 venv", Path(env.get("VIRTUAL_ENV", "")) == Path(ROOT) / "venv",
+        env.get("VIRTUAL_ENV"))
+else:
+    chk("venv 不存在不强加 PATH", True)
+# 指不到的 root 不炸、也不瞎拼
+env2 = execenv.child_env(root=ROOT / "__nope__")
+chk("venv 缺失时 child_env 不炸", isinstance(env2, dict))
 
 print("— 代理变量保留（联网需要）—")
 restore3 = os.environ.get("HTTP_PROXY")

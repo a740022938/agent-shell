@@ -5,6 +5,7 @@
 必需的项，其余不传；白名单之外再按敏感词兜底剥一遍，避免误混。
 """
 import os
+from pathlib import Path
 
 # 子进程启动解释器、跑脚本、联网代理必需的环境变量（匹配时大小写归一化；
 # Windows 下环境变量键是大写，Python dict 原样存，直接比会漏）。
@@ -48,3 +49,25 @@ def clean_env(extra: dict | None = None) -> dict:
             if v is not None:
                 out[k] = v
     return out
+
+
+def child_env(extra: dict | None = None,
+              venv_dir: str | Path | None = None,
+              root: str | Path | None = None) -> dict:
+    """公共子进程环境：最小化 + 对齐项目 venv Scripts 进 PATH。
+
+    前台 shell、后台 job_run 共用，避免两份 venv 拼接逻辑漂移。
+    app 本身用 venv python 起，但启动脚本没把 venv\\Scripts 加进 PATH，
+    子进程里裸 `python` / `pytest` 会落到 PATH 上另一个解释器；这里前置
+    成跟 app 同一个 venv；venv 不存在就不强加。环境不做全量继承，密钥不下放。
+    """
+    env = clean_env(extra)
+    venv = Path(venv_dir) if venv_dir else None
+    if venv is None:
+        base = Path(root) if root else Path(__file__).resolve().parent.parent
+        venv = base / "venv"
+    scripts = venv / "Scripts"
+    if scripts.is_dir():
+        env["VIRTUAL_ENV"] = str(venv)
+        env["PATH"] = str(scripts) + os.pathsep + env.get("PATH", "")
+    return env

@@ -23,7 +23,7 @@ import time
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from . import desktop, flows, logging as logmod, probes
+from . import desktop, execenv, flows, logging as logmod, probes
 
 ROOT = Path(__file__).resolve().parents[1]
 # 测试期间（回归脚本设了 AGENT_LOG_DIR）任务账和跑批产物也一起改道，
@@ -683,9 +683,11 @@ class Scheduler:
                 fh.flush()
                 if err:
                     raise _Skip()                        # 已经知道跑不了，别再起进程
+                env = execenv.child_env()
                 p = subprocess.Popen(
                     cmd, shell=True, cwd=(j.get("cwd") or None),
                     stdout=fh, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                    env=env,
                     creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
                 try:
                     code = p.wait(timeout=timeout)
