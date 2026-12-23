@@ -67,6 +67,12 @@ class AutonomousPanel(QWidget):
         else:
             self._bad.setText("")
 
+        issues = task.get("acceptance_issues") or []
+        if issues:
+            self._arts.setText("验收标准问题：\n" + "\n".join(
+                f"· {i.get('msg', '')}" for i in issues[:5]))
+            return
+
         arts = task.get("artifacts") or []
         if arts:
             self._arts.setText("产物：\n" + "\n".join(

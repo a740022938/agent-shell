@@ -63,6 +63,7 @@ def new(goal: str, session_id: str = "") -> dict:
         "plan": [],                 # [{text, state}]
         "acceptance": [],           # [{kind, cmd, cwd, expect, timeout, note}]
         "accepted": False,          # 验收标准是否已被用户确认一次
+        "acceptance_issues": [],   # 确认前体检出的判据问题 [{index, kind, msg}]
         "round": 0,                 # 已跑了几轮
         "rework": 0,                # 已回炉几次
         "artifacts": [],            # 产物 [{path, name, tool}]

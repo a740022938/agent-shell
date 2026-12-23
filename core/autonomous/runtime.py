@@ -151,6 +151,8 @@ class Runtime:
             return
         self.task["acceptance"] = acceptance or []
         self.task["accepted"] = True
+        # 执行前体检：判据不可执行的问题落账可见，不硬拦确认（用户可拍板保留）。
+        self.task["acceptance_issues"] = critic.validate(self.task["acceptance"])["issues"]
         self._save()
         self._to(taskmod.RUNNING, note="验收标准已确认，开始执行")
 

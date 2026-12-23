@@ -145,6 +145,40 @@ def _check_build_exe(acc: dict, runner) -> tuple[bool, str, str]:
     return True, evidence, ""
 
 
+VALID_KINDS = {EXIT_CODE, TESTS, FILE, BUILD_EXE}
+
+
+def validate(acceptance: list[dict]) -> dict:
+    """执行前体检：判据类型合法、必填字段齐、超时合理。不跑命令、不动文件。
+
+    返回 `{valid, issues}`；issues 每条 `{index, kind, msg}`。规划确认前先过一遍，
+    把不可执行的判据提前点出来，而不是等到执行轮验收挂掉才发现。
+    """
+    issues: list[dict] = []
+    for i, acc in enumerate(acceptance or []):
+        kind = str(acc.get("kind") or "").strip()
+        if kind not in VALID_KINDS:
+            issues.append({"index": i, "kind": kind,
+                           "msg": f"未知判据类型：{kind or '（空）'}"})
+            continue
+        if kind in (EXIT_CODE, TESTS):
+            if not str(acc.get("cmd") or "").strip():
+                issues.append({"index": i, "kind": kind, "msg": "命令类判据缺 cmd"})
+        if kind in (FILE, BUILD_EXE):
+            if not str(acc.get("path") or "").strip():
+                issues.append({"index": i, "kind": kind, "msg": f"{kind} 判据缺 path"})
+        timeout = acc.get("timeout")
+        if timeout is not None:
+            try:
+                if float(timeout) <= 0:
+                    issues.append({"index": i, "kind": kind,
+                                   "msg": f"timeout 必须大于 0：{timeout}"})
+            except (TypeError, ValueError):
+                issues.append({"index": i, "kind": kind,
+                                "msg": f"timeout 不是数字：{timeout}"})
+    return {"valid": not issues, "issues": issues}
+
+
 def evaluate(acceptance: list[dict], runner=None) -> dict:
     """跑全部判据。返回 `{ok, results, bad, evidence}`。
 

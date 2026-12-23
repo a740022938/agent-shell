@@ -336,6 +336,30 @@ def main() -> int:
         ], runner=runner_ok)
         check("一条挂整体挂", not res["ok"] and len(res["bad"]) == 1, res["bad"])
 
+        # ── 3.1 判据事前体检（5.1）──
+        print("== 3.1 验收标准校验 ==")
+        v = critic.validate([
+            {"kind": "tests", "cmd": "pytest -q"},
+            {"kind": "file", "path": "sum.py"},
+            {"kind": "exit_code", "cmd": "make"},
+            {"kind": "build_exe", "path": "demo.exe"},
+        ])
+        check("合法判据全过", v["valid"] and v["issues"] == [], v)
+
+        v = critic.validate([])
+        check("空判据体检通过（交给验收兜底判完成）", v["valid"] and v["issues"] == [], v)
+
+        v = critic.validate([
+            {"kind": "weird", "cmd": "x"},
+            {"kind": "tests"},                       # 缺 cmd
+            {"kind": "file"},                        # 缺 path
+            {"kind": "build_exe", "path": "e.exe", "timeout": 0},
+            {"kind": "exit_code", "cmd": "x", "timeout": "abc"},
+        ])
+        check("五类问题都被点出", not v["valid"] and len(v["issues"]) == 5, v["issues"])
+        kinds = [i["kind"] for i in v["issues"]]
+        check("未知类型被识别", "weird" in kinds, kinds)
+
         # ── 4. Runtime 状态机（假 Agent）──
         print("== 4. 运行时状态机 ==")
         limits = {"max_seconds": 9999, "max_tokens": 0, "max_rework": 5,
@@ -424,6 +448,16 @@ def main() -> int:
         before = rt2.task["state"]
         rt2.advance()
         check("终态不动", rt2.task["state"] == before, rt2.task["state"])
+
+        # 4.3b 确认验收标准时跑体检：不可执行判据的问题落账可见（5.1）
+        rt_v = Runtime(FakeAgent(), emit=None, limits=limits)
+        rt_v.start("体检任务", "sv")
+        rt_v.advance()                                  # planning → awaiting
+        rt_v.confirm_acceptance([{"kind": "file"}])     # 缺 path
+        check("不可执行判据问题落账",
+              bool(rt_v.task["acceptance_issues"])
+              and "path" in rt_v.task["acceptance_issues"][0]["msg"],
+              rt_v.task["acceptance_issues"])
 
         # 4.4 恢复存盘账（4.1）：装回状态与产物核对，不自动重发目标
         print("== 4.4 存盘账恢复 ==")
