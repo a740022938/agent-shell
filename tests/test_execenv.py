@@ -91,6 +91,30 @@ else:
 # 指不到的 root 不炸、也不瞎拼
 env2 = execenv.child_env(root=ROOT / "__nope__")
 chk("venv 缺失时 child_env 不炸", isinstance(env2, dict))
+chk("venv 缺失不强加 VIRTUAL_ENV", "VIRTUAL_ENV" not in env2, env2)
+
+print("— child_env extra 覆盖白名单值 —")
+env3 = execenv.child_env(root=ROOT, extra={"PYTHONPATH": "Y:\\core"})
+chk("extra 补非敏感键", env3.get("PYTHONPATH") == "Y:\\core")
+# PATH 以 venv Scripts 前置为准（child_env 内部拼），extra 不带 PATH 覆盖
+chk("PATH 仍前置 venv Scripts", env3.get("PATH", "").startswith(str(ROOT / "venv" / "Scripts")),
+    env3.get("PATH", "")[:40])
+
+print("— child_env 与 clean_env 密钥剥离一致 —")
+secret_vars = {"DEEPSEEK_API_KEY": "sk-x", "MY_TOKEN": "tok-x"}
+restore_s = {k: os.environ.get(k) for k in secret_vars}
+for k, v in secret_vars.items():
+    os.environ[k] = v
+try:
+    env_c = execenv.child_env(root=ROOT)
+    for k in secret_vars:
+        chk(f"child_env 剥掉 {k}", k not in env_c)
+finally:
+    for k, v in restore_s.items():
+        if v is None:
+            os.environ.pop(k, None)
+        else:
+            os.environ[k] = v
 
 print("— 代理变量保留（联网需要）—")
 restore3 = os.environ.get("HTTP_PROXY")

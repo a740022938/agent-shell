@@ -157,6 +157,30 @@ def test_tools(tmp: Path):
     leftover = list((config.DATA_DIR / "tmp").glob("py-*.py"))
     chk("临时脚本跑完就删", not leftover, f"{len(leftover)} 个残留")
 
+    # 子进程环境对齐项目 venv：PATH 前置 venv Scripts、VIRTUAL_ENV 对齐
+    out = tools.call("run_python",
+                     {"code": "import os;print('VE='+os.environ.get('VIRTUAL_ENV',''));"
+                              "print('HEAD='+os.environ.get('PATH','').split(os.pathsep)[0])"})
+    chk("子进程 VIRTUAL_ENV 对齐 venv", "VE=" in out and "venv" in out, out)
+    chk("子进程 PATH 前置 venv Scripts", "Scripts" in out, out)
+
+    # 密钥不下放：主进程挂的测试密钥，子进程环境读不到
+    import os as _os  # noqa: E402
+    _os.environ["AGENT_SHELL_TEST_SECRET"] = "sk-leak-123"
+    try:
+        out = tools.call("run_python",
+                         {"code": "import os;print('SECRET='+os.environ.get('AGENT_SHELL_TEST_SECRET',''))"})
+        chk("测试密钥不下放子进程", "SECRET=" in out and "sk-leak-123" not in out, out)
+    finally:
+        _os.environ.pop("AGENT_SHELL_TEST_SECRET", None)
+
+    # file 路径不存在 / 非 .py 被拒
+    out = tools.call("run_python", {"file": str(tmp / "没有这个文件.py")})
+    chk("file 不存在被拒", "不存在" in out, out)
+    fake = tmp / "src" / "合同.pdf"
+    out = tools.call("run_python", {"file": str(fake)})
+    chk("非 .py 被拒", ".py" in out, out)
+
 
 def test_names():
     print("— 中文名 —")
