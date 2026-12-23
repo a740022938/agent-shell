@@ -430,8 +430,41 @@ class Runtime:
             if cache.is_dir():
                 shutil.rmtree(cache, ignore_errors=True)
 
+    def _build_report(self) -> str:
+        """终态交付汇总：产物清单 + 各判据通过状态 + 遗留未过项。
+
+        只汇总现有账字段，不触发新的产物生成或命令执行；不贴完整工具输出。
+        无产物 / 无证据时对应段不出现。
+        """
+        lines: list[str] = []
+        arts = self.task.get("artifacts") or []
+        paths = [a.get("path") for a in arts if isinstance(a, dict) and a.get("path")]
+        if paths:
+            lines.append(f"交付产物 {len(paths)} 项：")
+            lines += [f"- {p}" for p in paths[:10]]
+            if len(paths) > 10:
+                lines.append(f"（其余 {len(paths) - 10} 项略）")
+
+        ev = self.task.get("evidence") or []
+        if ev:
+            ok_n = sum(1 for e in ev if isinstance(e, dict) and e.get("ok"))
+            bad_n = len(ev) - ok_n
+            if bad_n == 0:
+                lines.append(f"验收判据全部通过（{ok_n} 项）。")
+            else:
+                lines.append(f"验收判据 {ok_n} 项通过、{bad_n} 项未过。")
+
+        bad = self.task.get("result", {}).get("bad") or []
+        if bad:
+            lines.append("遗留未过项：")
+            lines += [f"- {b}" for b in bad[:5]]
+        return "\n".join(lines)
+
     def _to(self, state: str, note: str = "") -> None:
         self.task["state"] = state
+        # 进终态时汇总一份交付摘要落账；老账缺 report 字段由 _normalize 兜底。
+        if state in taskmod.TERMINAL:
+            self.task.setdefault("result", {})["report"] = self._build_report()
         self.task["updated"] = time.time()
         self._save()
         self._emit(events.TASK_PHASE, {

@@ -728,6 +728,67 @@ def main() -> int:
         check("回炉主体引导句保留", "上一轮验收没通过" in msg_rw, msg_rw)
         taskmod.delete(rw["id"])
 
+        # 4.7 终态交付摘要汇总落账（5.5）
+        print("== 4.7 终态交付摘要 ==")
+        rep = taskmod.new("收尾任务", "srep")
+        rep["state"] = taskmod.RUNNING
+        (tmp / "src").mkdir(exist_ok=True)
+        (tmp / "src" / "a.py").write_text("x = 1\n", encoding="utf-8")
+        rep["artifacts"] = [{"path": "src/a.py", "name": "a.py"},
+                            {"path": "tests/test_a.py", "name": "test_a.py"}]
+        (tmp / "tests").mkdir(exist_ok=True)
+        (tmp / "tests" / "test_a.py").write_text("def test_x(): assert 1\n", encoding="utf-8")
+        rep["evidence"] = [
+            {"index": 0, "kind": "file", "ok": True, "evidence": "存在且非空"},
+        ]
+        rep["result"]["bad"] = []
+        taskmod.save(rep)
+        fake_rep = FakeAgent()
+        rt_rep = Runtime(fake_rep, emit=lambda e: None, limits=limits, work_dir=str(tmp))
+        rt_rep.load(rep["id"])
+        rt_rep.confirm_acceptance([{"kind": "file", "path": "src/a.py"}])
+        rt_rep.task["acceptance"] = [{"kind": "file", "path": "src/a.py"}]
+        rt_rep.advance()                               # running → checking
+        rt_rep.advance()                               # checking → done
+        check("终态账落交付摘要", bool(rt_rep.task["result"].get("report")),
+              rt_rep.task["result"])
+        rep_text = rt_rep.task["result"]["report"]
+        check("摘要含产物路径", "src/a.py" in rep_text and "tests/test_a.py" in rep_text,
+              rep_text)
+        check("摘要记全部通过", "全部通过" in rep_text, rep_text)
+
+        # 非终态（REWORK）：摘要不提前落，等进终态再汇总。
+        rep2 = taskmod.new("未过收尾", "srep2")
+        rep2["state"] = taskmod.REWORK
+        rep2["artifacts"] = [{"path": "src/b.py", "name": "b.py"}]
+        rep2["evidence"] = [
+            {"index": 0, "kind": "tests", "ok": False, "evidence": "exit=1",
+             "bad": "输出含失败标记：failed"},
+        ]
+        rep2["result"]["bad"] = ["#1 [tests] 输出含失败标记：failed"]
+        taskmod.save(rep2)
+        fake_rep2 = FakeAgent()
+        rt_rep2 = Runtime(fake_rep2, emit=lambda e: None, limits=limits, work_dir=str(tmp))
+        rt_rep2.load(rep2["id"])
+        check("非终态摘要不提前落",
+              not rt_rep2.task["result"].get("report"), rt_rep2.task["result"])
+
+        # 无产物、无证据的终态：摘要不出现产物段 / 证据段。
+        rep3 = taskmod.new("空收尾", "srep3")
+        rep3["state"] = taskmod.RUNNING
+        taskmod.save(rep3)
+        fake_rep3 = FakeAgent()
+        rt_rep3 = Runtime(fake_rep3, emit=lambda e: None, limits=limits, work_dir=str(tmp))
+        rt_rep3.load(rep3["id"])
+        rt_rep3.stop()                                 # stopped 终态
+        rep3_text = rt_rep3.task["result"].get("report", "")
+        check("无产物终态摘要无产物段", "交付产物" not in rep3_text, rep3_text)
+        check("无证据终态摘要无判据段", "验收判据" not in rep3_text, rep3_text)
+
+        taskmod.delete(rep["id"])
+        taskmod.delete(rep2["id"])
+        taskmod.delete(rep3["id"])
+
     finally:
         taskmod._OVERRIDE_DIR = saved_dir
         registry.WORK_DIR = saved_work

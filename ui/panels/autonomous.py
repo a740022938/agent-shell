@@ -38,6 +38,10 @@ class AutonomousPanel(QWidget):
         self._stats.setWordWrap(True)
         self._v.addWidget(self._stats)
 
+        self._report = QLabel("")
+        self._report.setWordWrap(True)
+        self._v.addWidget(self._report)
+
         self._bad = QLabel("")
         self._bad.setWordWrap(True)
         self._v.addWidget(self._bad)
@@ -55,11 +59,16 @@ class AutonomousPanel(QWidget):
             self._stats.setText("")
             self._bad.setText("")
             self._arts.setText("")
+            self._report.setText("")
             return
 
         state = task.get("state", taskmod.IDLE)
         self._state.setText(f"🤖 {_STATE_TEXT.get(state, state)}")
         self._stats.setText(f"第 {task.get('round', 0)} 轮 · 回炉 {task.get('rework', 0)} 次")
+
+        # 终态交付摘要：产物数 + 判据通过 / 未过；只取一行短摘，不堆长清单。
+        report = task.get("result", {}).get("report") or ""
+        self._report.setText(report if state in taskmod.TERMINAL else "")
 
         bad = task.get("result", {}).get("bad") or []
         if bad:

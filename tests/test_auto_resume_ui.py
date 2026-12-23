@@ -25,6 +25,7 @@ tools.configure(cfg)
 tools.load_all()
 
 from ui.main_window import MainWindow  # noqa: E402
+from ui.panels.autonomous import AutonomousPanel  # noqa: E402
 
 PASS = FAIL = 0
 
@@ -78,6 +79,23 @@ def main():
            w.ctl.runtime.resume_check is not None
            and len(w.ctl.runtime.resume_check["missing"]) == 1,
            w.ctl.runtime.resume_check)
+
+        # 终态交付摘要：面板只在终态显示 report 一行短摘，非终态清空。
+        panel = AutonomousPanel()
+        done_task = taskmod.new("做完的活", "panel-done")
+        done_task["state"] = taskmod.DONE
+        done_task["artifacts"] = [{"path": "src/a.py", "name": "a.py"}]
+        done_task["result"]["report"] = "交付产物 1 项：\n- src/a.py\n验收判据全部通过（1 项）。"
+        panel.update_task(done_task)
+        ok("终态面板显示交付摘要", "交付产物 1 项" in panel._report.text(),
+           panel._report.text())
+
+        run_task = taskmod.new("还在跑", "panel-run")
+        run_task["state"] = taskmod.RUNNING
+        run_task["result"]["report"] = "不该出现的摘要"
+        panel.update_task(run_task)
+        ok("非终态面板清空摘要", panel._report.text() == "", panel._report.text())
+        panel.close()
     finally:
         taskmod._OVERRIDE_DIR = saved_dir
         w.close()
