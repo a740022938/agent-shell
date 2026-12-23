@@ -34,6 +34,7 @@ class FakeAgent:
         self._said = said
         self._artifacts = artifacts or []
         self._trace = []
+        self._plan_turn = False
         self.run_calls = 0
 
     def add_user(self, text, images=None):
@@ -632,6 +633,8 @@ def main() -> int:
         rt.advance()
         check("规划结束等确认", rt.task["state"] == taskmod.AWAITING, rt.task["state"])
         check("规划轮跑了一次 Agent", fake.run_calls == 1, fake.run_calls)
+        # 规划轮标志位必须在收尾复位：残留到执行轮会让执行轮跳过产物自检（假账漏网）。
+        check("规划轮标志位收尾复位", fake._plan_turn is False, fake._plan_turn)
 
         rt.confirm_acceptance([{"kind": "file", "path": "sum.py"}])
         check("确认后进执行", rt.task["state"] == taskmod.RUNNING, rt.task["state"])

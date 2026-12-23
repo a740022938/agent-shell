@@ -432,6 +432,9 @@ class Agent:
         # 全量工具档：True 时跳过懒加载收窄，激活组置 None（全量下发）。
         # 自治执行轮无人值守，不先 enable_group 也能直接调写/命令工具。
         self.tool_full = False
+        # 规划轮标志：自治规划轮只交计划文本、不落盘交付物，不走产物收尾自检
+        # （否则计划被当成"没干活却说做完了"反复回炉，空转到步数耗尽）。
+        self._plan_turn = False
         # 并发跑只读工具时护住的那把锁：撞墙账、看门狗、产物账、界面底账都在
         # 多个线程里动。用 RLock 是因为 _ui_tool 会在已经被护住的段里再拿一次。
         self._lock = threading.RLock()
@@ -939,6 +942,13 @@ class Agent:
                     if self._small:
                         # 寒暄没有产物，也没有假账可查：直接收尾。
                         # 让自检在这儿插一句"没核实"，只会把一句招呼变成一段报告。
+                        self.session.add_assistant(text, ui=self._ui_brief_data())
+                        self._turn_saved = True
+                        self._finish("完成")
+                        return
+                    if self._plan_turn:
+                        # 规划轮只交计划条目，不交付落盘产物：不进产物自检回炉，
+                        # 直接把计划落会话收尾，交给自治运行时去转执行轮。
                         self.session.add_assistant(text, ui=self._ui_brief_data())
                         self._turn_saved = True
                         self._finish("完成")

@@ -241,7 +241,11 @@ class Runtime:
         # 从工具层堵死规划轮越界动手（不靠提示词自觉）。
         self.agent.tool_allow = _plan_tool_allow()
         self.agent.add_user(_PLAN_PROMPT.format(goal=self.task["goal"]))
-        self.agent.run()
+        self.agent._plan_turn = True
+        try:
+            self.agent.run()
+        finally:
+            self.agent._plan_turn = False
         plan = (self.agent._said or "").strip()
         self.task["plan"] = [{"text": t, "state": "todo"} for t in clean_plan(plan)]
         self._collect_artifacts()
