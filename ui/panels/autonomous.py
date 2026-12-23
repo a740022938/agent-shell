@@ -66,25 +66,36 @@ class AutonomousPanel(QWidget):
         self._state.setText(f"🤖 {_STATE_TEXT.get(state, state)}")
         self._stats.setText(f"第 {task.get('round', 0)} 轮 · 回炉 {task.get('rework', 0)} 次")
 
+        result = task.get("result", {})
+        if not isinstance(result, dict):
+            result = {}
+
         # 终态交付摘要：产物数 + 判据通过 / 未过；只取一行短摘，不堆长清单。
-        report = task.get("result", {}).get("report") or ""
+        report = result.get("report") or ""
         self._report.setText(report if state in taskmod.TERMINAL else "")
 
-        bad = task.get("result", {}).get("bad") or []
+        bad = result.get("bad") or []
         if bad:
-            self._bad.setText("验收未过：\n" + "\n".join(f"· {b}" for b in bad[:5]))
+            bad_lines = [f"· {b if isinstance(b, str) else str(b)}"
+                         for b in bad[:5]]
+            self._bad.setText("验收未过：\n" + "\n".join(bad_lines))
         else:
             self._bad.setText("")
 
         issues = task.get("acceptance_issues") or []
-        if issues:
-            self._arts.setText("验收标准问题：\n" + "\n".join(
-                f"· {i.get('msg', '')}" for i in issues[:5]))
+        issue_msgs = []
+        for i in issues[:5]:
+            if not isinstance(i, dict):
+                continue
+            issue_msgs.append(f"· {i.get('msg', '')}")
+        if issue_msgs:
+            self._arts.setText("验收标准问题：\n" + "\n".join(issue_msgs))
             return
 
         arts = task.get("artifacts") or []
-        if arts:
-            self._arts.setText("产物：\n" + "\n".join(
-                f"· {a.get('path', '')}" for a in arts[:5]))
-        else:
-            self._arts.setText("")
+        art_lines = []
+        for a in arts[:5]:
+            if not isinstance(a, dict):
+                continue
+            art_lines.append(f"· {a.get('path', '')}")
+        self._arts.setText("产物：\n" + "\n".join(art_lines))

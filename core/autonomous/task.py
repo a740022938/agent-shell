@@ -113,6 +113,12 @@ def _normalize(d: dict) -> dict:
     g["result"] = {**empty_result, **(raw_result if isinstance(raw_result, dict) else {})}
     if not isinstance(g["result"].get("bad"), list):
         g["result"]["bad"] = []
+    # 终态摘要老账兜底：report 缺省 / 非空串回落 summary；summary 做 str 兜底。
+    summary = g["result"].get("summary")
+    g["result"]["summary"] = summary if isinstance(summary, str) else str(summary or "")
+    report = g["result"].get("report")
+    if not isinstance(report, str) or not report.strip():
+        g["result"]["report"] = g["result"]["summary"]
     return g
 
 
