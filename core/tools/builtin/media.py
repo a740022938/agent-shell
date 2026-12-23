@@ -13,7 +13,7 @@ import re
 import time
 from pathlib import Path
 
-from ... import artifacts, asr, config, tts as tts_engine
+from ... import artifacts, asr, config, convert, tts as tts_engine
 from ... import media as _m
 from ...readers import size_text
 from .. import registry
@@ -239,7 +239,7 @@ def _audio_dir() -> Path:
 @tool(
     "tts_speak",
     "把一段文字合成成中文配音音频（本机 sherpa-onnx 离线语音，不联网不花钱）。"
-    "要做旁白、解说、有声稿、提示语这类就用它；合成完会附一段可播放的 wav。"
+    "要做旁白、解说、有声稿、提示语这类就用它；合成完附一段可播放音频（默认压成 mp3，缺 ffmpeg 时回落 wav）。"
     "长稿会自动分段合成后拼接；代码块、链接和排版符号不会被念出来。",
     {
         "type": "object",
@@ -263,11 +263,22 @@ def tts_speak(text: str, name: str = "", speed: float = 1.0) -> str:
     safe = _BAD_NAME.sub("", (name or "").strip()).strip(" .")
     stamp = time.strftime("%Y%m%d-%H%M%S")
     stem = safe or f"tts-{stamp}"
-    out = _audio_dir() / f"{stem}.wav"
+    wav = _audio_dir() / f"{stem}.wav"
     try:
-        res = tts_engine.synthesize(text, out, speed=speed)
+        res = tts_engine.synthesize(text, wav, speed=speed)
     except RuntimeError as e:
         return f"配音没合成出来：{e}"
-    head = (f"配音完成 → {out}（{res['seconds']}s，{size_text(out.stat().st_size)}，"
-            f"耗时 {res['took']}s）")
-    return f"{head}\n{artifacts.MARK}{out}"
+
+    final = wav
+    compress_note = ""
+    # wav 偏大，本机有 ffmpeg 就压成 128k mp3；转码失败/缺 ffmpeg 回落 wav，不留半截
+    try:
+        mp3 = convert.convert(wav, ".mp3", quality="medium")
+        final = mp3["dst"]
+        wav.unlink(missing_ok=True)
+        compress_note = f"，压成 mp3（{size_text(mp3['before'])} → {size_text(mp3['after'])}）"
+    except Exception:                      # noqa: BLE001
+        final = wav
+    head = (f"配音完成 → {final}（{res['seconds']}s，{size_text(final.stat().st_size)}，"
+            f"耗时 {res['took']}s）{compress_note}")
+    return f"{head}\n{artifacts.MARK}{final}"

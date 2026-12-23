@@ -11,7 +11,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from core import artifacts, config, tts, tools  # noqa: E402
+from core import artifacts, config, media, tts, tools  # noqa: E402
 from core.tools import registry  # noqa: E402
 
 checks = []
@@ -95,9 +95,13 @@ def main():
         check("扫出一张音频卡", len(arts) == 1 and arts[0]["kind"] == "audio", arts)
         if arts:
             p = Path(arts[0]["path"])
-            check("wav 真落盘", p.is_file(), p.name)
+            check("音频真落盘", p.is_file(), p.name)
             check("文件非空", arts[0]["size"] > 0, arts[0]["size"])
-            check("时长大于 0", p.is_file(), arts[0].get("size"))
+            if media.missing() == "":
+                check("本机有 ffmpeg：压成 mp3", p.suffix.lower() == ".mp3", p.suffix)
+                check("同名 wav 已删", not p.with_suffix(".wav").exists(), p.with_suffix(".wav"))
+            else:
+                check("缺 ffmpeg：回落 wav", p.suffix.lower() == ".wav", p.suffix)
 
         r2 = call("tts_speak", {"text": "第二个测试。", 'name': 'a/b\\c:*?"<>'})
         arts2 = artifacts.pick(r2)
