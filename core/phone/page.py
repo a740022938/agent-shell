@@ -167,6 +167,11 @@ PAGE = r"""<!DOCTYPE html>
         <option value="auto">自动朗读新回复</option>
       </select>
     </label>
+    <label>语音
+      <select id="selVoice">
+        <option value="auto">自动（普通话优先）</option>
+      </select>
+    </label>
     <div class="meta" id="setMeta"></div>
     <div class="note-err" id="setErr"></div>
     <div class="row">
@@ -213,6 +218,7 @@ const inTemp = document.getElementById("inTemp");
 const inTimeout = document.getElementById("inTimeout");
 const selThink = document.getElementById("selThink");
 const selSpeak = document.getElementById("selSpeak");
+const selVoice = document.getElementById("selVoice");
 const setMeta = document.getElementById("setMeta");
 const setErr = document.getElementById("setErr");
 const btnSave = document.getElementById("btnSave");
@@ -306,11 +312,33 @@ function renderImages(toks) {
 const Speaker = {
   ok: !!window.speechSynthesis,
   voice: null,
+  voiceName: localStorage.getItem("voiceName") || "",
+  _norm(v) { return (v.locale || v.lang || v.name || "").replace(/_/g, "-").toLowerCase(); },
+  _cantonese(v) {
+    const l = this._norm(v);
+    const n = (v.name || "").toLowerCase();
+    return /yue/.test(l) || /(^|[-:])(hk|mo|hant|tw)([-:]|$)/.test(l)
+      || /粤语|广东话|cantonese/.test(n);
+  },
+  _mandarin(v) {
+    const l = this._norm(v);
+    const n = (v.name || "");
+    return /cn|sg|hans|cmn|beijing|mandarin/.test(l) || /普通话|中文|国语/.test(n);
+  },
   _pick() {
     if (!this.ok) return;
     const vs = speechSynthesis.getVoices() || [];
-    this.voice = vs.find(v => /zh[-_]CN/i.test(v.locale))
-      || vs.find(v => /^zh/i.test(v.locale)) || null;
+    // 手动指定的语音优先；已不在列表里就放弃，回到自动挑选
+    if (this.voiceName) {
+      const hit = vs.find(v => v.name === this.voiceName);
+      if (hit) { this.voice = hit; return; }
+      this.voiceName = "";
+    }
+    this.voice =
+      vs.find(v => /zh[-_]cn/i.test(v.locale)) ||                  // 精确：中国大陆普通话
+      vs.find(v => this._mandarin(v) && !this._cantonese(v)) ||    // 简体/普通话变体
+      vs.find(v => /^zh/i.test(this._norm(v)) && !this._cantonese(v)) || // 其它非粤非繁中文
+      null;
   },
   speak(text, onEnd) {
     if (!this.ok || !text) return;
@@ -326,10 +354,32 @@ const Speaker = {
   stop() { if (this.ok) speechSynthesis.cancel(); },
   speaking() { return this.ok && speechSynthesis.speaking; }
 };
+function fillVoiceOptions() {
+  if (!Speaker.ok) return;
+  const vs = speechSynthesis.getVoices() || [];
+  selVoice.innerHTML = "";
+  const auto = document.createElement("option");
+  auto.value = "auto"; auto.textContent = "自动（普通话优先）";
+  selVoice.appendChild(auto);
+  vs.forEach(v => {
+    const o = document.createElement("option");
+    o.value = v.name;
+    o.textContent = `${v.name}（${v.locale || v.lang || ""}）`;
+    selVoice.appendChild(o);
+  });
+  selVoice.value = Speaker.voiceName || "auto";
+}
 if (Speaker.ok) {
   Speaker._pick();
-  speechSynthesis.onvoiceschanged = () => Speaker._pick();
+  fillVoiceOptions();
+  speechSynthesis.onvoiceschanged = () => { Speaker._pick(); fillVoiceOptions(); };
 }
+selVoice.onchange = () => {
+  Speaker.voiceName = selVoice.value === "auto" ? "" : selVoice.value;
+  localStorage.setItem("voiceName", Speaker.voiceName);
+  Speaker._pick();
+  Speaker.stop();
+};
 
 function mdToPlain(md) {
   let t = String(md == null ? "" : md);

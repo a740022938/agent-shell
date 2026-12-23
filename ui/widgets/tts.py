@@ -37,11 +37,23 @@ def _ensure():
     try:
         from PySide6.QtTextToSpeech import QTextToSpeech
         sp = QTextToSpeech()
-        # 默认语音已是 zh_CN，但显式挑一个中文，换台机器（只有英文包）也有兜底
-        zh = [v for v in sp.availableVoices()
-              if v.locale().name().lower().startswith("zh")]
+        voices = sp.availableVoices()
+
+        def _cantonese(v):
+            loc = v.locale().name().lower().replace("_", "-")
+            nm = v.name().lower()
+            return any(x in loc for x in ("hk", "mo", "hant", "tw", "yue")) or "cantonese" in nm
+
+        def _mandarin(v):
+            loc = v.locale().name().lower()
+            return any(x in loc for x in ("cn", "sg", "hans", "cmn")) or "普通话" in v.name()
+
+        # 先挑普通话，再挑其它非粤语中文；别把 zh-HK/繁体当成普通话
+        zh = next((v for v in voices if _mandarin(v) and not _cantonese(v)), None)
+        zh = zh or next((v for v in voices
+                         if v.locale().name().lower().startswith("zh") and not _cantonese(v)), None)
         if zh:
-            sp.setVoice(zh[0])
+            sp.setVoice(zh)
         sp.stateChanged.connect(_on_state)
         _speaker = sp
     except Exception as e:          # noqa: BLE001

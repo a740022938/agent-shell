@@ -38,10 +38,12 @@ def main():
     app = QApplication.instance() or QApplication([])
 
     print("— 手机端：PAGE 朗读接线 —")
-    for anchor in ("speechSynthesis", "selSpeak", "Speaker", "attachSpeak",
-                   "mdToPlain", "autoRead", "自动朗读新回复"):
+    for anchor in ("speechSynthesis", "selSpeak", "selVoice", "Speaker", "attachSpeak",
+                   "mdToPlain", "autoRead", "自动朗读新回复", "voiceName",
+                   "fillVoiceOptions", "_cantonese", "普通话优先"):
         ok(anchor in PAGE, f"PAGE 含 {anchor}")
     ok('localStorage.getItem("autoRead")' in PAGE, "自动朗读偏好存 localStorage")
+    ok('localStorage.getItem("voiceName")' in PAGE, "语音选择偏好存 localStorage")
     ok("attachSpeak(msgEl, currentBubble)" in PAGE, "done 后给实时气泡挂喇叭")
     ok("attachSpeak(b, bub)" in PAGE, "历史助手气泡也挂喇叭")
     ok("Speaker.stop()" in PAGE, "发送/新会话/切会话时打断朗读")
