@@ -89,11 +89,27 @@ def load(tid: str) -> dict:
 
 
 def _normalize(d: dict) -> dict:
-    """老结构 / 缺字段兜底，读旧账不至于 KeyError。"""
+    """老结构 / 缺字段兜底，读旧账不至于 KeyError。
+
+    轻量类型收口：已知列表段 / guard / result 写成非列表 / 非 dict 时回落空段，
+    避免恢复后运行时迭代 dict 取键字符串、`.get` 抛 AttributeError；不做数据清洗、
+    不校验条目内部字段、不改写落盘文件。
+    """
     g = new(d.get("goal", ""), d.get("session_id", ""))
     g.update({k: v for k, v in d.items() if k in g})
-    g["guard"] = {**g["guard"], **(d.get("guard") or {})}
-    g["result"] = {**g["result"], **(d.get("result") or {})}
+
+    list_keys = ("plan", "acceptance", "artifacts", "evidence", "acceptance_issues")
+    for k in list_keys:
+        if not isinstance(g.get(k), list):
+            g[k] = []
+
+    raw_guard = d.get("guard")
+    g["guard"] = {**g["guard"], **(raw_guard if isinstance(raw_guard, dict) else {})}
+
+    raw_result = d.get("result")
+    g["result"] = {**g["result"], **(raw_result if isinstance(raw_result, dict) else {})}
+    if not isinstance(g["result"].get("bad"), list):
+        g["result"]["bad"] = []
     return g
 
 
