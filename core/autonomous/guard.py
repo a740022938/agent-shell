@@ -33,6 +33,15 @@ class Guard:
     def __init__(self, limits: dict = None):
         self.limits = {**DEFAULTS, **(limits or {})}
 
+    @staticmethod
+    def _int(value, fallback: int) -> int:
+        """阈值取数：取不到 / 转不成整数回落默认；负数收口 ≥0，不把脏值抛穿。"""
+        try:
+            n = int(value)
+        except (TypeError, ValueError):
+            return fallback
+        return n if n >= 0 else 0
+
     # ── 记账 ──
 
     def record_usage(self, task: dict, total: int) -> None:
@@ -73,21 +82,21 @@ class Guard:
         lim = self.limits
         now = now if now is not None else time.time()
 
-        max_seconds = lim.get("max_seconds") or 0
+        max_seconds = self._int(lim.get("max_seconds"), DEFAULTS["max_seconds"])
         if max_seconds and now - float(g.get("started", now)) > max_seconds:
             return False, f"已跑 {now - g['started']:.0f}s，超过总时长上限 {max_seconds}s", TIMEOUT
 
-        max_tokens = lim.get("max_tokens") or 0
+        max_tokens = self._int(lim.get("max_tokens"), DEFAULTS["max_tokens"])
         if max_tokens and int(g.get("usage_total", 0)) > max_tokens:
             return False, f"累计用量 {g['usage_total']} 超预算 {max_tokens}", BUDGET
 
-        if int(task.get("rework", 0)) >= int(lim.get("max_rework", 5)):
+        if int(task.get("rework", 0)) >= self._int(lim.get("max_rework"), DEFAULTS["max_rework"]):
             return False, f"已回炉 {task['rework']} 次，触顶", REWORK
 
-        if int(g.get("stuck_count", 0)) >= int(lim.get("max_stuck", 3)):
+        if int(g.get("stuck_count", 0)) >= self._int(lim.get("max_stuck"), DEFAULTS["max_stuck"]):
             return False, "同一动作 + 同一报错反复出现，判为死循环", STUCK
 
-        if int(g.get("empty_rounds", 0)) >= int(lim.get("max_empty", 2)):
+        if int(g.get("empty_rounds", 0)) >= self._int(lim.get("max_empty"), DEFAULTS["max_empty"]):
             return False, "连续多轮无正文也无工具调用，卡死", EMPTY
 
         return True, "", ""
