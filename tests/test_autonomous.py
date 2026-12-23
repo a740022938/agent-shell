@@ -337,6 +337,51 @@ def main() -> int:
         ], runner=runner_ok)
         check("一条挂整体挂", not res["ok"] and len(res["bad"]) == 1, res["bad"])
 
+        # ── 3.0a 文件/exe 判据挂钩本轮产物清单（5.2/5.4，先提示不翻否）──
+        print("== 3.0a 判据产物挂钩 ==")
+        hook = tmp / "hooked.py"
+        hook.write_text("x = 1\n", encoding="utf-8")
+        stale = tmp / "stale.py"
+        stale.write_text("x = 2\n", encoding="utf-8")
+
+        # 判据路径在本轮产物集合 → 无脱钩提示。
+        res_h = critic.evaluate(
+            [{"kind": "file", "path": "hooked.py"}],
+            runner=runner_ok, artifacts=[{"path": "hooked.py", "name": "hooked.py"}])
+        check("产物内文件判据通过", res_h["ok"], res_h)
+        ev_h = res_h["evidence"][0]["evidence"]
+        check("产物内无脱钩提示", "未列入本轮产物清单" not in ev_h, ev_h)
+
+        # 路径不在产物集合 → 证据带脱钩提示，但判据仍按存在性判定（不翻否）。
+        res_s = critic.evaluate(
+            [{"kind": "file", "path": "stale.py"}],
+            runner=runner_ok, artifacts=[{"path": "hooked.py", "name": "hooked.py"}])
+        check("旧文件存在仍按存在性判过（不翻否）", res_s["ok"], res_s)
+        ev_s = res_s["evidence"][0]["evidence"]
+        check("旧文件证据带脱钩提示", "未列入本轮产物清单" in ev_s, ev_s)
+
+        # 不存在文件 + 不在产物集合：未过，坏项补脱钩提示。
+        res_m = critic.evaluate(
+            [{"kind": "file", "path": "ghost.py"}],
+            runner=runner_ok, artifacts=[{"path": "hooked.py"}])
+        check("不存在文件判未过", not res_m["ok"], res_m)
+        check("未过坏项带脱钩提示",
+              any("未列入本轮产物清单" in b for b in res_m["bad"]), res_m["bad"])
+
+        # artifacts=None：旧用例行为不变，无脱钩提示。
+        res_n = critic.evaluate(
+            [{"kind": "file", "path": "stale.py"}], runner=runner_ok)
+        check("不传 artifacts 行为不变", res_n["ok"], res_n)
+        check("不传 artifacts 无脱钩提示",
+              "未列入本轮产物清单" not in res_n["evidence"][0]["evidence"],
+              res_n["evidence"][0]["evidence"])
+
+        # 命令类判据不挂钩。
+        res_c = critic.evaluate(
+            [{"kind": "tests", "cmd": "pytest"}], runner=runner_ok,
+            artifacts=[{"path": "hooked.py"}])
+        check("命令类判据不挂钩提示", res_c["ok"], res_c)
+
         # ── 3.1 判据事前体检（5.1）──
         print("== 3.1 验收标准校验 ==")
         v = critic.validate([

@@ -55,6 +55,33 @@ def _tail(out: str, lines: int = EVIDENCE_LINES) -> str:
     return "\n".join(parts[-lines:])
 
 
+def _norm_path(raw: str) -> str | None:
+    """归一化产物路径到绝对路径串；空 / 越界 / 不可解析时返回 None。
+
+    复用既有围栏与路径解析口径，不另造一套；产物集合比对用。
+    """
+    raw = (raw or "").strip()
+    if not raw:
+        return None
+    try:
+        p = registry.resolve(raw)
+    except (PermissionError, OSError):
+        return None
+    return str(p)
+
+
+def _artifact_set(artifacts: list[dict] | None) -> set[str]:
+    """把任务账产物 dict 列表归一成绝对路径集合（跨轮合并结果）。"""
+    out: set[str] = set()
+    for a in (artifacts or []):
+        if not isinstance(a, dict):
+            continue
+        np = _norm_path(a.get("path"))
+        if np:
+            out.add(np)
+    return out
+
+
 def _default_runner(cmd: str, cwd: str, timeout: int) -> dict:
     """默认执行通道：复用 shell 的一次性进程，不另起 subprocess。"""
     from ..tools.builtin import shell
@@ -179,12 +206,16 @@ def validate(acceptance: list[dict]) -> dict:
     return {"valid": not issues, "issues": issues}
 
 
-def evaluate(acceptance: list[dict], runner=None) -> dict:
+def evaluate(acceptance: list[dict], runner=None, artifacts=None) -> dict:
     """跑全部判据。返回 `{ok, results, bad, evidence}`。
 
     runner 可注入（测试用假执行器）；默认走 shell.exec_once。
+    artifacts 为任务账产物 dict 列表（跨轮合并结果）：file/build_exe 判据路径
+    不在产物清单时，证据追加脱钩提示——先提示不翻否（产物漏登记是已知薄弱点）。
+    `artifacts=None` 时行为与旧版一致。
     """
     runner = runner or _default_runner
+    art_set = _artifact_set(artifacts) if artifacts is not None else None
     results: list[dict] = []
     bad: list[str] = []
 
@@ -207,6 +238,18 @@ def evaluate(acceptance: list[dict], runner=None) -> dict:
             ok, evidence, b = _check_build_exe(acc, runner)
         else:
             ok, evidence, b = _check_command(acc, runner)
+
+        # 文件 / exe 类判据挂钩本轮产物：路径不在清单里追加脱钩提示。
+        # 只提示、不翻否；命令类判据（exit_code/tests）不挂钩。
+        if art_set is not None and kind in (FILE, BUILD_EXE):
+            np = _norm_path(acc.get("path"))
+            if np and np not in art_set:
+                hint = "未列入本轮产物清单，请确认是否本次交付"
+                evidence = f"{evidence}\n{hint}" if evidence else hint
+                # 已未过的坏项补一句脱钩提示；已通过的不在 bad 里复述。
+                if not ok:
+                    b = f"{b}；{hint}" if b else hint
+
         item = {"index": i, "kind": kind, "ok": ok,
                 "evidence": evidence, "bad": b, "note": note}
         results.append(item)

@@ -294,7 +294,8 @@ class Runtime:
         self._to(taskmod.CHECKING, note=f"第 {self.task['round']} 轮跑完，验收")
 
     def _checking(self) -> None:
-        result = critic.evaluate(self.task["acceptance"])
+        result = critic.evaluate(self.task["acceptance"],
+                                 artifacts=self.task["artifacts"])
         self.task["evidence"] = result["evidence"]
         self.task["result"]["bad"] = result["bad"]
         self._save()
