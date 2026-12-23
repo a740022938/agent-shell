@@ -84,43 +84,72 @@ PAGE = r"""<!DOCTYPE html>
   .tr-result.open .tr-body { display: block; }
   .tr-result .caret { transition: transform .15s; }
   .tr-result.open .caret { transform: rotate(90deg); }
-  /* 设置面板：底部抽屉浮层 */
+  /* 抽屉浮层：遮罩 + 底部面板（会话列表 / 设置共用） */
   #mask { position: fixed; inset: 0; background: rgba(20,24,32,.35); z-index: 10; display: none; }
   #mask.open { display: block; }
-  #gear { background: none; border: none; font-size: 18px; color: var(--sub); padding: 4px 6px; }
-  .settings { position: fixed; left: 50%; bottom: 0; width: min(680px, 100%); z-index: 11;
+  .icon-btn { background: none; border: none; font-size: 18px; color: var(--sub); padding: 4px 6px; }
+  .drawer { position: fixed; left: 50%; bottom: 0; width: min(680px, 100%); z-index: 11;
     background: var(--card); border: 1px solid var(--line); border-bottom: none;
     border-radius: 16px 16px 0 0; padding: 16px; display: flex; flex-direction: column; gap: 10px;
-    max-height: 72vh; overflow-y: auto; transform: translateX(-50%) translateY(105%);
+    max-height: 76vh; overflow-y: auto; transform: translateX(-50%) translateY(105%);
     transition: transform .22s ease; }
-  .settings.open { transform: translateX(-50%) translateY(0); }
-  .settings .head { display: flex; align-items: center; justify-content: space-between; }
-  .settings .head h3 { font-size: 15px; margin: 0; }
-  .settings .close { background: none; border: none; font-size: 18px; color: var(--sub); padding: 4px 8px; }
-  .settings label { font-size: 12px; color: var(--sub); display: flex; flex-direction: column; gap: 4px; }
-  .settings select { border: 1px solid var(--line); border-radius: 10px; padding: 8px; font-size: 14px; background: #fff; color: var(--ink); }
-  .settings .row { display: flex; gap: 8px; }
-  .settings .row button { flex: 1; }
-  .settings .meta { font-size: 12px; color: var(--sub); }
-  .settings .note-err { color: var(--warn); font-size: 12px; }
+  .drawer.open { transform: translateX(-50%) translateY(0); }
+  .drawer .head { display: flex; align-items: center; justify-content: space-between; }
+  .drawer .head h3 { font-size: 15px; margin: 0; }
+  .drawer .close { background: none; border: none; font-size: 18px; color: var(--sub); padding: 4px 8px; }
+  .drawer label { font-size: 12px; color: var(--sub); display: flex; flex-direction: column; gap: 4px; }
+  .drawer select, .drawer input { border: 1px solid var(--line); border-radius: 10px; padding: 8px; font-size: 14px; background: #fff; color: var(--ink); }
+  .drawer .row { display: flex; gap: 8px; }
+  .drawer .row button { flex: 1; }
+  .drawer .meta { font-size: 12px; color: var(--sub); }
+  .drawer .note-err { color: var(--warn); font-size: 12px; min-height: 14px; }
+  /* 会话列表 */
+  .sess-list { display: flex; flex-direction: column; gap: 8px; }
+  .sess-item { border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; display: flex; gap: 10px; align-items: center; }
+  .sess-item.cur { border-color: var(--me); background: var(--chip); }
+  .sess-main { flex: 1; min-width: 0; }
+  .sess-title { font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .sess-gist { font-size: 12px; color: var(--sub); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-top: 2px; }
+  .sess-time { font-size: 11px; color: var(--sub); margin-top: 2px; }
+  .sess-del { background: none; border: none; color: var(--warn); font-size: 16px; padding: 4px 8px; }
 </style>
 </head>
 <body>
 <div class="wrap">
   <header>
     <h1>Agent 手机端</h1>
-    <div class="status"><span class="dot" id="dot"></span><span id="stat">连接中…</span><button id="gear" title="设置">⚙</button></div>
+    <div class="status"><span class="dot" id="dot"></span><span id="stat">连接中…</span>
+      <button id="sessionsBtn" class="icon-btn" title="会话">☰</button>
+      <button id="gear" class="icon-btn" title="设置">⚙</button></div>
   </header>
   <div id="feed"></div>
   <div id="mask"></div>
-  <div class="settings" id="settings">
+
+  <div class="drawer" id="sessions">
+    <div class="head"><h3>会话</h3><button class="close" id="closeSessions" title="关闭">×</button></div>
+    <div class="sess-list" id="sessList"></div>
+    <div class="row"><button class="act primary" id="newSession">＋ 新对话</button></div>
+  </div>
+
+  <div class="drawer" id="settings">
     <div class="head"><h3>设置</h3><button class="close" id="closeSettings" title="关闭">×</button></div>
     <label>服务商
       <select id="selProvider"></select>
     </label>
     <label>模型
-      <select id="selModel"></select>
+      <input id="inModel" list="modelList" autocomplete="off">
+      <datalist id="modelList"></datalist>
     </label>
+    <label>接口地址
+      <input id="inBase" type="text" autocomplete="off" placeholder="https://… 或 http://127.0.0.1:8080/v1">
+    </label>
+    <label>API Key
+      <input id="inKey" type="password" autocomplete="off" placeholder="留空保持不变">
+    </label>
+    <div class="row">
+      <label>温度<input id="inTemp" type="number" step="0.1" min="0" max="2"></label>
+      <label>超时（秒）<input id="inTimeout" type="number" min="10" max="1800"></label>
+    </div>
     <label>思考
       <select id="selThink">
         <option value="on">开</option>
@@ -130,7 +159,10 @@ PAGE = r"""<!DOCTYPE html>
     </label>
     <div class="meta" id="setMeta"></div>
     <div class="note-err" id="setErr"></div>
-    <div class="row"><button class="act danger" id="newSession">新对话</button></div>
+    <div class="row">
+      <button class="act primary" id="btnSave">保存</button>
+      <button class="act danger" id="btnCancel">取消</button>
+    </div>
   </div>
   <footer>
     <div class="thumbs" id="thumbs"></div>
@@ -158,11 +190,22 @@ const gearBtn = document.getElementById("gear");
 const settingsBox = document.getElementById("settings");
 const mask = document.getElementById("mask");
 const closeBtn = document.getElementById("closeSettings");
+const sessionsBtn = document.getElementById("sessionsBtn");
+const sessionsBox = document.getElementById("sessions");
+const closeSessionsBtn = document.getElementById("closeSessions");
+const sessList = document.getElementById("sessList");
 const selProvider = document.getElementById("selProvider");
-const selModel = document.getElementById("selModel");
+const inModel = document.getElementById("inModel");
+const modelList = document.getElementById("modelList");
+const inBase = document.getElementById("inBase");
+const inKey = document.getElementById("inKey");
+const inTemp = document.getElementById("inTemp");
+const inTimeout = document.getElementById("inTimeout");
 const selThink = document.getElementById("selThink");
 const setMeta = document.getElementById("setMeta");
 const setErr = document.getElementById("setErr");
+const btnSave = document.getElementById("btnSave");
+const btnCancel = document.getElementById("btnCancel");
 const newSessionBtn = document.getElementById("newSession");
 let busy = false;
 let currentBubble = null;
@@ -170,6 +213,7 @@ let currentReason = null;
 let pendingImgs = [];
 let providers = [];
 let settings = null;
+let currentSid = "";
 
 function setBusy(on) {
   busy = on;
@@ -408,12 +452,9 @@ async function loadState() {
   const r = await fetch("/api/state" + q);
   if (r.status === 401) { addDiv("err", "令牌不对或已失效"); return; }
   const s = await r.json();
-  (s.history || []).forEach(m => {
-    if (m.role === "user") appendUser(m.content || "");
-    else if (m.role === "assistant") {
-      const b = addDiv("msg bot"); b.innerHTML = `<div class="bubble">${esc(m.content || "")}</div>`;
-    } else if (m.role === "note") addDiv("note", esc(m.content || ""));
-  });
+  renderHistory(s.history);
+  currentSid = s.session ? s.session.id : "";
+  renderSessions(s.sessions, currentSid);
   if (s.settings) applySettings(s.settings);
   setBusy(!!s.busy);
 }
@@ -434,9 +475,17 @@ function shortModel(name) {
   return n.length > 28 ? n.slice(0, 26) + "…" : (n || name);
 }
 
-function fillModels(models, cur) {
-  selModel.innerHTML = (models || []).map(m =>
-    `<option value="${esc(m)}" ${m === cur ? "selected" : ""}>${esc(shortModel(m))}</option>`).join("");
+function providerDraft(name) {
+  return providers.find(p => p.name === name) || null;
+}
+
+function fillProviderForm(name) {
+  const p = providerDraft(name);
+  modelList.innerHTML = ((p && p.models) || []).map(m => `<option value="${esc(m)}">`).join("");
+  if (!p) return;
+  inModel.value = p.model || "";
+  inBase.value = p.base_url || "";
+  inKey.value = settings ? (settings.api_key || "") : "";
 }
 
 function applySettings(s) {
@@ -444,10 +493,87 @@ function applySettings(s) {
   providers = s.providers || [];
   selProvider.innerHTML = providers.map(p =>
     `<option value="${esc(p.name)}" ${p.name === s.provider ? "selected" : ""}>${esc(p.label)}</option>`).join("");
-  fillModels(s.models, s.model);
+  fillProviderForm(s.provider);
+  inModel.value = s.model || "";
+  inBase.value = s.base_url || "";
+  inKey.value = s.api_key || "";
+  inTemp.value = s.temperature != null ? s.temperature : "";
+  inTimeout.value = s.request_timeout != null ? s.request_timeout : "";
   selThink.value = s.thinking === true ? "on" : (s.thinking === false ? "off" : "auto");
   setMeta.textContent = `${s.label || ""} · ${shortModel(s.model)}`;
   setErr.textContent = "";
+}
+
+function fmtTime(epoch) {
+  if (!epoch) return "";
+  const d = new Date(Number(epoch) * 1000);
+  const p = x => String(x).padStart(2, "0");
+  return `${p(d.getMonth()+1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+
+function renderSessions(metas, curSid) {
+  sessList.innerHTML = "";
+  if (!metas || !metas.length) {
+    sessList.innerHTML = `<div class="meta">还没有历史会话</div>`;
+    return;
+  }
+  metas.forEach(m => {
+    const item = document.createElement("div");
+    item.className = "sess-item" + (m.id === curSid ? " cur" : "");
+    const main = document.createElement("div");
+    main.className = "sess-main";
+    main.innerHTML = `<div class="sess-title">${esc(m.title || "未命名")}</div>` +
+      (m.gist ? `<div class="sess-gist">${esc(m.gist)}</div>` : "") +
+      `<div class="sess-time">${fmtTime(m.updated)}</div>`;
+    main.onclick = () => loadSession(m.id);
+    const del = document.createElement("button");
+    del.className = "sess-del"; del.title = "删除"; del.textContent = "×";
+    del.onclick = (e) => { e.stopPropagation(); deleteSession(m.id); };
+    item.appendChild(main);
+    item.appendChild(del);
+    sessList.appendChild(item);
+  });
+}
+
+function clearFeed() {
+  feed.innerHTML = "";
+  currentBubble = null;
+  currentReason = null;
+}
+
+function renderHistory(msgs) {
+  clearFeed();
+  (msgs || []).forEach(m => {
+    if (m.role === "user") appendUser(m.content || "");
+    else if (m.role === "assistant") {
+      const b = addDiv("msg bot"); b.innerHTML = `<div class="bubble">${esc(m.content || "")}</div>`;
+    } else if (m.role === "note") addDiv("note", esc(m.content || ""));
+  });
+}
+
+async function loadSession(sid) {
+  const r = await postJSON("/api/session/load", { sid });
+  const j = await r.json().catch(() => ({}));
+  if (j.ok) {
+    currentSid = j.session.id;
+    renderHistory(j.history);
+    renderSessions(j.sessions, currentSid);
+  } else {
+    setErr.textContent = j.error || "切换失败";
+  }
+}
+
+async function deleteSession(sid) {
+  const r = await postJSON("/api/session/delete", { sid });
+  const j = await r.json().catch(() => ({}));
+  if (j.ok) {
+    currentSid = j.session.id;
+    renderSessions(j.sessions, currentSid);
+    if (sid !== currentSid) return;
+    renderHistory(j.history || []);
+  } else {
+    setErr.textContent = j.error || "删除失败";
+  }
 }
 
 function readAsDataURL(f) {
@@ -518,44 +644,58 @@ stopBtn.onclick = async () => {
   setBusy(false);
 };
 
-function toggleSettings(open) {
-  const on = open == null ? !settingsBox.classList.contains("open") : open;
-  settingsBox.classList.toggle("open", on);
+function toggleDrawer(box, open) {
+  const on = open == null ? !box.classList.contains("open") : open;
+  [settingsBox, sessionsBox].forEach(b => b.classList.remove("open"));
+  if (on) box.classList.add("open");
   mask.classList.toggle("open", on);
 }
 
-gearBtn.onclick = () => toggleSettings();
-mask.onclick = () => toggleSettings(false);
-closeBtn.onclick = () => toggleSettings(false);
+gearBtn.onclick = () => toggleDrawer(settingsBox);
+sessionsBtn.onclick = () => toggleDrawer(sessionsBox);
+mask.onclick = () => { toggleDrawer(settingsBox, false); toggleDrawer(sessionsBox, false); };
+closeBtn.onclick = () => toggleDrawer(settingsBox, false);
+closeSessionsBtn.onclick = () => toggleDrawer(sessionsBox, false);
 
-selProvider.onchange = async () => {
-  const r = await postJSON("/api/switch-provider", { name: selProvider.value });
+// 选服务商只填草稿，不发请求；保存时才一次性落盘
+selProvider.onchange = () => fillProviderForm(selProvider.value);
+
+function collectDraft() {
+  return {
+    provider: selProvider.value,
+    model: inModel.value.trim(),
+    base_url: inBase.value.trim(),
+    api_key: inKey.value,
+    temperature: inTemp.value === "" ? null : Number(inTemp.value),
+    request_timeout: inTimeout.value === "" ? null : Number(inTimeout.value),
+    thinking: selThink.value
+  };
+}
+
+btnSave.onclick = async () => {
+  const r = await postJSON("/api/settings/save", collectDraft());
   const j = await r.json().catch(() => ({}));
-  if (j.ok && j.settings) applySettings(j.settings);
-  else setErr.textContent = j.error || "切换失败";
+  if (j.ok && j.settings) {
+    applySettings(j.settings);
+    toggleDrawer(settingsBox, false);
+  } else {
+    setErr.textContent = j.error || "保存失败";
+  }
 };
 
-selModel.onchange = async () => {
-  const r = await postJSON("/api/switch-model", { model: selModel.value });
-  const j = await r.json().catch(() => ({}));
-  if (j.ok && j.settings) applySettings(j.settings);
-  else setErr.textContent = j.error || "切换失败";
-};
-
-selThink.onchange = async () => {
-  const r = await postJSON("/api/thinking", { value: selThink.value });
-  const j = await r.json().catch(() => ({}));
-  if (j.ok && j.settings) applySettings(j.settings);
-  else setErr.textContent = j.error || "切换失败";
+btnCancel.onclick = () => {
+  if (settings) applySettings(settings);
+  setErr.textContent = "";
+  toggleDrawer(settingsBox, false);
 };
 
 newSessionBtn.onclick = async () => {
   const r = await postJSON("/api/new-session", {});
   const j = await r.json().catch(() => ({}));
   if (j.ok) {
-    feed.innerHTML = "";
-    currentBubble = null;
-    currentReason = null;
+    currentSid = j.session.id;
+    renderHistory(j.history || []);
+    renderSessions(j.sessions, currentSid);
     setBusy(false);
   } else {
     setErr.textContent = j.error || "开新对话失败";

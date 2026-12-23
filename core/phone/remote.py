@@ -13,7 +13,7 @@ from __future__ import annotations
 import threading
 from typing import Callable
 
-from core import config, context, events
+from core import config, context, events, store
 
 
 class RemoteAgent:
@@ -32,9 +32,29 @@ class RemoteAgent:
 
     def _build_agent(self, cfg: dict):
         from core.agent import Agent
+        # 对齐桌面口径：启动载入最近一条会话，没有就开空会话
+        return Agent(cfg, self._on_event, session=self._load_last_session())
+
+    @staticmethod
+    def _load_last_session():
         from core.session import Session
-        # emit 回调直接用本对象：事件先进缓冲，再广播给订阅者
-        return Agent(cfg, self._on_event, session=Session())
+        try:
+            metas = store.list_meta(limit=1)
+            if metas:
+                return store.load(metas[0]["id"])
+        except Exception:
+            pass
+        return Session()
+
+    def _save_session(self) -> None:
+        """把当前会话落盘；空会话不落，免得列表里堆一堆「新会话」。"""
+        s = self._agent.session
+        if s.is_empty and not s.title:
+            return
+        try:
+            store.save(s)
+        except Exception:
+            pass
 
     # ── 事件 ──────────────────────────────────────────────────
 
@@ -90,6 +110,7 @@ class RemoteAgent:
             self._on_event({"type": events.ERROR, "message": f"线程内部异常：{e}"})
         finally:
             self._busy = False
+            self._save_session()
 
     def resolve_approval(self, call_id: str, allow: bool) -> None:
         self._agent.resolve_approval(call_id, bool(allow))
@@ -103,7 +124,53 @@ class RemoteAgent:
     def stop(self) -> None:
         self._agent.stop()
 
-    # ── 运行时设置（手机端基础设置）────────────────────────────
+    # ── 会话持久化（对齐桌面 data/sessions 同一份库）────────────
+
+    def list_sessions(self) -> list:
+        return store.list_meta()
+
+    def current_session(self) -> dict:
+        s = self._agent.session
+        return {
+            "id": s.id,
+            "title": s.title or s.make_title(),
+            "gist": s.gist,
+            "updated": s.updated,
+            "count": len(s.messages),
+        }
+
+    def load_session(self, sid: str) -> None:
+        sid = store.safe_id(sid)
+        if not sid:
+            raise ValueError("会话编号不对")
+        if sid == self._agent.session.id:
+            return
+        if self._busy:
+            raise RuntimeError("这一轮还没跑完，等它说完再切")
+        self._save_session()
+        sess = store.load(sid)      # 读失败抛 400
+        self._agent.use_session(sess)
+        self._buffer.clear()        # 清掉上一会话的事件流，别回填到新会话
+
+    def new_session(self) -> None:
+        if self._busy:
+            raise RuntimeError("这一轮还没跑完，等它说完再开新对话")
+        from core.session import Session
+        self._save_session()
+        self._agent.use_session(Session())
+        self._buffer.clear()
+
+    def delete_session(self, sid: str) -> None:
+        sid = store.safe_id(sid)
+        if not sid:
+            raise ValueError("会话编号不对")
+        store.delete(sid)
+        if sid == self._agent.session.id:
+            from core.session import Session
+            self._agent.use_session(Session())
+            self._buffer.clear()
+
+    # ── 运行时设置（草稿：前端选好后一次性保存，取消不发请求）──
 
     def _sync_runtime(self, active: dict) -> None:
         """切服务商/模型后，把手机 agent 的内部账对齐（同桌面 Controller 口径）。"""
@@ -115,29 +182,85 @@ class RemoteAgent:
         ag.client.cfg = self.cfg
 
     def providers(self) -> list[dict]:
-        """可选服务商清单（只读，给前端下拉）。"""
+        """服务商清单（只读，给前端下拉）。"""
         out = []
         for name, p in (self.cfg.get("providers") or {}).items():
             out.append({
                 "name": name,
                 "label": p.get("label") or name,
                 "models": [m for m in (p.get("models") or []) if m],
+                "model": p.get("model") or "",
+                "base_url": p.get("base_url") or "",
                 "active": name == self.cfg.get("provider"),
             })
         return out
 
     def current(self) -> dict:
-        """当前服务商/模型/思考开关 + 忙碌态，给前端设置面板回填。"""
+        """当前服务商/模型/地址/Key/思考 + 忙碌态，给前端设置面板回填。"""
         act = config.active(self.cfg)
         return {
             "provider": act["name"],
             "label": act["label"],
             "model": act["model"],
             "models": act["models"],
-            "providers": self.providers(),
+            "base_url": act["base_url"],
+            "api_key": act["api_key"],
+            "temperature": act["temperature"],
+            "request_timeout": act["request_timeout"],
             "thinking": (self.cfg.get("ui") or {}).get("thinking", True),
+            "providers": self.providers(),
             "busy": self._busy,
         }
+
+    def save_settings(self, draft: dict) -> None:
+        """一次性应用设置草稿并落盘。只在校验通过后写配置，取消由前端丢弃草稿。"""
+        if self._busy:
+            raise RuntimeError("这一轮还没跑完，等它说完再改设置")
+        providers = self.cfg.get("providers") or {}
+        name = str(draft.get("provider") or self.cfg.get("provider") or "")
+        if name not in providers:
+            raise ValueError("没有这个服务商")
+
+        p = providers[name]
+        base_url = str(draft.get("base_url") or "").strip().rstrip("/")
+        model = str(draft.get("model") or "").strip()
+        api_key = str(draft.get("api_key") or "").strip()
+        if not base_url:
+            raise ValueError("接口地址不能为空")
+        if not model:
+            raise ValueError("模型名不能为空")
+
+        p["base_url"] = base_url
+        p["model"] = model
+        if api_key:
+            p["api_key"] = api_key
+        try:
+            p["temperature"] = round(float(draft.get("temperature",
+                                                  p.get("temperature", 0.6))), 2)
+        except (TypeError, ValueError):
+            pass
+        try:
+            p["request_timeout"] = int(draft.get(
+                "request_timeout", p.get("request_timeout", 600)))
+        except (TypeError, ValueError):
+            pass
+
+        models = [m for m in (p.get("models") or []) if m]
+        if model not in models:
+            models.insert(0, model)
+        p["models"] = models[:40]
+
+        self.cfg["provider"] = name
+        tv = draft.get("thinking")
+        thinking = True if tv == "on" else (False if tv == "off" else None)
+        self.cfg.setdefault("ui", {})["thinking"] = thinking
+
+        act = config.active(self.cfg)
+        config.apply_model_ctx(self.cfg, act["name"], act["model"])
+        self._sync_runtime(act)
+        config.save(self.cfg)
+
+    # ── 旧即时切换接口（保留兼容，前端已改走 save_settings）────
 
     def switch_provider(self, name: str) -> None:
         if self._busy:
@@ -167,12 +290,6 @@ class RemoteAgent:
         # True 开 / False 关 / None 自动（不下发 thinking 参数）
         self.cfg.setdefault("ui", {})["thinking"] = value
         config.save(self.cfg)
-
-    def new_session(self) -> None:
-        if self._busy:
-            raise RuntimeError("这一轮还没跑完，等它说完再开新对话")
-        from core.session import Session
-        self._agent.use_session(Session())
 
     # ── 内部 ─────────────────────────────────────────────────
 

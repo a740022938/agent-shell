@@ -216,7 +216,15 @@ class _Handler(BaseHTTPRequestHandler):
             self._sse()
         elif path == "/api/state":
             r = self._phone().remote
-            self._json({"busy": r.busy, "history": r.history(), "settings": r.current()})
+            self._json({
+                "busy": r.busy,
+                "history": r.history(),
+                "settings": r.current(),
+                "session": r.current_session(),
+                "sessions": r.list_sessions(),
+            })
+        elif path == "/api/sessions":
+            self._json({"sessions": self._phone().remote.list_sessions()})
         elif path == "/qr":
             self._qr()
         elif path.startswith("/file/"):
@@ -393,7 +401,40 @@ class _Handler(BaseHTTPRequestHandler):
         if path == "/api/new-session":
             try:
                 remote.new_session()
-                self._json({"ok": True})
+                self._json({"ok": True, "session": remote.current_session(),
+                            "history": remote.history(),
+                            "sessions": remote.list_sessions()})
+            except RuntimeError as e:
+                self._json({"ok": False, "error": str(e)}, 409)
+            return
+
+        if path == "/api/session/load":
+            try:
+                remote.load_session(str(body.get("sid", "")))
+                self._json({"ok": True, "session": remote.current_session(),
+                            "history": remote.history(),
+                            "sessions": remote.list_sessions()})
+            except ValueError as e:
+                self._json({"ok": False, "error": str(e)}, 400)
+            except RuntimeError as e:
+                self._json({"ok": False, "error": str(e)}, 409)
+            return
+
+        if path == "/api/session/delete":
+            try:
+                remote.delete_session(str(body.get("sid", "")))
+                self._json({"ok": True, "session": remote.current_session(),
+                            "sessions": remote.list_sessions()})
+            except ValueError as e:
+                self._json({"ok": False, "error": str(e)}, 400)
+            return
+
+        if path == "/api/settings/save":
+            try:
+                remote.save_settings(body)
+                self._json({"ok": True, "settings": remote.current()})
+            except ValueError as e:
+                self._json({"ok": False, "error": str(e)}, 400)
             except RuntimeError as e:
                 self._json({"ok": False, "error": str(e)}, 409)
             return

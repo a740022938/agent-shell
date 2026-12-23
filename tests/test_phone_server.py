@@ -50,6 +50,8 @@ def main():
     work.mkdir(parents=True)
 
     cfg = config.load()
+    # 会话库/下载/产物都指到临时库，避免测试读写真实 data/sessions 与 config.json
+    config.DATA_DIR = work
     cfg["work_dir"] = str(work)
     cfg["access"] = "full"
     cfg["phone"] = {"enabled": True, "host": "127.0.0.1", "port": PORT, "token": "test-token"}
@@ -187,6 +189,57 @@ def main():
     check("思考自动回写 None", st == 200 and cfg.get("ui", {}).get("thinking") is None, str((st, j)))
     st, j = _post_body("/api/thinking", {"value": "on"})
     check("思考开 200", st == 200 and cfg.get("ui", {}).get("thinking") is True, str((st, j)))
+
+    # ── 会话落盘与多会话（共享 data/sessions 临时库）──────────
+    print("2c. 会话持久化 / 多会话切换与删除")
+    remote._agent.add_user("会话A的问题", None)
+    remote._agent.session.add_assistant("会话A的答复")
+    remote._save_session()
+    sidA = remote._agent.session.id
+
+    remote.new_session()
+    remote._agent.add_user("会话B的问题", None)
+    remote._agent.session.add_assistant("会话B的答复")
+    remote._save_session()
+    sidB = remote._agent.session.id
+
+    metas = remote.list_sessions()
+    check("落盘两条会话", len(metas) >= 2, str([m["title"] for m in metas]))
+
+    remote.load_session(sidA)
+    histA = remote.history()
+    check("切回 A 历史含其问答",
+          any("会话A" in m.get("content", "") for m in histA), str(histA))
+
+    remote.delete_session(sidA)
+    check("删除后列表不再有 A", not any(m["id"] == sidA for m in remote.list_sessions()))
+    remote.load_session(sidB)
+
+    # ── 设置草稿保存：一次性校验应用，留空 Key 不覆盖 ──────────
+    print("2d. 设置草稿保存与校验")
+    cur = remote.current()
+    good = {
+        "provider": cur["provider"],
+        "model": cur["model"],
+        "base_url": cur["base_url"] or "http://127.0.0.1:8080/v1",
+        "api_key": "",                       # 留空保持不变
+        "temperature": 0.7,
+        "request_timeout": 300,
+        "thinking": "on",
+    }
+    st, j = _post_body("/api/settings/save", good)
+    p = cfg["providers"][cur["provider"]]
+    check("草稿保存 200 且回填", st == 200 and j.get("ok") and j["settings"]["thinking"] is True,
+          str((st, j)))
+    check("温度/超时写进草稿", p.get("temperature") == 0.7 and p.get("request_timeout") == 300,
+          str((p.get("temperature"), p.get("request_timeout"))))
+
+    st, j = _post_body("/api/settings/save", {**good, "provider": "no-such"})
+    check("非法服务商被拒 400", st == 400, str((st, j)))
+    st, j = _post_body("/api/settings/save", {**good, "base_url": ""})
+    check("空接口地址被拒 400", st == 400, str((st, j)))
+    st, j = _post_body("/api/settings/save", {**good, "model": ""})
+    check("空模型被拒 400", st == 400, str((st, j)))
 
     # 造一条会话消息再开新对话，确认被清空
     remote._agent.add_user("临时一条", None)
