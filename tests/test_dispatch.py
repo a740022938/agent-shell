@@ -134,6 +134,52 @@ time.sleep(0.02)
 dispatch.run("list_dir", {"path": str(f)})
 chk("文件改过后缓存失效重跑", calls["n"] == 2, calls["n"])
 
+# ---------- 3b. 缓存口径收口（第二轮 P1-1） ----------
+print("— 配置重载清旧缓存 —")
+calls["n"] = 0
+dispatch.clear_cache()
+dispatch.run("read_file", {"path": "a.txt"})
+chk("重载前已入缓存", calls["n"] == 1, calls["n"])
+# configure 重载等同边界重置：旧只读缓存一并清掉，不沿用陈旧结果。
+dispatch.configure({"tools": {"scheduler": {"cache": True, "retry": True,
+                                            "timeout": {"read": 30, "write": 120, "exec": 120}}}})
+dispatch.run("read_file", {"path": "a.txt"})
+chk("重载配置后缓存不命中、后端重跑", calls["n"] == 2, calls["n"])
+
+print("— 参数顺序无关命中同一条缓存 —")
+calls["n"] = 0
+dispatch.clear_cache()
+dispatch.run("read_file", {"a": 1, "b": 2})
+r_order = dispatch.run("read_file", {"b": 2, "a": 1})
+chk("键序不同命中缓存", r_order["cached"] is True, r_order)
+chk("参数顺序无关后端只跑一次", calls["n"] == 1, calls["n"])
+
+print("— 禁用后旧缓存不放行 —")
+calls["n"] = 0
+dispatch.clear_cache()
+dispatch.run("read_file", {"path": "a.txt"})
+registry.DISABLED.add("read_file")
+r_dis = dispatch.run("read_file", {"path": "a.txt"})
+registry.DISABLED.discard("read_file")
+chk("禁用不返回旧缓存", r_dis["cached"] is False, r_dis)
+chk("禁用判权限类", r_dis["kind"] == errors.PERMISSION, r_dis)
+
+print("— 未知工具不返回陈旧缓存 —")
+# 先往缓存塞一条陈旧结果（模拟早先执行过），再把注册表对应条目移除。
+dispatch.clear_cache()
+dispatch._cache[("read_file", dispatch._args_key({"path": "ghost.txt"}))] = {
+    "result": "陈旧旧结果", "stat": None, "at": time.time()}
+registry.REGISTRY.pop("read_file", None)
+r_unknown = dispatch.run("read_file", {"path": "ghost.txt"})
+chk("未知工具不返陈旧缓存", r_unknown["cached"] is False, r_unknown)
+chk("未知工具交后端闸门报错", r_unknown["ok"] is False, r_unknown)
+chk("未知工具归参数类（KeyError）", r_unknown["kind"] == errors.PARAM, r_unknown)
+# 恢复假工具，避免影响后续段
+reg_fake("read_file", fake_read)
+# 还原开头的短超时配置，后续超时段仍按 0.1s 判定。
+dispatch.configure({"tools": {"scheduler": {"cache": True, "retry": True,
+                                            "timeout": {"read": 0.1, "write": 120, "exec": 120}}}})
+
 # ---------- 4. 超时（注入后端） ----------
 print("— 工具等到上限归类超时 —")
 

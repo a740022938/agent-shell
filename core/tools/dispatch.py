@@ -50,7 +50,10 @@ _pool = concurrent.futures.ThreadPoolExecutor(max_workers=4, thread_name_prefix=
 
 
 def configure(cfg: dict) -> None:
-    """从配置读调度开关。cfg 为空 / 没配过就用默认值（缓存、重试都开）。"""
+    """从配置读调度开关。cfg 为空 / 没配过就用默认值（缓存、重试都开）。
+
+    配置 / 目录重载等同一次会话边界重置：旧只读缓存一并清掉，不沿用陈旧结果。
+    """
     global _CFG
     s = (cfg or {}).get("tools") or {}
     sched = s.get("scheduler") or {}
@@ -61,6 +64,8 @@ def configure(cfg: dict) -> None:
         "retry": bool(sched.get("retry", True)),
         "timeout": timeout,
     }
+    with _lock:
+        _cache.clear()
 
 
 def _args_key(args: dict) -> str:
@@ -144,12 +149,16 @@ def run(name: str, args: dict, backend=None) -> dict:
     cached = _cache_get(name, args, allowed_cache)
     if cached is not None:
         # 缓存是首次执行过闸门时记下的；这里再复查一次，权限 / 禁用变了不放行旧结果。
-        if tool and tool.blocked_reason():
+        # 工具已查不到（未知 / 已注销）也不放行陈旧缓存，交后端闸门走未知工具口径。
+        if tool is None:
+            cached = None
+        elif tool.blocked_reason():
             why = tool.blocked_reason()
             return {"ok": False, "output": why, "kind": errors.PERMISSION,
                     "cached": False, "elapsed": 0.0}
-        return {"ok": True, "output": cached, "kind": "ok",
-                "cached": True, "elapsed": 0.0}
+        if cached is not None:
+            return {"ok": True, "output": cached, "kind": "ok",
+                    "cached": True, "elapsed": 0.0}
 
     timeout = _CFG["timeout"].get(getattr(tool, "mode", "read"),
                                   _DEFAULT_TIMEOUT["read"])
