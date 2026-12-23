@@ -71,7 +71,7 @@ def run_python(code: str = "", file: str = "", args: str = "",
     if args.strip():
         cmd += args.split()
 
-    env = execenv.clean_env()
+    env = execenv.child_env(root=config.ROOT)
     env["PYTHONUTF8"] = "1"                     # 输出别按系统码页编，中文会乱
     env["PYTHONIOENCODING"] = "utf-8"
     env["PYTHONPATH"] = str(config.ROOT)        # 能在脚本里 import core.xxx
