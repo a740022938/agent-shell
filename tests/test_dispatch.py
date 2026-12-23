@@ -7,6 +7,7 @@ REGISTRY，走 registry.call。判定只看结构化结果 {ok, kind, cached} �
 跑法：venv\\Scripts\\python.exe tests\\test_dispatch.py
 """
 import os
+import socket
 import subprocess
 import sys
 import tempfile
@@ -70,6 +71,21 @@ chk("新归类不可重试口径",
     and not errors.is_retryable(errors.NOT_FOUND)
     and errors.is_retryable(errors.NETWORK))
 
+# 第二轮 P1-2：分类边界逐类核对
+chk("socket.gaierror 归网络",
+    errors.classify(socket.gaierror("域名解析失败"))[0] == errors.NETWORK)
+# socket.timeout 是内置 TimeoutError 的别名（同一对象），类型层无法区分，统一超时。
+chk("socket.timeout 与 TimeoutError 同口径归超时",
+    errors.classify(socket.timeout("socket 超时"))[0] == errors.TIMEOUT)
+chk("subprocess.TimeoutExpired 归超时",
+    errors.classify(subprocess.TimeoutExpired(["x"], 1))[0] == errors.TIMEOUT)
+chk("UnicodeDecodeError 归程序错（非参数）",
+    errors.classify(UnicodeDecodeError("utf-8", b"\xff", 0, 1, "解码错"))[0]
+    == errors.RUNTIME)
+chk("UnicodeDecodeError 不可重试",
+    not errors.is_retryable(
+        errors.classify(UnicodeDecodeError("utf-8", b"\xff", 0, 1, "x"))[0]))
+
 print("— 错误文本兜底归类 —")
 chk("文本『路径越界』归权限", errors.classify(None, "路径越界，不在工作目录内")[0] == errors.PERMISSION)
 chk("文本『502』归网络", errors.classify(None, "502 bad gateway")[0] == errors.NETWORK)
@@ -77,6 +93,10 @@ chk("文本『超时』归超时", errors.classify(None, "请求超时")[0] == e
 chk("文本『找不到文件』归找不到",
     errors.classify(None, "FileNotFoundError: 找不到文件")[0] == errors.NOT_FOUND)
 chk("认不出的文本归程序错", errors.classify(None, "爆炸啦")[0] == errors.RUNTIME)
+chk("文本『cannot open』归找不到",
+    errors.classify(None, "cannot open /x/y.py")[0] == errors.NOT_FOUND)
+chk("规则顺序：越界优先于找不到",
+    errors.classify(None, "路径越界：文件不在工作目录内")[0] == errors.PERMISSION)
 chk("只有超时/网络可重试",
     errors.is_retryable(errors.TIMEOUT) and errors.is_retryable(errors.NETWORK)
     and not errors.is_retryable(errors.PARAM) and not errors.is_retryable(errors.PERMISSION))

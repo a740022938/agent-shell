@@ -49,6 +49,7 @@ _TEXT_RULES = [
         "filenotfound", "no such file", "找不到文件", "找不到路径", "找不到控件",
         "找不到文本", "does not exist", "系统找不到指定的", "element not found",
         "no element", "没有找到", "命令不存在", "commandnotfound", "不是内部或外部命令",
+        "cannot find", "cannot open", "unable to find",
     )),
     (TIMEOUT, (
         "timed out", "timeout", "超时", "等待响应超时", "timeoutexpired",
@@ -85,6 +86,10 @@ def _by_type(exc) -> str | None:
         return None
     if isinstance(exc, (KeyError,)):
         return PARAM
+    # 读文件编码错不是调用方参数问题，归程序错（不重试，行为安全）；
+    # 必须排在 ValueError 分支之前，否则会被误归 PARAM。
+    if isinstance(exc, UnicodeDecodeError):
+        return RUNTIME
     if isinstance(exc, (ValueError, TypeError, json.JSONDecodeError)):
         return PARAM
     if isinstance(exc, PermissionError):
@@ -95,6 +100,8 @@ def _by_type(exc) -> str | None:
     # 必须排在下面的 OSError errno 分支之前，否则会被兜底成 None。
     if isinstance(exc, IsADirectoryError):
         return NOT_FOUND
+    # 注：Python 里 socket.timeout 就是内置 TimeoutError 的别名（同一对象），
+    # 类型层无法区分，统一按 TIMEOUT 口径；文本兜底再按关键词细分。
     if isinstance(exc, TimeoutError):
         return TIMEOUT
     # subprocess.TimeoutExpired 不是 TimeoutError 的子类，单独认
@@ -104,9 +111,11 @@ def _by_type(exc) -> str | None:
     # 按类名判，对齐 TimeoutExpired 写法，不引入 subprocess 硬依赖。
     if exc.__class__.__name__ == "CalledProcessError":
         return RUNTIME
-    if isinstance(exc, (ConnectionError, socket.gaierror, socket.timeout)):
+    if isinstance(exc, ConnectionError):
         # BrokenPipeError 是 ConnectionError 子类：管道/连接被断开，偏瞬时抖动，
         # 按 network 口径可短退避重试，与现有网络错一致。
+        return NETWORK
+    if isinstance(exc, socket.gaierror):
         return NETWORK
     # FileExistsError：目标已存在 / 写冲突，非瞬时，不重试。
     # 同样是 OSError 子类，排在 errno 分支之前显式归类。
