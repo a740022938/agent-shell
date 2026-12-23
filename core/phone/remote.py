@@ -70,13 +70,14 @@ class RemoteAgent:
 
     # ── 动作 ──────────────────────────────────────────────────
 
-    def send(self, text: str) -> None:
+    def send(self, text: str, images: list = None) -> None:
         text = (text or "").strip()
-        if not text:
+        images = list(images or [])
+        if not text and not images:
             raise ValueError("说点什么再发")
         if self._busy:
             raise RuntimeError("这一轮还没说完，等它说完再发")
-        self._agent.add_user(text)
+        self._agent.add_user(text, images or None)
         self._busy = True
         self._thread = threading.Thread(
             target=self._run, daemon=True, name="phone-agent")

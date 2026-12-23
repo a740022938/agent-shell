@@ -3,6 +3,7 @@
 不真跑一轮对话（不连模型）：内核只构造不执行；HTTP 层验令牌、页面、
 状态接口与闸门回送路由。真流式对话留真机验证。
 """
+import base64
 import json
 import shutil
 import sys
@@ -14,7 +15,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from core import config, tools  # noqa: E402
+from core import attach, config, tools  # noqa: E402
 from core.phone import PhoneServer, RemoteAgent  # noqa: E402
 
 checks = []
@@ -52,6 +53,7 @@ def main():
     cfg["work_dir"] = str(work)
     cfg["access"] = "full"
     cfg["phone"] = {"enabled": True, "host": "127.0.0.1", "port": PORT, "token": "test-token"}
+    attach.DIR = work / "attachments"
     tools.configure(cfg)
     tools.load_all()
 
@@ -131,6 +133,41 @@ def main():
     check("提问回送 200", r.status == 200)
     r = _post(base, "/api/grant", {"call_id": "c3", "allow": False}, token)
     check("授权回送 200", r.status == 200)
+
+    # 附件上传 / 产物回传 / 路径脱敏
+    print("2b. 附件上传与产物回传")
+    png = base64.b64decode(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk"
+        "+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==")
+    b64 = base64.b64encode(png).decode()
+
+    r = _post(base, "/api/attach", {"files": [{"name": "t.png", "data": b64}]}, token)
+    j = json.loads(r.read().decode())
+    check("上传返回附件 id", j.get("ok") and len(j.get("images") or []) == 1, str(j))
+    att_id = (j.get("images") or [""])[0]
+    check("附件落盘在临时库", bool(attach.path_of(att_id)))
+
+    r = _post(base, "/api/attach", {"files": [{"name": "x.exe", "data": b64}]}, token)
+    j = json.loads(r.read().decode())
+    check("非图片后缀被拒", j.get("images") == [], str(j))
+
+    art = work / "out.png"
+    art.write_bytes(png)
+    tok = ps._register_file(art)
+    check("放行根内产物注册成功", bool(tok), str(art))
+    if tok:
+        r = _get(base, f"/file/{tok}", token)
+        check("产物文件回传 200 且字节一致",
+              r.status == 200 and r.read() == png, str(r.status))
+
+    sys_target = r"C:\Windows\win.ini"
+    check("系统目录文件不注册", ps._register_file(sys_target) is None)
+
+    ev = {"type": "artifact", "path": str(art), "name": "out.png",
+          "kind": "image", "size": len(png)}
+    rw = ps._rewrite(ev)
+    check("artifact 换成 file token 且不下发绝对路径",
+          bool(rw) and "file" in rw and "path" not in rw, str(rw))
 
     # SSE：订阅后事件回流
     print("3. SSE 事件回流")

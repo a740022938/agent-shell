@@ -3,12 +3,12 @@
 上层只用这里的名字，不直接碰 registry / loader 内部。
 """
 from .loader import load_all, load_builtin, load_user_tools
-from .registry import (Tool, call, configure, groups, register_remote, resolve,
-                       schemas, tool)
+from .registry import (Tool, call, configure, groups, is_inside, register_remote,
+                       resolve, schemas, tool)
 
 __all__ = [
     "Tool", "REGISTRY", "WORK_DIR", "DISABLED",
-    "tool", "configure", "resolve", "call", "schemas", "groups",
+    "tool", "configure", "resolve", "is_inside", "call", "schemas", "groups",
     "register_remote", "load_all", "load_builtin", "load_user_tools",
 ]
 

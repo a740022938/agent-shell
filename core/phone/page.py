@@ -56,8 +56,23 @@ PAGE = """<!DOCTYPE html>
   textarea { flex: 1; resize: none; border: 1px solid var(--line); border-radius: 12px; padding: 10px; font-size: 15px; max-height: 120px; font-family: inherit; }
   #send { background: var(--me); color: #fff; border: none; border-radius: 12px; padding: 10px 16px; font-size: 15px; }
   #send:disabled { opacity: .5; }
-  .reason { font-size: 12px; color: var(--sub); border-left: 2px solid var(--line); padding-left: 8px; margin: 4px 0; white-space: pre-wrap; word-break: break-word; }
-  .reason::before { content: "思考 · "; color: var(--me); opacity: .7; }
+  .reason { font-size: 12px; color: var(--sub); border-left: 2px solid var(--line); padding-left: 8px; margin: 4px 0; }
+  .reason-head { background: none; border: none; padding: 0; font-size: 12px; color: var(--me); opacity: .75; cursor: pointer; display: flex; gap: 6px; align-items: center; font-family: inherit; }
+  .reason-caret { transition: transform .15s; }
+  .reason.open .reason-caret { transform: rotate(90deg); }
+  .reason-body { font-size: 12px; color: var(--sub); white-space: pre-wrap; word-break: break-word; margin-top: 4px; display: none; }
+  .reason.open .reason-body { display: block; }
+  .artifact img.art-img { max-width: 100%; border-radius: 10px; margin-top: 6px; display: block; }
+  .artifact audio, .artifact video { width: 100%; margin-top: 6px; border-radius: 10px; }
+  .artifact .art-meta { font-size: 12px; color: var(--sub); }
+  .artifact a.art-dl { display: inline-block; margin-top: 6px; color: var(--me); font-size: 13px; }
+  .thumbs { display: flex; gap: 8px; flex-wrap: wrap; padding: 6px 2px; }
+  .thumbs .thumb { position: relative; width: 64px; height: 64px; }
+  .thumbs .thumb img { width: 64px; height: 64px; object-fit: cover; border-radius: 10px; display: block; }
+  .thumbs .thumb .rm { position: absolute; top: -6px; right: -6px; width: 18px; height: 18px; border-radius: 50%; background: var(--warn); color: #fff; border: none; font-size: 12px; line-height: 18px; padding: 0; }
+  .msg-thumbs { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; max-width: 78%; margin-bottom: 4px; }
+  .msg-thumbs img { width: 64px; height: 64px; object-fit: cover; border-radius: 10px; }
+  #attach { background: var(--chip); border: 1px solid var(--line); border-radius: 12px; width: 42px; height: 42px; font-size: 18px; }
 </style>
 </head>
 <body>
@@ -68,11 +83,14 @@ PAGE = """<!DOCTYPE html>
   </header>
   <div id="feed"></div>
   <footer>
+    <div class="thumbs" id="thumbs"></div>
     <div class="foot-in">
+      <button id="attach" title="添加图片">📎</button>
       <textarea id="input" rows="1" placeholder="说点什么…"></textarea>
       <button id="send">发送</button>
     </div>
   </footer>
+  <input type="file" id="file" accept="image/*" multiple hidden>
 </div>
 <script>
 const TOKEN = new URLSearchParams(location.search).get("token") || "";
@@ -81,9 +99,13 @@ const statEl = document.getElementById("stat");
 const dot = document.getElementById("dot");
 const input = document.getElementById("input");
 const sendBtn = document.getElementById("send");
+const fileInput = document.getElementById("file");
+const attachBtn = document.getElementById("attach");
+const thumbs = document.getElementById("thumbs");
 let busy = false;
 let currentBubble = null;
 let currentReason = null;
+let pendingImgs = [];
 
 function setBusy(on) {
   busy = on;
@@ -106,10 +128,15 @@ function addDiv(cls, html) {
   return d;
 }
 
-function appendUser(text) {
+function appendUser(text, urls) {
   const m = document.createElement("div");
   m.className = "msg me";
-  m.innerHTML = `<div class="bubble">${esc(text)}</div>`;
+  let html = "";
+  if (urls && urls.length) {
+    html += `<div class="msg-thumbs">` + urls.map(u => `<img src="${u}">`).join("") + `</div>`;
+  }
+  if (text) html += `<div class="bubble">${esc(text)}</div>`;
+  m.innerHTML = html;
   feed.appendChild(m);
   feed.scrollTop = feed.scrollHeight;
 }
@@ -123,6 +150,37 @@ function ensureBubble() {
     currentBubble = m.querySelector(".bubble");
   }
   return currentBubble;
+}
+
+function makeReason() {
+  const box = addDiv("reason");
+  const head = document.createElement("button");
+  head.className = "reason-head";
+  head.innerHTML = `<span>思考 · <span class="reason-count">0</span> 字</span><span class="reason-caret">▸</span>`;
+  const body = document.createElement("div");
+  body.className = "reason-body";
+  head.onclick = () => box.classList.toggle("open");
+  box.appendChild(head);
+  box.appendChild(body);
+  return { box, body, count: head.querySelector(".reason-count") };
+}
+
+function fileUrl(tok) {
+  if (!tok) return "";
+  return `/file/${encodeURIComponent(tok)}?token=` + encodeURIComponent(TOKEN);
+}
+
+function renderArtifact(ev) {
+  const box = addDiv("artifact");
+  const name = ev.name || ev.file || "产物";
+  const kind = ev.kind || "file";
+  const src = fileUrl(ev.file);
+  let html = `<div class="art-meta">📎 ${esc(name)}</div>`;
+  if (kind === "image" && src) html += `<img class="art-img" src="${src}" alt="" onerror="this.remove()">`;
+  else if (kind === "audio" && src) html += `<audio controls src="${src}"></audio>`;
+  else if (kind === "video" && src) html += `<video controls src="${src}"></video>`;
+  else if (src) html += `<a class="art-dl" href="${src}" download="${esc(name)}">下载文件</a>`;
+  box.innerHTML = html;
 }
 
 async function postJSON(path, body) {
@@ -217,10 +275,9 @@ function handle(ev) {
       break;
     }
     case "reasoning": {
-      if (!currentReason) {
-        currentReason = addDiv("reason");
-      }
-      currentReason.textContent += ev.text || "";
+      if (!currentReason) currentReason = makeReason();
+      currentReason.body.textContent += ev.text || "";
+      currentReason.count.textContent = currentReason.body.textContent.length;
       break;
     }
     case "tool_call":
@@ -232,9 +289,7 @@ function handle(ev) {
     case "question": renderQuestion(ev); break;
     case "approval": renderApproval(ev); break;
     case "grant": renderGrant(ev); break;
-    case "artifact":
-      addDiv("artifact", `📎 ${esc(ev.name || ev.path || "")}`);
-      break;
+    case "artifact": renderArtifact(ev); break;
     case "note":
       addDiv("note", esc(ev.text || ""));
       break;
@@ -274,15 +329,63 @@ function connect() {
   es.onerror = () => { statEl.textContent = "连接断开，重连中…"; };
 }
 
+function readAsDataURL(f) {
+  return new Promise(res => {
+    const fr = new FileReader();
+    fr.onload = () => res(fr.result);
+    fr.onerror = () => res("");
+    fr.readAsDataURL(f);
+  });
+}
+
+attachBtn.onclick = () => fileInput.click();
+fileInput.onchange = async () => {
+  const files = Array.from(fileInput.files || []).slice(0, 6);
+  fileInput.value = "";
+  if (!files.length) return;
+  for (const f of files) {
+    const url = URL.createObjectURL(f);
+    const data = (await readAsDataURL(f)).split(",")[1] || "";
+    let id = "";
+    try {
+      const r = await postJSON("/api/attach", { files: [{ name: f.name, data }] });
+      const j = await r.json().catch(() => ({}));
+      id = (j.images || [])[0] || "";
+    } catch (_) {}
+    if (id) pendingImgs.push({ id, url, name: f.name });
+    else URL.revokeObjectURL(url);
+  }
+  renderThumbs();
+};
+
+function renderThumbs() {
+  thumbs.innerHTML = "";
+  pendingImgs.forEach((im, i) => {
+    const t = document.createElement("div");
+    t.className = "thumb";
+    t.innerHTML = `<img src="${im.url}"><button class="rm" title="移除">×</button>`;
+    t.querySelector(".rm").onclick = () => {
+      URL.revokeObjectURL(im.url);
+      pendingImgs.splice(i, 1);
+      renderThumbs();
+    };
+    thumbs.appendChild(t);
+  });
+}
+
 sendBtn.onclick = async () => {
   const text = input.value.trim();
-  if (!text || busy) return;
-  appendUser(text);
+  const ids = pendingImgs.map(i => i.id);
+  const urls = pendingImgs.map(i => i.url);
+  if ((!text && !ids.length) || busy) return;
+  appendUser(text, urls);
+  pendingImgs = [];
+  renderThumbs();
   input.value = "";
   setBusy(true);
   currentBubble = null;
   currentReason = null;
-  await postJSON("/api/chat", { text });
+  await postJSON("/api/chat", { text, images: ids });
 };
 
 input.addEventListener("keydown", (e) => {

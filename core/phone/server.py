@@ -16,17 +16,23 @@
 """
 from __future__ import annotations
 
+import base64
 import json
 import secrets
 import sys
 import threading
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 
+from core import artifacts, attach, events, tools
 from core.phone import netutil, page
 from core.phone.remote import RemoteAgent
 
-MAX_BODY = 64 * 1024
+MAX_BODY = 64 * 1024            # 普通 JSON 请求（聊天、闸门回送）
+MAX_ATTACH_BODY = 12 * 1024 * 1024   # 上传 body（base64 膨胀后放宽）
+MAX_ATTACH = 8 * 1024 * 1024    # 单张原图上限
+MAX_IMAGES = 6                  # 单条消息最多带图数
 
 
 class _PhoneHTTPServer(ThreadingHTTPServer):
@@ -52,6 +58,48 @@ class PhoneServer:
         self.remote = RemoteAgent(cfg)
         self._httpd: ThreadingHTTPServer | None = None
         self._thread: threading.Thread | None = None
+        # 产物文件 token → 真实路径（只注册过、且落在放行根/附件库内的）
+        self._files: dict[str, Path] = {}
+        self._flock = threading.Lock()
+
+    # ── 产物文件安全 ──────────────────────────────────────────
+
+    def _file_allowed(self, p: Path) -> bool:
+        """二次闸门：必须在工具放行根内，或就在附件库里。"""
+        try:
+            rp = p.resolve()
+            if tools.is_inside(str(rp)):
+                return True
+            att_root = attach.root().resolve()
+            return rp == att_root or att_root in rp.parents
+        except OSError:
+            return False
+
+    def _register_file(self, real) -> str | None:
+        if not real:
+            return None
+        try:
+            p = Path(str(real)).resolve()
+        except OSError:
+            return None
+        if not p.is_file() or not self._file_allowed(p):
+            return None
+        with self._flock:
+            tok = secrets.token_hex(8)
+            self._files[tok] = p
+        return tok
+
+    def _rewrite(self, ev: dict) -> dict | None:
+        """artifact 事件不下发绝对路径，换成文件 token；打不开的卡直接丢掉。"""
+        if ev.get("type") != events.ARTIFACT:
+            return ev
+        tok = self._register_file(ev.get("path"))
+        if not tok:
+            return None
+        out = dict(ev)
+        out["file"] = tok
+        out.pop("path", None)
+        return out
 
     # ── 生命周期 ──────────────────────────────────────────────
 
@@ -109,9 +157,9 @@ class _Handler(BaseHTTPRequestHandler):
         self._send(status, json.dumps(obj, ensure_ascii=False).encode("utf-8"),
                    "application/json; charset=utf-8")
 
-    def _read_json(self) -> dict:
+    def _read_json(self, max_body: int = MAX_BODY) -> dict:
         length = int(self.headers.get("Content-Length") or 0)
-        if length <= 0 or length > MAX_BODY:
+        if length <= 0 or length > max_body:
             return {}
         raw = self.rfile.read(length)
         try:
@@ -139,6 +187,8 @@ class _Handler(BaseHTTPRequestHandler):
             self._json({"busy": r.busy, "history": r.history()})
         elif path == "/qr":
             self._qr()
+        elif path.startswith("/file/"):
+            self._serve_file(urllib.parse.unquote(path[len("/file/"):]))
         else:
             self._json({"error": "not found"}, 404)
 
@@ -160,10 +210,15 @@ class _Handler(BaseHTTPRequestHandler):
             except OSError:
                 gone.set()
 
+        def watched(ev: dict) -> None:
+            w = self._phone()._rewrite(ev)
+            if w:
+                push(w)
+
         # 先回填历史，再订阅后续事件
         for ev in remote.events_history():
-            push(ev)
-        remote.subscribe(push)
+            watched(ev)
+        remote.subscribe(watched)
         try:
             # 15s 一次心跳探活：空闲断连最迟一个周期内被感知，线程不长期泄漏。
             while not gone.is_set():
@@ -175,7 +230,7 @@ class _Handler(BaseHTTPRequestHandler):
                 except OSError:
                     gone.set()
         finally:
-            remote.unsubscribe(push)
+            remote.unsubscribe(watched)
 
     def _qr(self) -> None:
         png = netutil.qr_png_bytes(self._phone().page_url())
@@ -184,19 +239,73 @@ class _Handler(BaseHTTPRequestHandler):
             return
         self._send(200, png, "image/png")
 
+    _AUDIO_MIME = {
+        ".wav": "audio/wav", ".mp3": "audio/mpeg", ".m4a": "audio/mp4",
+        ".flac": "audio/flac", ".ogg": "audio/ogg", ".aac": "audio/aac",
+    }
+
+    def _serve_file(self, tok: str) -> None:
+        with self._phone()._flock:
+            p = self._phone()._files.get(tok)
+        if not p or not p.is_file():
+            self._json({"error": "not found"}, 404)
+            return
+        if not self._phone()._file_allowed(p):
+            self._json({"error": "forbidden"}, 403)
+            return
+        data = p.read_bytes()
+        ext = p.suffix.lower()
+        if ext in attach.MIME:
+            mime = attach.MIME[ext]
+        elif ext in self._AUDIO_MIME:
+            mime = self._AUDIO_MIME[ext]
+        elif ext in artifacts.VIDEO:
+            mime = "video/mp4"
+        else:
+            mime = "application/octet-stream"
+        inline = ext in attach.MIME or ext in artifacts.AUDIO or ext in artifacts.VIDEO
+        disp = "inline" if inline else (
+            "attachment; filename*=UTF-8''" + urllib.parse.quote(p.name))
+        self.send_response(200)
+        self.send_header("Content-Type", mime)
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Content-Disposition", disp)
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(data)
+
     # ── POST ─────────────────────────────────────────────────
 
     def do_POST(self) -> None:
         if not self._authorized():
             self._json({"error": "unauthorized"}, 401)
             return
-        body = self._read_json()
         path = urllib.parse.urlparse(self.path).path
         remote = self._phone().remote
+        body = self._read_json(MAX_ATTACH_BODY if path == "/api/attach" else MAX_BODY)
+
+        if path == "/api/attach":
+            ids: list[str] = []
+            for f in (body.get("files") or [])[:MAX_IMAGES]:
+                name = str(f.get("name") or "")
+                ext = Path(name).suffix.lower()
+                if ext not in attach.MIME:
+                    continue
+                try:
+                    raw = base64.b64decode(str(f.get("data") or ""), validate=False)
+                except ValueError:
+                    continue
+                if not raw or len(raw) > MAX_ATTACH:
+                    continue
+                ids.append(attach.save_bytes(raw, ext))
+            self._json({"ok": True, "images": ids})
+            return
 
         if path == "/api/chat":
+            images = [str(i) for i in (body.get("images") or [])
+                      if attach.path_of(str(i))]
             try:
-                remote.send(str(body.get("text", "")))
+                remote.send(str(body.get("text", "")), images)
                 self._json({"ok": True})
             except ValueError as e:
                 self._json({"ok": False, "error": str(e)}, 400)
