@@ -108,8 +108,53 @@ def _clean(text: str) -> str:
     return t.strip()
 
 
+_SENT_END = "。！？!?；;…\n"
+_SOFT_END = "，、,：:"
+
+
+def _split(text: str, max_chars: int = 120) -> list:
+    """按句末标点把长稿切成短段（标点留在句尾），过长再按软标点折；相邻短段合并。
+
+    模型虽能吃下长文，但单次越久越慢、一句坏整段崩；分段后每段可控，段间留短静音。
+    """
+    plain = str(text or "").strip()
+    if not plain:
+        return []
+    units, buf = [], ""
+    for ch in plain:
+        buf += ch
+        if ch in _SENT_END:
+            units.append(buf)
+            buf = ""
+    if buf:
+        units.append(buf)
+
+    out = []
+    for u in units:
+        if len(u) <= max_chars:
+            out.append(u)
+            continue
+        cur = ""
+        for part in re.split(r"(?<=[，、,：:])", u):
+            if cur and len(cur) + len(part) > max_chars:
+                out.append(cur)
+                cur = part
+            else:
+                cur += part
+        if cur:
+            out.append(cur)
+
+    merged = []
+    for p in out:
+        if merged and len(merged[-1]) + len(p) <= max_chars:
+            merged[-1] += p
+        else:
+            merged.append(p)
+    return [p.strip() for p in merged if p.strip()]
+
+
 def synthesize(text: str, out_path, speed: float = 1.0, sid: int = 0) -> dict:
-    """合成一段文本并写 wav。
+    """合成一段文本并写 wav；长稿自动分段合成后拼接。
 
     返回 {"seconds", "sample_rate", "took", "samples"}；失败抛 RuntimeError，
     原因是人话，模型只能看到文字。
@@ -123,15 +168,28 @@ def synthesize(text: str, out_path, speed: float = 1.0, sid: int = 0) -> dict:
     engine = _engine()
     speed = max(0.5, min(2.0, float(speed or 1.0)))
     t0 = time.time()
-    audio = engine.generate(plain, sid=int(sid or 0), speed=speed)
-    samples = list(audio.samples)
-    sr = int(audio.sample_rate)
-    if not samples:
+
+    all_samples = []
+    sr = 0
+    gap = None
+    for seg in _split(plain):
+        audio = engine.generate(seg, sid=int(sid or 0), speed=speed)
+        samples = list(audio.samples)
+        if not samples:
+            continue
+        sr = int(audio.sample_rate)
+        if all_samples:
+            if gap is None:
+                gap = [0.0] * int(sr * 0.12)   # 段间约 120ms 静音，避免两句粘连
+            all_samples.extend(gap)
+        all_samples.extend(samples)
+
+    if not all_samples:
         raise RuntimeError("合成出了空音频，可能这句读不出来（生僻字 / 标点过多）")
 
     out = Path(out_path)
     out.parent.mkdir(parents=True, exist_ok=True)
-    pcm = array.array("h", [int(max(-1.0, min(1.0, x)) * 32767) for x in samples])
+    pcm = array.array("h", [int(max(-1.0, min(1.0, x)) * 32767) for x in all_samples])
     with wave.open(str(out), "wb") as w:
         w.setnchannels(1)
         w.setsampwidth(2)
@@ -139,8 +197,8 @@ def synthesize(text: str, out_path, speed: float = 1.0, sid: int = 0) -> dict:
         w.writeframes(pcm.tobytes())
 
     return {
-        "seconds": round(len(samples) / sr, 2),
+        "seconds": round(len(all_samples) / sr, 2),
         "sample_rate": sr,
-        "samples": len(samples),
+        "samples": len(all_samples),
         "took": round(time.time() - t0, 2),
     }

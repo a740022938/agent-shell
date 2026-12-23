@@ -60,6 +60,21 @@ def main():
     check("图片链接只留说明", clean("![小猫](http://x/a.png)") == "小猫")
     check("空文本洗成空串", clean("") == "")
 
+    # ---- 2b. 长稿切段 ----
+    print("2b. 长稿切段")
+    split = tts._split
+    check("空文本切为空", split("") == [] and split("   ") == [], split(""))
+    check("单句不拆", len(split("你好世界。")) == 1, split("你好世界。"))
+    two = split("第一句。第二句！第三句？", max_chars=4)
+    check("按句末标点切成三段", len(two) == 3, two)
+    check("标点留在句尾", all(any(c in seg for c in "。！？") for seg in two), two)
+    long = "我们一起去公园散步，看看湖边的风景，吹一吹晚风，再顺路买一杯喝的。"
+    parts = split(long, max_chars=16)
+    check("超长句按逗号折成多段", len(parts) >= 2, parts)
+    check("每段不超上限", all(len(p) <= 16 for p in parts), [len(p) for p in parts])
+    merged = split("短。也短。", max_chars=20)
+    check("相邻短段合并", len(merged) == 1, merged)
+
     # ---- 3. 空文本退化（不抛栈）----
     print("3. 边界退化")
     r = call("tts_speak", {"text": ""})
