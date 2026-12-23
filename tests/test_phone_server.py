@@ -15,7 +15,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from core import attach, config, tools  # noqa: E402
+from core import attach, config, tools, tts  # noqa: E402
 from core.phone import PhoneServer, RemoteAgent  # noqa: E402
 
 checks = []
@@ -167,6 +167,25 @@ def main():
 
     st, j = _post_body("/api/stop", {})
     check("停止接口 200", st == 200 and j.get("ok"), str((st, j)))
+
+    # ── 后端离线合成兜底（模型在才真合成，缺引擎回 409）──
+    print("2a2. 后端 TTS 合成")
+    if tts.available() == "":
+        req = urllib.request.Request(
+            base + "/api/tts?token=" + urllib.parse.quote(token),
+            data=json.dumps({"text": "离线合成兜底测试。", "rate": "normal"}).encode("utf-8"),
+            headers={"Content-Type": "application/json"}, method="POST")
+        rr = urllib.request.urlopen(req, timeout=30)
+        j = json.loads(rr.read().decode("utf-8"))
+        check("后端合成 200 回音频 token", rr.status == 200 and j.get("ok") and j.get("file"), str(j))
+        if j.get("file"):
+            r = _get(base, "/file/" + j["file"], token)
+            check("合成音频可下载且非空",
+                  r.status == 200 and int(r.headers.get("Content-Length", 0)) > 0,
+                  r.headers.get("Content-Type"))
+    else:
+        st, j = _post_body("/api/tts", {"text": "测试"})
+        check("缺引擎 tts 回 409", st == 409, str((st, j)))
 
     st, j = _post_body("/api/switch-provider", {"name": "no-such"})
     check("非法服务商被拒 400", st == 400, str((st, j)))

@@ -167,6 +167,13 @@ PAGE = r"""<!DOCTYPE html>
         <option value="auto">自动朗读新回复</option>
       </select>
     </label>
+    <label>朗读方式
+      <select id="selMode">
+        <option value="auto">自动（有普通话用浏览器，否则后端合成）</option>
+        <option value="browser">浏览器语音</option>
+        <option value="backend">后端合成（离线普通话）</option>
+      </select>
+    </label>
     <label>语音
       <select id="selVoice">
         <option value="auto">自动（普通话优先）</option>
@@ -228,6 +235,7 @@ const selThink = document.getElementById("selThink");
 const selSpeak = document.getElementById("selSpeak");
 const selVoice = document.getElementById("selVoice");
 const selRate = document.getElementById("selRate");
+const selMode = document.getElementById("selMode");
 const voiceDiag = document.getElementById("voiceDiag");
 const setMeta = document.getElementById("setMeta");
 const setErr = document.getElementById("setErr");
@@ -324,6 +332,9 @@ const Speaker = {
   voice: null,
   voiceName: localStorage.getItem("voiceName") || "",
   rate: localStorage.getItem("voiceRate") || "normal",
+  mode: localStorage.getItem("speakMode") || "auto",   // auto | browser | backend
+  _audio: null,
+  _pending: false,                                       // 后端合成等待期占位
   _webRate: {slow: 0.75, normal: 1.0, fast: 1.3},
   _norm(v) { return (v.locale || v.lang || v.name || "").replace(/_/g, "-").toLowerCase(); },
   _cantonese(v) {
@@ -352,9 +363,16 @@ const Speaker = {
       vs.find(v => /^zh/i.test(this._norm(v)) && !this._cantonese(v)) || // 其它非粤非繁中文
       null;
   },
+  useBackend() {
+    if (this.mode === "backend") return true;
+    if (this.mode === "browser") return false;
+    // auto：选到普通话用浏览器；没选到、或唯一可用是粤语，回落后端离线合成
+    return !this.voice || this._cantonese(this.voice);
+  },
   speak(text, onEnd) {
-    if (!this.ok || !text) return;
+    if (!text) return;
     this.stop();
+    if (this.useBackend() || !this.ok) { this._playBackend(text, onEnd); return; }
     const u = new SpeechSynthesisUtterance(text);
     if (this.voice) { u.voice = this.voice; u.lang = this.voice.lang; }
     else u.lang = "zh-CN";
@@ -363,8 +381,26 @@ const Speaker = {
     u.onerror = () => onEnd && onEnd();
     speechSynthesis.speak(u);
   },
-  stop() { if (this.ok) speechSynthesis.cancel(); },
-  speaking() { return this.ok && speechSynthesis.speaking; }
+  async _playBackend(text, onEnd) {
+    const done = () => { this._audio = null; this._pending = false; onEnd && onEnd(); };
+    this._pending = true;
+    try {
+      const r = await postJSON("/api/tts", { text, rate: this.rate });
+      const j = await r.json();
+      if (!j.ok || !j.file) { done(); return; }
+      const a = new Audio(fileUrl(j.file));
+      this._audio = a;
+      a.onended = done;
+      a.onerror = done;
+      a.play().catch(done);
+    } catch { done(); }
+  },
+  stop() {
+    this._pending = false;
+    if (this.ok) speechSynthesis.cancel();
+    if (this._audio) { this._audio.pause(); this._audio = null; }
+  },
+  speaking() { return (this.ok && speechSynthesis.speaking) || !!this._audio || this._pending; }
 };
 function fillVoiceOptions() {
   if (!Speaker.ok) return;
@@ -393,6 +429,7 @@ function renderVoiceDiag() {
   const vs = speechSynthesis.getVoices() || [];
   const cur = Speaker.voice;
   const lines = [
+    `朗读方式：${Speaker.mode}${Speaker.useBackend() ? "（将走后端合成）" : "（走浏览器语音）"}`,
     `当前选中：${cur ? `${cur.name}（${cur.locale || cur.lang || "?"}）` : "未选到，将用系统默认音"}`,
     `本地偏好：${Speaker.voiceName ? Speaker.voiceName : "（自动）"}`,
     `共 ${vs.length} 个语音：`
@@ -419,6 +456,13 @@ selRate.onchange = () => {
   localStorage.setItem("voiceRate", Speaker.rate);
   Speaker.stop();
 };
+selMode.value = Speaker.mode;
+selMode.onchange = () => {
+  Speaker.mode = ["auto", "browser", "backend"].includes(selMode.value) ? selMode.value : "auto";
+  localStorage.setItem("speakMode", Speaker.mode);
+  Speaker.stop();
+  renderVoiceDiag();
+};
 
 function mdToPlain(md) {
   let t = String(md == null ? "" : md);
@@ -434,7 +478,6 @@ function mdToPlain(md) {
 }
 
 function attachSpeak(msgEl, textEl) {
-  if (!Speaker.ok) return;
   const bar = document.createElement("div");
   bar.className = "bot-actions";
   const b = document.createElement("button");

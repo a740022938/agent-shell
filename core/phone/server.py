@@ -25,7 +25,7 @@ import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from core import artifacts, attach, events, tools
+from core import artifacts, attach, config, convert, events, tools, tts as tts_engine
 from core.phone import netutil, page
 from core.phone.remote import RemoteAgent
 
@@ -95,6 +95,34 @@ class PhoneServer:
         if p is None:
             return None
         return self._register_file(p)
+
+    # 朗读语速档位 → 后端合成 speed（与前端 Web Speech 三档对齐）
+    _TTS_SPEED = {"slow": 0.85, "normal": 1.0, "fast": 1.15}
+
+    def tts_synthesize(self, text: str, rate: str = "normal") -> dict:
+        """离线合成普通话音频并注册成文件；返回 {file, seconds, size, ext}。
+
+        缺引擎/模型/空文本抛 RuntimeError，原因是人话。压 mp3 失败回落 wav。
+        """
+        err = tts_engine.available()
+        if err:
+            raise RuntimeError(err)
+        wav_dir = Path(config.DATA_DIR) / artifacts.ROOT_NAME / "tts"
+        wav_dir.mkdir(parents=True, exist_ok=True)
+        wav = wav_dir / f"read-{secrets.token_hex(4)}.wav"
+        res = tts_engine.synthesize(text, wav, speed=self._TTS_SPEED.get(rate, 1.0))
+        final = wav
+        try:
+            mp3 = convert.convert(wav, ".mp3", quality="medium")
+            final = mp3["dst"]
+            wav.unlink(missing_ok=True)
+        except Exception:          # noqa: BLE001  缺 ffmpeg / 转码失败回落 wav
+            final = wav
+        tok = self._register_file(final)
+        if not tok:
+            raise RuntimeError("合成音频落盘后未通过文件放行校验")
+        return {"file": tok, "seconds": res["seconds"],
+                "size": final.stat().st_size, "ext": final.suffix.lower()}
 
     def _rewrite(self, ev: dict) -> dict | None:
         """artifact / image 事件不下发绝对路径，换成文件 token；打不开的丢掉。"""
@@ -398,6 +426,15 @@ class _Handler(BaseHTTPRequestHandler):
         if path == "/api/stop":
             remote.stop()
             self._json({"ok": True})
+            return
+
+        if path == "/api/tts":
+            try:
+                res = self._phone().tts_synthesize(str(body.get("text", "")),
+                                                   str(body.get("rate", "normal")))
+                self._json({"ok": True, **res})
+            except RuntimeError as e:
+                self._json({"ok": False, "error": str(e)}, 409)
             return
 
         if path == "/api/switch-provider":
