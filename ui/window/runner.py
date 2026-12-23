@@ -112,7 +112,19 @@ class RunnerMixin:
         self.ctl.load_session(sess)
         self._last_error = ""
 
-        rt = self.ctl.resume_autonomous(tid)
+        try:
+            rt = self.ctl.resume_autonomous(tid)
+        except Exception as e:                    # noqa: BLE001
+            # controller 层二次装账 / 终态 / 非法 id / 坏账抛异常：友好回落，
+            # 不起线程、不挂半成品 Runtime；账仍留面板，下次可再进来。
+            self.chat.append_error(f"任务恢复失败：{e}")
+            self.auto_panel_box.show()
+            self.auto_panel.update_task(saved)
+            self._refresh_sidebar()
+            self._refresh_status()
+            self.status.setText("自治任务恢复失败 · 未推进")
+            return
+
         task = rt.task
         chk = rt.resume_check or {}
         present = chk.get("present") or []
