@@ -80,7 +80,8 @@ SCENES = (
         "name": "后台长任务",
         "groups": ("job", "shell"),
         "kw": ("后台", "盯着", "跑完告诉我", "轮询", "等它跑完", "一直看着", "定时",
-               "等待事件", "后台任务", "任务状态", "到点", "盯梢"),
+               "等待事件", "后台任务", "任务状态", "到点", "盯梢", "每天", "几点", "周期",
+               "每隔", "日程", "整点", "定时任务"),
     },
     {
         "key": "memory",
@@ -90,11 +91,18 @@ SCENES = (
                "旧会话", "以前的对话", "项目卡", "项目档案", "删掉记忆", "整理记忆"),
     },
     {
+        "key": "image",
+        "name": "本地出图",
+        "groups": ("image",),
+        "kw": ("画图", "出图", "生成图", "配图", "插画", "头像", "壁纸", "画一张", "生成一张",
+               "文生图", "改图", "重绘", "图片生成", "画个", "海报图", "封面图", "生成图片"),
+    },
+    {
         "key": "system",
         "name": "本机状况",
         "groups": ("system", "shell"),
         "kw": ("配置", "内存", "显卡", "cpu", "磁盘", "硬件", "系统", "开机", "装了没", "版本",
-               "主板", "显存", "卸载", "装软件", "本机状况"),
+               "主板", "显存", "卸载", "装软件", "安装", "装上", "装个", "部署", "本机状况"),
     },
 )
 
@@ -102,8 +110,15 @@ SCENES = (
 # 基础文件（读 / 写 / 改 / 列目录）几乎每轮都用，常驻；其余组用到再说。
 BASIC = ("meta", "ask", "plan", "fs")
 
-# 一次最多挂几组。再多就等于没省——102 件里已经又被放回一大半。
-MAX_GROUPS = 7
+# 除底座外，命中任何场景都保留的「执行」组：跑命令、装软件、后台跑脚本。
+# 这一组一旦被场景收起，模型手里只剩读写文件，偏偏整理 / 安装 / 排查这类活最
+# 需要敲命令——实测会回一句「做不了，只能绕」。它工具不多，常驻代价小。
+# 本机状况（system）不常驻：就一个 system_report，问到硬件/内存时场景词会挂上。
+ALWAYS_BASE = ("shell",)
+
+# 一轮总共最多挂几组（底座 + 场景组合计）。再多就等于没省——
+# 102 件里已经又被放回一大半。底座比早年多占了一组执行档，上限相应松一格。
+MAX_GROUPS = 8
 
 # 用户一句话就能改档：「这轮按桌面来」。关键词认错时，这是唯一的兜底，
 # 也是「要不要在界面上露场景开关」这个问题的答案——先用嘴说，比先做界面便宜。
@@ -117,6 +132,7 @@ ALIAS = {
     "flow": ("流程", "回放"),
     "job": ("后台", "任务", "定时"),
     "memory": ("记忆", "偏好"),
+    "image": ("画图", "出图", "图片", "插画", "配图"),
     "system": ("系统", "本机", "硬件"),
 }
 
@@ -229,7 +245,7 @@ def pick(text: str, cfg: dict = None, base=None) -> tuple:
     # 因为这时候"别的组反正还有 enable_group"，多挂只会稀释注意力。
     want = forced(text)
     if want:
-        groups = set(BASIC)
+        groups = set(BASIC) | set(ALWAYS_BASE)
         names = []
         for sc in want:
             if len(groups | set(sc["groups"])) > MAX_GROUPS:
@@ -244,7 +260,7 @@ def pick(text: str, cfg: dict = None, base=None) -> tuple:
     if not got:
         return base, []
 
-    groups = (set(base) if custom else set()) | set(BASIC)
+    groups = (set(base) if custom else set()) | set(BASIC) | set(ALWAYS_BASE)
     names = []
     for sc, _n in got:
         if len(groups | set(sc["groups"])) > MAX_GROUPS:

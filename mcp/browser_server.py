@@ -531,6 +531,21 @@ JS_LINKS = """
 })
 """
 
+JS_SEARCH_RESULTS = """
+(limit => {
+  const out = [];
+  for (const li of document.querySelectorAll('li.b_algo')) {
+    const a = li.querySelector('h2 a, a.tilk, h2 a[href]');
+    if (!a || !a.href || a.href.startsWith('javascript:')) continue;
+    const p = li.querySelector('.b_caption p, .b_lineclamp2, p');
+    out.push([(a.innerText || '').trim().slice(0, 80), a.href,
+              (p ? p.innerText : '').trim().slice(0, 160)]);
+    if (out.length >= limit) break;
+  }
+  return out;
+})
+"""
+
 JS_FIND_CLICK = """
 ((sel, txt) => {
   const vis = el => {
@@ -1009,6 +1024,81 @@ def t_fill(selector: str = "", value: str = "", text: str = "",
     if verify:
         return _snap(note=out + "\n这是填完的画面，确认字进对框了没有：\n", cdp=cdp)
     return out
+
+
+def t_search(keyword: str = "", limit: int = 8, engine: str = "bing") -> str:
+    """复合：直接在搜索引擎结果页搜关键词，回前几条标题 / 链接 / 摘要。
+
+    替代老路子：open 搜索站 → fill 关键词 → click 搜索 → links 挑结果，四步并一步。
+    """
+    kw = (keyword or "").strip()
+    if not kw:
+        return "要搜什么？给关键词。"
+    cdp = S.ensure()
+    q = urllib.parse.quote(kw)
+    engines = {"bing": "https://www.bing.com/search?q="}
+    url = engines.get(engine, engines["bing"]) + q
+    try:
+        cdp.call("Page.navigate", {"url": url}, timeout=45)
+        _wait_ready(cdp)
+    except Exception as e:                      # noqa: BLE001
+        S.drop()
+        return f"搜索页没打开：{type(e).__name__}: {e}"
+    rows = cdp.eval(f"({JS_SEARCH_RESULTS})({max(1, min(int(limit or 8), 20))})") or []
+    if not rows:
+        return _snap(note="没在结果页认出结果列表（可能被验证码 / 弹窗挡住），这是当前画面：\n")
+    lines = [f"{i+1}. {t} → {h}\n   {d}" for i, (t, h, d) in enumerate(rows)]
+    return (f"搜到 {len(rows)} 条「{kw}」：\n" + "\n".join(lines)
+            + "\n\n要打开哪条，把标题关键词给 follow_link（或直接 click 文字）。")
+
+
+def t_follow_link(keyword: str = "", verify: bool = False):
+    """复合：在当前页找含关键词的链接并点开（links + click 一步）。
+
+    多条命中时先列候选，不瞎点；唯一命中才直接走 t_click 的点击 + 新标签跟随。
+    """
+    kw = (keyword or "").strip()
+    if not kw:
+        return "要找含哪个词的链接？给标题或网址里的关键词。"
+    cdp = S.ensure()
+    rows = cdp.eval(f"({JS_LINKS})(60)") or []
+    k = kw.lower()
+    hit = [r for r in rows
+           if k in (r[0] or "").lower() or k in (r[1] or "").lower()]
+    if not hit:
+        return _snap(note=f"当前页没找到含「{kw}」的链接，看画面该点哪：\n")
+    # 指向同一地址的重复链接算一条，别列一堆
+    uniq, seen = [], set()
+    for r in hit:
+        if r[1] in seen:
+            continue
+        seen.add(r[1])
+        uniq.append(r)
+    if len(uniq) > 1:
+        lines = [f"{i+1}. {t} → {h}" for i, (t, h) in enumerate(uniq[:6])]
+        return (f"找到多条含「{kw}」的链接，说要点哪个（更完整的标题或编号）：\n"
+                + "\n".join(lines))
+    text = uniq[0][0]
+    return t_click(text=text, verify=verify)
+
+
+def t_fill_submit(selector: str = "", text: str = "", value: str = "",
+                  submit_text: str = "", submit_selector: str = "",
+                  verify: bool = False) -> str:
+    """复合：填一个表单再点提交（fill + click 一步）。常见于登录 / 搜索 / 留言。
+
+    提交按钮可以给文字（submit_text）或选择器（submit_selector）；都不给就只填不提交。
+    """
+    value = value or ""
+    if not value:
+        return "要填什么内容？给 value。"
+    filled = t_fill(selector=selector, text=text, value=value)
+    if filled.startswith("没找到"):
+        return filled
+    if not submit_text and not submit_selector:
+        return filled + "\n（没指定提交按钮；要提交就再 click 一下按钮文字，或给 submit_text）"
+    clicked = t_click(selector=submit_selector, text=submit_text, verify=verify)
+    return filled + "\n---\n" + clicked
 
 
 SHRINK_W = 1100      # 回传给模型的图最宽多少：视觉 token 跟像素面积走，缩这点省一大截
@@ -1573,6 +1663,50 @@ TOOLS = {
             "properties": {
                 "host": {"type": "string", "description": "站点域名，或 all 看全部"},
             },
+        },
+    },
+    "search": {
+        "fn": t_search,
+        "desc": "浏览器内搜关键词，直接给搜索引擎结果页的前几条（标题 / 链接 / 摘要）。"
+                "一步替代「开搜索站 → 填词 → 点搜索 → 列链接」。要打开哪条再用 follow_link。",
+        "schema": {
+            "type": "object",
+            "properties": {
+                "keyword": {"type": "string", "description": "要搜的关键词"},
+                "limit": {"type": "integer", "description": "最多几条，默认 8，最多 20"},
+                "engine": {"type": "string", "description": "搜索引擎，默认 bing（目前只接 bing）"},
+            },
+            "required": ["keyword"],
+        },
+    },
+    "follow_link": {
+        "fn": t_follow_link,
+        "desc": "在当前页按关键词找链接并点开（列链接 + 点击一步）。多条命中先列候选不瞎点；"
+                "唯一命中才直接点开，新标签会跟过去。要点完确认效果加 verify=true。",
+        "schema": {
+            "type": "object",
+            "properties": {
+                "keyword": {"type": "string", "description": "链接标题或网址里的关键词"},
+                "verify": {"type": "boolean", "description": "点完截一张图给我看，默认 false"},
+            },
+            "required": ["keyword"],
+        },
+    },
+    "fill_submit": {
+        "fn": t_fill_submit,
+        "desc": "填表单并点提交（填框 + 点按钮一步），用于登录 / 搜索 / 留言这类。"
+                "提交按钮给文字或选择器；都不给就只填不提交。",
+        "schema": {
+            "type": "object",
+            "properties": {
+                "selector": {"type": "string", "description": "输入框 CSS 选择器（与 text 二选一）"},
+                "text": {"type": "string", "description": "用 placeholder / aria-label 定位输入框"},
+                "value": {"type": "string", "description": "要填的内容"},
+                "submit_text": {"type": "string", "description": "提交按钮上的文字，如「登录」「搜索」"},
+                "submit_selector": {"type": "string", "description": "提交按钮的 CSS 选择器（与 submit_text 二选一）"},
+                "verify": {"type": "boolean", "description": "提交后截一张图给我看，默认 false"},
+            },
+            "required": ["value"],
         },
     },
 }

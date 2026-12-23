@@ -275,12 +275,12 @@ def add(kind: str, **kw) -> dict:
         job.setdefault("mode", "change")
         job.setdefault("interval", 2)
         job.setdefault("settle", 3)
-    if kind == "run":
-        job["next_ts"] = time.time()          # 立刻起跑，不等表
+    if kind == "run" and not job.get("when"):
+        job["next_ts"] = time.time()          # 一次性后台命令：立刻起跑，不等表
     else:
-        job["next_ts"] = next_time(job.get("when") if kind == "flow" else
-                                   {"type": "every", "seconds": job.get("interval", 2)},
-                                   time.time()) or (time.time() + MIN_GAP)
+        when = (job.get("when") if kind in ("flow", "run") else
+                {"type": "every", "seconds": job.get("interval", 2)})
+        job["next_ts"] = next_time(when, time.time()) or (time.time() + MIN_GAP)
     items.append(job)
     save_all(items)
     return job
@@ -428,7 +428,19 @@ def describe(job: dict) -> str:
         state = {"pending": "等着起跑", "running": "在跑",
                  "done": "跑完了", "failed": "跑失败了",
                  "lost": "重启前就在跑，结果没接住"}.get(str(job.get("state") or ""), "状态不明")
-        return f"{name}（{state}）：{cmd}{_tail_extras(job)}"
+        when = job.get("when") or {}
+        t = str(when.get("type") or "")
+        if t == "daily":
+            prefix = f"每天 {when.get('at')} 跑命令"
+        elif t == "every":
+            every = int(when.get("seconds") or 0)
+            prefix = f"每 {every // 60 if every >= 120 else every} {'分钟' if every >= 120 else '秒'}跑命令"
+        elif t == "once":
+            prefix = "一次跑命令 @" + datetime.fromtimestamp(
+                float(when.get("ts") or 0)).strftime("%m-%d %H:%M")
+        else:
+            prefix = "后台命令"
+        return f"{prefix}（{state}）：{name} {cmd}{_tail_extras(job)}"
     if kind == "wait":
         act = job.get("action") or {}
         if act.get("kind") == "flow":
@@ -758,9 +770,20 @@ class Scheduler:
         if ok:
             j["attempt"] = 0
             self._trigger_next(j)
-        patch(jid, state=("done" if ok else "failed"), enabled=False, next_ts=0,
-              ended=time.time(), code=code, seconds=secs, attempt=attempt,
-              last={"ts": time.time(), "ok": ok, "text": text[:TEXT_KEEP]})
+
+        when = j.get("when") or {}
+        sched = str(when.get("type") or "")
+        if when and sched in ("daily", "every"):
+            # 定时命令：跑完不销户，重置回 pending 并排下一次（失败也等下一个周期）。
+            nxt = next_time(when, time.time())
+            patch(jid, state="pending", enabled=True, next_ts=nxt,
+                  code=code, seconds=secs, attempt=attempt,
+                  last={"ts": time.time(), "ok": ok, "text": text[:TEXT_KEEP]})
+        else:
+            # 一次性后台命令（或定时的一次性任务）：跑完停用留痕，不再起跑。
+            patch(jid, state=("done" if ok else "failed"), enabled=False, next_ts=0,
+                  ended=time.time(), code=code, seconds=secs, attempt=attempt,
+                  last={"ts": time.time(), "ok": ok, "text": text[:TEXT_KEEP]})
         # 线程跑完了就把登记撤掉：不撤的话每个跑过的任务都留一条死线程在字典里，
         # 跑一天下来几十条，还会让「同 id 再起一次」判成「已经在跑」。
         self._runs.pop(jid, None)

@@ -250,10 +250,11 @@ class FakeState:
 
 print("— 工具清单 —")
 names = set(bs.TOOLS)
-chk("十六个工具都在", names == {"open", "read", "links", "click", "fill", "shot",
+chk("十九个工具都在", names == {"open", "read", "links", "click", "fill", "shot",
                                 "back", "js", "note_site", "site_notes",
                                 "tabs", "switch_tab", "close_tab",
-                                "download", "downloads", "upload"}, names)
+                                "download", "downloads", "upload",
+                                "search", "follow_link", "fill_submit"}, names)
 for n, t in bs.TOOLS.items():
     if not (t.get("fn") and t.get("desc") and t.get("schema")):
         chk(f"{n} 字段齐", False)
@@ -389,6 +390,56 @@ chk("填不进也带现场图", isinstance(_miss, dict) and len(_miss.get("image
 for f in (set(_shot_dir.glob("shot-*.png")) - _before):
     f.unlink()
 
+print("— 复合：search 直达 —")
+cdp = FakeCDP({"document.readyState": "complete",
+               "li.b_algo": [["猫咪指南", "https://a.com/cat", "讲猫的"],
+                             ["狗狗百科", "https://a.com/dog", "讲狗的"]]})
+bs.S = FakeState(cdp)
+out = bs.t_search("猫")
+chk("跳到 bing 搜索结果页", cdp.nav and "bing.com/search" in cdp.nav[0], cdp.nav)
+chk("列出标题和链接", "猫咪指南" in out and "a.com/cat" in out, out)
+chk("空关键词被拒", "要搜什么" in bs.t_search(""))
+
+print("— 复合：follow_link 点链接 —")
+cdp = SeqCDP({
+    "location.href": "https://a.com/",
+    "a[href]": [["新闻中心", "https://a.com/news"], ["首页", "https://a.com/"]],
+    "const vis": {"tag": "A", "text": "新闻中心", "href": "https://a.com/news",
+                  "target": "", "mode": "href"},
+    "document.title": "新闻",
+}, jump_to="https://a.com/news")
+bs.S = FakeState(cdp)
+out = bs.t_follow_link("新闻")
+chk("单命中直接点开", "新闻中心" in out and "a.com/news" in out, out)
+
+cdp = FakeCDP({"a[href]": [["百度地图", "https://map.baidu.com/"],
+                           ["百度百科", "https://baike.baidu.com/"]]})
+bs.S = FakeState(cdp)
+out = bs.t_follow_link("百度")
+chk("多命中先列候选不瞎点", "多条" in out and "百度地图" in out and "百度百科" in out, out)
+
+_real_snap, bs._snap = bs._snap, lambda full_page=False, show=True, note="", cdp=None: note
+cdp = FakeCDP({"a[href]": []})
+bs.S = FakeState(cdp)
+out = bs.t_follow_link("不存在")
+chk("无命中带现场说明", "没找到" in out, out)
+bs._snap = _real_snap
+
+print("— 复合：fill_submit 填表并提交 —")
+cdp = FakeCDP({"HTMLInputElement": {"tag": "INPUT", "value": "hello"},
+               "getBoundingClientRect": {"tag": "BUTTON", "text": "登录", "href": "",
+                             "target": "", "mode": "click"},
+               "location.href": "https://a.com/", "document.title": "登录后"})
+bs.S = FakeState(cdp)
+out = bs.t_fill_submit(selector="#kw", value="hello", submit_text="登录")
+chk("先填再点提交", "填好了" in out and "登录" in out, out)
+
+cdp2 = FakeCDP({"HTMLInputElement": {"tag": "INPUT", "value": "y"}})
+bs.S = FakeState(cdp2)
+out2 = bs.t_fill_submit(selector="#kw", value="y")
+chk("不给提交按钮就只填不提交", "没指定提交按钮" in out2, out2)
+chk("空 value 被拒", "value" in bs.t_fill_submit(selector="#k"))
+
 print("— verify 主动验 —")
 cdp = FakeCDP({"document.querySelector": {"tag": "INPUT", "value": "x"},
                "document.title": "填完了"})
@@ -501,7 +552,7 @@ chk("serverInfo 有名字", last()["result"]["serverInfo"]["name"] == "browser")
 
 bs.handle({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
 tools = last()["result"]["tools"]
-chk("tools/list 十六个", len(tools) == 16, len(tools))
+chk("tools/list 十九个", len(tools) == 19, len(tools))
 chk("带 inputSchema", all(t.get("inputSchema") for t in tools))
 
 bs.handle({"jsonrpc": "2.0", "id": 3, "method": "tools/call",

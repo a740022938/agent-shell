@@ -60,43 +60,67 @@ def _when_at(at: str, every_minutes: int, once_in_minutes: int) -> dict:
 
 @tool(
     "job_flow",
-    "让一份存好的流程自己到点跑。三种时间任选一个："
-    "at=\"09:00\" 每天这个点；every_minutes=30 每 30 分钟；once_in_minutes=10 十分钟后跑一次。"
-    "跑完结果会直接出现在对话里。先 flow_list 看有哪些流程可跑。",
+    "到点自动跑一件事。两种动作任选：action_kind=\"flow\" 跑一份存好的流程（默认）；"
+    "action_kind=\"run\" 到点直接跑一条命令，不用先存流程。\n"
+    "时间三选一：at=\"09:00\" 每天这个点；every_minutes=30 每 30 分钟；"
+    "once_in_minutes=10 十分钟后跑一次。跑完结果会直接出现在对话里。"
+    "跑流程先 flow_list 看有哪些流程可跑。",
     {
         "type": "object",
         "properties": {
-            "flow": {"type": "string", "description": "要跑的流程名（flow_list 里看到的）"},
+            "action_kind": {"type": "string", "enum": ["flow", "run"],
+                            "description": "flow=跑到点流程（默认）；run=到点跑一条命令"},
+            "flow": {"type": "string", "description": "action_kind=flow 时要跑的流程名（flow_list 里看到的）"},
+            "cmd": {"type": "string", "description": "action_kind=run 时要跑的整条命令行"},
+            "cwd": {"type": "string", "description": "action_kind=run 时在哪个目录跑，默认工作目录"},
+            "timeout": {"type": "integer", "description": "action_kind=run 命令最多跑多少秒，默认 3600"},
+            "verify": {"type": "string", "description": "action_kind=run 跑完还要核一遍什么，一行一条（同 job_run）"},
             "at": {"type": "string", "description": "每天几点跑，如 09:00"},
             "every_minutes": {"type": "integer", "description": "隔多少分钟跑一次"},
             "once_in_minutes": {"type": "integer", "description": "多少分钟后跑一次"},
-            "vars": {"type": "object", "description": "流程里 {{变量}} 的值"},
+            "vars": {"type": "object", "description": "流程里 {{变量}} 的值（flow 用）"},
             "title": {"type": "string", "description": "给这个任务起个名，方便认"},
             "retries": {"type": "integer", "description": "失败后自动重跑几次，默认 0 不重试"},
             "retry_delay": {"type": "integer", "description": "重试间隔秒数，默认 30"},
             "next": {"type": "string", "description": "本条成功后自动接力拉起的下一个任务 id（先建好、停用挂起）"},
         },
-        "required": ["flow"],
+        "required": [],
     },
     group="job",
     mode="write",
 )
-def job_flow(flow: str, at: str = "", every_minutes: int = 0,
+def job_flow(action_kind: str = "flow", flow: str = "", cmd: str = "", cwd: str = "",
+             timeout: int = 3600, verify: str = "", at: str = "", every_minutes: int = 0,
              once_in_minutes: int = 0, vars: dict = None, title: str = "",
              retries: int = 0, retry_delay: int = 30, next: str = "") -> str:
+    kind = str(action_kind or "flow").strip().lower()
+    if kind not in ("flow", "run"):
+        return "action_kind 只能是 flow 或 run。"
     if not any([at.strip(), int(every_minutes or 0), int(once_in_minutes or 0)]):
         return ("没说什么时候跑。三选一：at=\"09:00\" / every_minutes=30 / "
                 "once_in_minutes=10。")
+    if kind == "flow" and not str(flow or "").strip():
+        return "跑流程要给 flow（流程名）；要到点跑命令就把 action_kind 设成 run 并给 cmd。"
+    if kind == "run" and not str(cmd or "").strip():
+        return "到点跑命令要给 cmd（整条命令行）。"
     try:
         when = _when_at(at, every_minutes, once_in_minutes)
     except ValueError as e:
         return str(e)
     try:
-        job = jobs.add("flow", flow=flow, when=when, vars=vars or {},
-                       title=title or f"跑流程「{flow}」",
-                       retries=max(0, int(retries or 0)),
-                       retry_delay=max(1, int(retry_delay or 30)),
-                       next=str(next or "").strip())
+        if kind == "run":
+            job = jobs.add("run", cmd=cmd.strip(), when=when, cwd=(cwd or "").strip(),
+                           timeout=max(1, int(timeout or 3600)), verify=(verify or "").strip(),
+                           title=title.strip() or f"定时命令「{cmd.strip()[:20]}」",
+                           retries=max(0, int(retries or 0)),
+                           retry_delay=max(1, int(retry_delay or 30)),
+                           next=str(next or "").strip())
+        else:
+            job = jobs.add("flow", flow=flow, when=when, vars=vars or {},
+                           title=title or f"跑流程「{flow}」",
+                           retries=max(0, int(retries or 0)),
+                           retry_delay=max(1, int(retry_delay or 30)),
+                           next=str(next or "").strip())
     except Exception as e:                              # noqa: BLE001
         return f"建不了任务：{e}"
     nxt = time.strftime("%m-%d %H:%M", time.localtime(job["next_ts"]))

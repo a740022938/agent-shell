@@ -91,6 +91,9 @@ ZH = {
     "tidy_memory": "整记忆",
     # ---- 系统状态（core/tools/builtin/system.py）----
     "system_report": "系统报告",
+    # ---- 本地出图（core/tools/builtin/imagegen.py）----
+    "image_generate": "文生图",
+    "image_edit": "图生图改",
     # ---- 浏览器（mcp/browser_server.py）----
     "browser:open": "打开网址",
     "browser:read": "读正文",
@@ -108,6 +111,9 @@ ZH = {
     "browser:js": "跑 JS",
     "browser:note_site": "记站点",
     "browser:site_notes": "看站点笔记",
+    "browser:search": "搜一下",
+    "browser:follow_link": "跟链接",
+    "browser:fill_submit": "填表提交",
     # ---- 样例 server（mcp/demo_server.py）----
     "demo:sys_info": "系统信息",
     "demo:disk_free": "磁盘余量",
@@ -154,6 +160,7 @@ GROUPS = {
     "memory": "记忆",
     "meta": "元信息",
     "web": "联网",
+    "image": "出图",
     "browser": "浏览器",
     "demo": "样例",
     "system": "系统",

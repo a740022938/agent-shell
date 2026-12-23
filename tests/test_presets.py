@@ -64,6 +64,7 @@ def main() -> int:
         "flow": "这个流程以后每次都这样，回放一遍",
         "job": "放后台盯着，跑完告诉我",
         "memory": "记住我以后都用 D 盘",
+        "image": "帮我画一张猫咪头像",
         "system": "这台机器什么显卡",
     }
     for sc in presets.SCENES:
@@ -127,6 +128,24 @@ def main() -> int:
     g, names = presets.pick("把这个视频抽帧，然后放到桌面", cfg)
     chk("音视频 + 桌面操作都认出来", {"音视频", "桌面操作"} <= set(names), f"{names}")
     chk("fs 和 desktop 都在", {"fs", "desktop"} <= (g or set()), f"{sorted(g or [])}")
+
+    print("— 执行档常驻：命中别的场景也不被收起 —")
+    # 早年命中 file/web 场景会把 shell 整组剔掉，模型手里只剩读写，只能绕。
+    g, _ = presets.pick("把这个文件夹里的文件按类型整理一下", cfg)
+    chk("整理文件时 shell 仍在", "shell" in (g or set()), f"{sorted(g or [])}")
+    g, _ = presets.pick("帮我搜一下这个资料下载下来", cfg)
+    chk("联网查资料时 shell 仍在", "shell" in (g or set()), f"{sorted(g or [])}")
+
+    print("— 关键词归位：装软件 / 定时 不再串到联网组 —")
+    g, names = presets.pick("帮我下载一个软件装上", cfg)
+    chk("装软件认出本机状况场景", "本机状况" in names, f"{names}")
+    chk("装软件挂上 shell", "shell" in (g or set()), f"{sorted(g or [])}")
+    g, names = presets.pick("每天早上九点帮我盯一下这个网页", cfg)
+    chk("每天定时认出后台长任务场景", "后台长任务" in names, f"{names}")
+    chk("定时任务挂上 job", "job" in (g or set()), f"{sorted(g or [])}")
+    g, names = presets.pick("帮我画一张猫咪头像当配图", cfg)
+    chk("出图认出本地出图场景", "本地出图" in names, f"{names}")
+    chk("出图挂上 image 组", "image" in (g or set()), f"{sorted(g or [])}")
 
     print("— 取哪句话：最近两句 —")
     msgs = [

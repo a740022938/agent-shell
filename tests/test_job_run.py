@@ -86,6 +86,19 @@ def main() -> int:
               len([e for e in events if e[0] == "run"]) == n_run and "j1" not in sc._runs,
               (n_run, len([e for e in events if e[0] == "run"]), list(sc._runs)))
 
+        print("== 2b. 周期命令跑完回 pending，排下一次 ==")
+        events.clear()
+        pj = jobs.add("run", cmd=f'"{PY}" -c "print(123)"',
+                      when={"type": "every", "seconds": 3600}, timeout=60, title="周期")
+        sc.tick()
+        wait_state(pj["id"], ("running",), 5)
+        pend = wait_state(pj["id"], ("pending",), 30)
+        check("周期跑完回 pending", pend.get("state") == "pending", pend.get("state"))
+        check("周期任务仍启用", pend.get("enabled") is True, pend.get("enabled"))
+        check("下次排在一小时后", float(pend.get("next_ts") or 0) > time.time() + 300,
+              pend.get("next_ts"))
+        jobs.remove(pj["id"])  # 复位序号，避免占掉后面 j2 的位置
+
         print("== 3. 跑失败 ==")
         events.clear()
         jobs.add("run", cmd=f'"{PY}" -c "import sys; print(1234); sys.exit(3)"',
