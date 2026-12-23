@@ -256,5 +256,33 @@ chk("重试关：后端只跑一次", state["n"] == 1, state["n"])
 dispatch.configure({"tools": {"scheduler": {"retry": True, "cache": True,
                                             "timeout": {"read": 30, "write": 120, "exec": 120}}}})
 
+print("— 连续两次网络错耗尽重试 —")
+state["n"] = 0
+
+
+def backend_net_down(name, args):
+    state["n"] += 1
+    raise ConnectionError("连接被拒绝，第二次也连不上")
+
+
+dispatch.clear_cache()
+r = dispatch.run("list_dir", {"path": "."}, backend=backend_net_down)
+chk("耗尽重试仍失败", r["ok"] is False, r)
+chk("后端跑满两次（重试 1 次）", state["n"] == 2, state["n"])
+chk("kind 保留网络类", r["kind"] == errors.NETWORK, r)
+
+print("— 路径不存在时缓存失效重跑 —")
+calls["n"] = 0
+ghost = tmp / "no_such_file.txt"
+dispatch.clear_cache()
+dispatch.run("read_file", {"path": str(ghost)})
+chk("首次不存在也入缓存占位", calls["n"] == 1, calls["n"])
+# 文件仍不存在：stat=None 条目按无路径口径算新鲜，不重复报错重跑；
+# 落地后再跑，mtime/size 出现变化触发失效重跑。
+ghost.write_text("后来建好了", encoding="utf-8")
+time.sleep(0.02)
+dispatch.run("read_file", {"path": str(ghost)})
+chk("文件落地后缓存失效重跑", calls["n"] == 2, calls["n"])
+
 print(f"\n调度层测试 {OK}/{OK + BAD}" + ("：通过" if BAD == 0 else "：有失败"))
 sys.exit(0 if BAD == 0 else 1)

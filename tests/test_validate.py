@@ -29,6 +29,8 @@ PARAMS = {
         "limit": {"type": "integer", "description": "条数"},
         "mode": {"type": "string", "enum": ["read", "write"]},
         "flag": {"type": "boolean"},
+        "items": {"type": "array"},
+        "meta": {"type": "object"},
     },
     "required": ["path"],
 }
@@ -70,6 +72,17 @@ check("合法枚举通过", errs == [], str(errs))
 # 6 多余参数不拦
 errs = validate(PARAMS, {"path": "x", "zzz": 1})
 check("多余参数放行", errs == [], str(errs))
+
+# 6b 布尔 / 数组 / 对象严格判（不做类型宽松转换）
+errs = validate(PARAMS, {"path": "x", "flag": "yes"})
+check("布尔收到字符串报错", any("flag" in e for e in errs), str(errs))
+errs = validate(PARAMS, {"path": "x", "items": "not-list"})
+check("数组收到字符串报错", any("items" in e for e in errs), str(errs))
+errs = validate(PARAMS, {"path": "x", "meta": ["a"]})
+check("对象收到数组报错", any("meta" in e for e in errs), str(errs))
+errs = validate(PARAMS, {"path": "x", "items": ["a", "b"], "meta": {"k": 1},
+                         "flag": True})
+check("数组/对象/布尔合法通过", errs == [], str(errs))
 
 # 7 空说明书
 check("空说明书不报错", validate({}, {"a": 1}) == [])
