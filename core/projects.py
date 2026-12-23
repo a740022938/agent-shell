@@ -165,9 +165,17 @@ def save(name: str = "", path: str = "", **fields: str) -> str:
     return f"已记入项目卡「{target['name']}」。"
 
 
-def _format_card(card: dict) -> str:
+# 字段整块裁的保底优先级：先保这几项，其余字段超预算时先整块剔掉。
+# FIELDS 排版顺序不变，这里只决定裁剪时谁先被砍。
+KEEP_FIRST: tuple[str, ...] = ("path", "stack", "entry")
+# 超预算时先被整块剔掉的次要字段（在 KEEP_FIRST 之外）。
+DROP_FIRST: tuple[str, ...] = ("open_issues", "pitfalls", "last_change", "files")
+
+
+def _format_card(card: dict, fields: list[tuple[str, str]] | None = None) -> str:
     lines = [f"## {card['name']}"]
-    for key, label in FIELDS:
+    order = fields or FIELDS
+    for key, label in order:
         value = card["fields"].get(key)
         if value:
             lines.append(f"- {label}：{value}")
@@ -239,13 +247,37 @@ def match_for(work_dir: str) -> dict | None:
     return None
 
 
+def _fit_card(card: dict, budget: int) -> str:
+    """按字段整块裁，不拦腰切断字段名/值。
+
+    先把次要字段整块剔掉，再看核心字段是否还装得下；核心字段也超预算时，
+    才退回整卡尾部截断带省略号（兜底，保开头的路径/栈/入口）。
+    """
+    body = _format_card(card)
+    if len(body) <= budget:
+        return body
+
+    # 逐步剔次要字段，按 DROP_FIRST 顺序一个一个整块剔，直到整块装得下。
+    kept = [key for key, _label in FIELDS]
+    for drop in DROP_FIRST:
+        if len(body) <= budget:
+            break
+        kept = [k for k in kept if k != drop]
+        sub = [(k, lab) for k, lab in FIELDS if k in kept]
+        body = _format_card(card, sub)
+
+    if len(body) <= budget:
+        return body
+
+    # 兜底：连核心字段都超预算，才尾部截断（保开头结论性信息）。
+    return body[:budget].rstrip() + "…"
+
+
 def digest_for(work_dir: str, budget: int = DIGEST_CHARS) -> str:
     """开工带进 system prompt 的那张卡；没命中返回空串。"""
     card = match_for(work_dir)
     if not card:
         return ""
-    body = _format_card(card)
-    if len(body) > budget:
-        body = body[:budget].rstrip() + "…"
+    body = _fit_card(card, budget)
     return ("## 当前项目档案（和当前实际看到的冲突时，以当前看到的为准）\n"
             + body)
