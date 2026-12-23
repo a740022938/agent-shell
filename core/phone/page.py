@@ -68,6 +68,10 @@ PAGE = r"""<!DOCTYPE html>
   .artifact a.art-dl { display: inline-block; margin-top: 6px; color: var(--me); font-size: 13px; }
   .images { display: flex; flex-wrap: wrap; gap: 8px; }
   .images .img-cell img { width: 96px; height: 96px; object-fit: cover; border-radius: 10px; display: block; }
+  .bot-actions { display: flex; gap: 6px; margin-top: 4px; }
+  .speak-btn { background: var(--chip); border: 1px solid var(--line); color: var(--sub);
+    border-radius: 8px; width: 30px; height: 26px; font-size: 13px; cursor: pointer; line-height: 1; }
+  .speak-btn.on { background: var(--me); color: #fff; border-color: var(--me); }
   .thumbs { display: flex; gap: 8px; flex-wrap: wrap; padding: 6px 2px; }
   .thumbs .thumb { position: relative; width: 64px; height: 64px; }
   .thumbs .thumb img { width: 64px; height: 64px; object-fit: cover; border-radius: 10px; display: block; }
@@ -157,6 +161,12 @@ PAGE = r"""<!DOCTYPE html>
         <option value="auto">自动</option>
       </select>
     </label>
+    <label>朗读
+      <select id="selSpeak">
+        <option value="off">关</option>
+        <option value="auto">自动朗读新回复</option>
+      </select>
+    </label>
     <div class="meta" id="setMeta"></div>
     <div class="note-err" id="setErr"></div>
     <div class="row">
@@ -202,6 +212,7 @@ const inKey = document.getElementById("inKey");
 const inTemp = document.getElementById("inTemp");
 const inTimeout = document.getElementById("inTimeout");
 const selThink = document.getElementById("selThink");
+const selSpeak = document.getElementById("selSpeak");
 const setMeta = document.getElementById("setMeta");
 const setErr = document.getElementById("setErr");
 const btnSave = document.getElementById("btnSave");
@@ -214,6 +225,8 @@ let pendingImgs = [];
 let providers = [];
 let settings = null;
 let currentSid = "";
+// 自动朗读是手机本地偏好，不进后端配置：只存浏览器 localStorage。
+let autoRead = localStorage.getItem("autoRead") === "auto";
 
 function setBusy(on) {
   busy = on;
@@ -287,6 +300,67 @@ function renderImages(toks) {
     const src = fileUrl(t);
     return `<a class="img-cell" href="${src}" target="_blank"><img src="${src}" alt="" onerror="this.closest('.img-cell').remove()"></a>`;
   }).join("");
+}
+
+// ── 朗读：浏览器自带语音合成（手机系统音，离线/不占电脑算力） ──────────
+const Speaker = {
+  ok: !!window.speechSynthesis,
+  voice: null,
+  _pick() {
+    if (!this.ok) return;
+    const vs = speechSynthesis.getVoices() || [];
+    this.voice = vs.find(v => /zh[-_]CN/i.test(v.locale))
+      || vs.find(v => /^zh/i.test(v.locale)) || null;
+  },
+  speak(text, onEnd) {
+    if (!this.ok || !text) return;
+    this.stop();
+    const u = new SpeechSynthesisUtterance(text);
+    if (this.voice) { u.voice = this.voice; u.lang = this.voice.lang; }
+    else u.lang = "zh-CN";
+    u.rate = 1.0;
+    u.onend = () => onEnd && onEnd();
+    u.onerror = () => onEnd && onEnd();
+    speechSynthesis.speak(u);
+  },
+  stop() { if (this.ok) speechSynthesis.cancel(); },
+  speaking() { return this.ok && speechSynthesis.speaking; }
+};
+if (Speaker.ok) {
+  Speaker._pick();
+  speechSynthesis.onvoiceschanged = () => Speaker._pick();
+}
+
+function mdToPlain(md) {
+  let t = String(md == null ? "" : md);
+  t = t.replace(/```[\s\S]*?```/g, "（代码略）");
+  t = t.replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1");
+  t = t.replace(/\[([^\]]*)\]\([^)]*\)/g, "$1");
+  t = t.replace(/^#{1,6}\s*/gm, "");
+  t = t.replace(/\*\*([^*]+)\*\*/g, "$1").replace(/\*([^*]+)\*/g, "$1");
+  t = t.replace(/`([^`]+)`/g, "$1");
+  t = t.replace(/^[-*+]\s+/gm, "");
+  t = t.replace(/[#>*_~]/g, "");
+  return t.replace(/[ \t]+/g, " ").replace(/\s+\n/g, "\n").replace(/\n{2,}/g, "\n").trim();
+}
+
+function attachSpeak(msgEl, textEl) {
+  if (!Speaker.ok) return;
+  const bar = document.createElement("div");
+  bar.className = "bot-actions";
+  const b = document.createElement("button");
+  b.className = "speak-btn";
+  b.textContent = "🔊";
+  b.title = "朗读这条";
+  b.onclick = () => {
+    if (Speaker.speaking()) { Speaker.stop(); b.classList.remove("on"); return; }
+    const txt = mdToPlain(textEl.textContent);
+    if (!txt) return;
+    b.classList.add("on");
+    Speaker.speak(txt, () => b.classList.remove("on"));
+  };
+  bar.appendChild(b);
+  msgEl.appendChild(bar);
 }
 
 function fmtElapsed(e) {
@@ -437,11 +511,18 @@ function handle(ev) {
     case "error":
       addDiv("err", esc(ev.message || "出错了"));
       break;
-    case "done":
+    case "done": {
+      const msgEl = currentBubble ? currentBubble.parentElement : null;
+      if (msgEl && currentBubble) attachSpeak(msgEl, currentBubble);
+      if (autoRead && currentBubble) {
+        const txt = mdToPlain(currentBubble.textContent);
+        if (txt) Speaker.speak(txt);
+      }
       currentBubble = null;
       currentReason = null;
       setBusy(false);
       break;
+    }
     default:
       break;
   }
@@ -561,7 +642,12 @@ function renderHistory(msgs) {
       const urls = (m.images || []).map(fileUrl);
       appendUser(m.content || "", urls);
     } else if (m.role === "assistant") {
-      const b = addDiv("msg bot"); b.innerHTML = `<div class="bubble">${esc(m.content || "")}</div>`;
+      const b = addDiv("msg bot");
+      const bub = document.createElement("div");
+      bub.className = "bubble";
+      bub.innerHTML = esc(m.content || "");
+      b.appendChild(bub);
+      attachSpeak(b, bub);
       renderImages(m.images);
       ((m.ui && m.ui.arts) || []).forEach(renderArtCard);
     } else if (m.role === "note") addDiv("note", esc(m.content || ""));
@@ -569,6 +655,7 @@ function renderHistory(msgs) {
 }
 
 async function loadSession(sid) {
+  Speaker.stop();
   const r = await postJSON("/api/session/load", { sid });
   const j = await r.json().catch(() => ({}));
   if (j.ok) {
@@ -581,6 +668,7 @@ async function loadSession(sid) {
 }
 
 async function deleteSession(sid) {
+  Speaker.stop();
   const r = await postJSON("/api/session/delete", { sid });
   const j = await r.json().catch(() => ({}));
   if (j.ok) {
@@ -642,6 +730,7 @@ sendBtn.onclick = async () => {
   const ids = pendingImgs.map(i => i.id);
   const urls = pendingImgs.map(i => i.url);
   if ((!text && !ids.length) || busy) return;
+  Speaker.stop();
   appendUser(text, urls);
   pendingImgs = [];
   renderThumbs();
@@ -677,6 +766,14 @@ closeSessionsBtn.onclick = () => toggleDrawer(sessionsBox, false);
 // 选服务商只填草稿，不发请求；保存时才一次性落盘
 selProvider.onchange = () => fillProviderForm(selProvider.value);
 
+// 朗读开关：本地偏好，切到「关」立刻停掉正在念的
+selSpeak.value = autoRead ? "auto" : "off";
+selSpeak.onchange = () => {
+  autoRead = selSpeak.value === "auto";
+  localStorage.setItem("autoRead", autoRead ? "auto" : "off");
+  if (!autoRead) Speaker.stop();
+};
+
 function collectDraft() {
   return {
     provider: selProvider.value,
@@ -707,6 +804,7 @@ btnCancel.onclick = () => {
 };
 
 newSessionBtn.onclick = async () => {
+  Speaker.stop();
   const r = await postJSON("/api/new-session", {});
   const j = await r.json().catch(() => ({}));
   if (j.ok) {

@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
 from core import artifacts
 from core.markdown import render
 from ui import theme
+from ui.widgets import tts
 from ui.widgets.timeline import Timeline
 
 # 音频要能内联播。QtMultimedia 在少数环境缺后端（import 就炸），
@@ -397,6 +398,10 @@ class BotRow(QWidget):
 
         act("复制", lambda: QApplication.clipboard().setText(self.body._md),
             "复制这条回复的原文")
+        self._speak_btn = None
+        if tts.available():
+            self._speak_btn = act("朗读", self._toggle_speak, "朗读这条回复")
+            self._speak_btn.setCheckable(True)
         if user_text and on_retry:
             act("重试", lambda: on_retry(user_text), "撤掉这条，把上一句话重发一遍")
         if user_text and on_edit:
@@ -405,6 +410,24 @@ class BotRow(QWidget):
         h.addStretch(1)
         v.addWidget(bar)
         self._bar = bar
+
+    def _toggle_speak(self) -> None:
+        """朗读 / 再点一次打断。念完由 tts 回调把高亮撤掉。"""
+        if self._speak_btn is None:
+            return
+        if tts.is_speaking():
+            tts.stop()
+            self._speak_btn.setChecked(False)
+            return
+        ok = tts.speak(self.body._md,
+                       done=lambda: self._speak_btn.setChecked(False))
+        if ok:
+            self._speak_btn.setChecked(True)
+
+    def set_speak_active(self, on: bool) -> None:
+        """被新一段朗读打断：撤掉本行按钮高亮。"""
+        if self._speak_btn is not None:
+            self._speak_btn.setChecked(on)
 
     def show_actions(self, on: bool) -> None:
         """流式还在写的时候先别露操作行，写完再给。"""
@@ -872,6 +895,7 @@ class ChatView(QScrollArea):
         self.viewport().setAcceptDrops(True)
         self.viewport().installEventFilter(self)
 
+        tts.set_interrupt_hook(self._deselect_speak)
         self._sync_col()                 # 先定列宽，再往里放东西
         self.reset()
 
@@ -1047,6 +1071,7 @@ class ChatView(QScrollArea):
         row.add_metrics(data)
 
     def reset(self) -> None:
+        tts.stop()
         self._clear()
         self._md = ""
         self._bot = None
@@ -1060,6 +1085,7 @@ class ChatView(QScrollArea):
         self._scroll_bottom(force=True)
 
     def render_history(self, messages: list) -> None:
+        tts.stop()
         self._clear()
         self._md = ""
         self._bot = None
@@ -1125,6 +1151,13 @@ class ChatView(QScrollArea):
                 w._paint_metrics()
 
     # ---------- 内部 ----------
+
+    def _deselect_speak(self) -> None:
+        """新一段朗读开始前，把这一屏所有朗读按钮的高亮撤掉。"""
+        for i in range(self._v.count()):
+            w = self._v.itemAt(i).widget()
+            if isinstance(w, BotRow):
+                w.set_speak_active(False)
 
     def _add(self, widget) -> None:
         self._v.insertWidget(self._v.count() - 1, widget)
