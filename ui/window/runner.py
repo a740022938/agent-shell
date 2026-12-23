@@ -6,23 +6,62 @@
 import time
 
 from PySide6.QtGui import QTextCursor
-from PySide6.QtWidgets import QInputDialog
+from PySide6.QtWidgets import QInputDialog, QMessageBox
 
-from core import attach, journal
+from core import attach, journal, store
 from core.autonomous import task as auto_task
 from core.logging import log
 from core.session import Session
 
 from ui.autonomous_worker import AutonomousWorker
 
+# 状态文案（与面板口径一致），恢复选择框 / 确认框共用。
+_AUTO_STATE_TEXT = {
+    auto_task.IDLE: "待启动", auto_task.PLANNING: "规划中",
+    auto_task.AWAITING: "等你确认验收标准", auto_task.RUNNING: "执行中",
+    auto_task.CHECKING: "验收中", auto_task.REWORK: "回炉修复",
+    auto_task.DONE: "验收通过", auto_task.BLOCKED: "已拦截",
+    auto_task.STOPPED: "已停止", auto_task.FAILED: "异常终止",
+}
+
 
 class RunnerMixin:
     # ---------- 自治长程任务 ----------
 
     def _start_autonomous(self):
-        """左侧入口：开一个独立自治会话，自动规划→验收→回炉直到收工。"""
+        """左侧入口：有未完成任务时先选「恢复」还是「新建」，否则直接开新任务。"""
         if self._busy():
             return
+        active = auto_task.list_active()
+        if active:
+            choice = self._pick_resume_target(active)
+            if choice is None:
+                return
+            if choice:                      # 非空 tid → 恢复已有任务
+                self._resume_autonomous(choice)
+                return
+            # 空串 → 落到新建
+        self._open_new_autonomous()
+
+    def _pick_resume_target(self, active: list) -> str | None:
+        """弹选择框：「新建自治任务」或某条未完成任务。返回 tid / "" / None（取消）。"""
+        labels = ["＋ 新建自治任务"]
+        label_of: dict[str, str] = {}
+        for m in active:
+            lab = (f"{m['title']} · {_AUTO_STATE_TEXT.get(m['state'], m['state'])}"
+                   f" · 第 {m['round']} 轮")
+            labels.append(lab)
+            label_of[lab] = m["id"]
+        label, ok = QInputDialog.getItem(
+            self, "未完成的自治任务",
+            "上次有未完成任务，选一个恢复，或新建：",
+            labels, 0, False)
+        if not ok:
+            return None
+        return label_of.get(label, "")
+
+    def _open_new_autonomous(self):
+        """开一个独立自治会话，自动规划→验收→回炉直到收工。"""
         goal, ok = QInputDialog.getMultiLineText(
             self, "自治任务", "你想让它独立完成什么目标？",
             "", )
@@ -37,13 +76,7 @@ class RunnerMixin:
         self._last_error = ""
 
         rt = self.ctl.start_autonomous(goal, sess.id)
-        self.auto_worker = AutonomousWorker(rt, self)
-        rt.emit = self.auto_worker.event.emit
-        self.auto_worker.event.connect(self._on_event)
-        self.auto_worker.finished_task.connect(self._on_auto_finished)
-
-        self.auto_worker.start()
-
+        self._start_auto_worker(rt)
         self._reset_view()
         self.auto_panel_box.show()
         self.auto_panel_box.set_expanded(True)
@@ -51,6 +84,77 @@ class RunnerMixin:
         self._refresh_sidebar()
         self._refresh_status()
         self.status.setText("自治任务已启动 · 规划中")
+
+    def _resume_autonomous(self, tid: str) -> None:
+        """从存盘账恢复一条未完成任务（4.1）。
+
+        先按 session_id 找回原会话（找不回开新会话兜底），装账 + 现场核对，
+        弹核对结果交人确认；确认后才起线程，不自动重发初始目标。
+        """
+        if self._busy():
+            return
+        try:
+            saved = auto_task.load(tid)
+        except Exception as e:                    # noqa: BLE001
+            self.chat.append_error(f"任务载入失败：{e}")
+            return
+
+        sid = saved.get("session_id") or ""
+        sess = None
+        if sid:
+            try:
+                sess = store.load(sid)
+            except Exception:                    # noqa: BLE001
+                sess = None
+        if sess is None:
+            sess = Session()
+        self._save_session()
+        self.ctl.load_session(sess)
+        self._last_error = ""
+
+        rt = self.ctl.resume_autonomous(tid)
+        task = rt.task
+        chk = rt.resume_check or {}
+        present = chk.get("present") or []
+        missing = chk.get("missing") or []
+        miss_lines = [f"· {m.get('path', '')}（{m.get('reason', '')}）"
+                      for m in missing[:5]]
+        msg = (f"已恢复任务：{task['title']}\n"
+               f"状态：{_AUTO_STATE_TEXT.get(task['state'], task['state'])} · "
+               f"第 {task['round']} 轮 · 回炉 {task['rework']} 次\n"
+               f"现场核对：产物 {len(present)} 个在 / {len(missing)} 个缺")
+        if miss_lines:
+            msg += "\n\n缺失：\n" + "\n".join(miss_lines)
+        msg += "\n\n从上次断点接着推进？（不会重发初始目标）"
+
+        go = QMessageBox.question(
+            self, "恢复自治任务", msg,
+            QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
+        if go != QMessageBox.Yes:
+            # 取消：留账在面板，不起线程；下次点自治任务还能再进来。
+            self.auto_panel_box.show()
+            self.auto_panel.update_task(task)
+            self._refresh_sidebar()
+            self._refresh_status()
+            self.status.setText("自治任务已挂起 · 未推进")
+            return
+
+        self._start_auto_worker(rt)
+        self._reset_view()
+        self.auto_panel_box.show()
+        self.auto_panel_box.set_expanded(True)
+        self.auto_panel.update_task(task)
+        self._refresh_sidebar()
+        self._refresh_status()
+        self.status.setText("自治任务已恢复 · 接着推进")
+
+    def _start_auto_worker(self, rt) -> None:
+        """把自治运行时挂上后台线程并接好事件信号（新建 / 恢复共用）。"""
+        self.auto_worker = AutonomousWorker(rt, self)
+        rt.emit = self.auto_worker.event.emit
+        self.auto_worker.event.connect(self._on_event)
+        self.auto_worker.finished_task.connect(self._on_auto_finished)
+        self.auto_worker.start()
 
     def _ask_acceptance(self) -> None:
         """规划结束、等用户确认验收标准。确认后沿用，回炉不放宽。"""
@@ -192,6 +296,23 @@ class RunnerMixin:
         # 提示由 agent 那边发（NOTE 事件），它还会同时记进会话；
         # 这里不再自己加一条，免得屏幕上出现两行一模一样的话
         self._spawn_worker()
+
+    def _pickup_autonomous(self) -> None:
+        """开机扫一眼有没有未完成的自治任务。
+
+        只提示、不自动续跑：自治轮里可能有副作用操作，自动重放风险大，
+        必须由人点「自治任务」进来选目标、看过现场核对结果后再推进。
+        """
+        if self._busy():
+            return
+        if not (self.cfg.get("resume_auto", True)):
+            return
+        active = auto_task.list_active()
+        if not active:
+            return
+        line = f"上次有 {len(active)} 个未完成自治任务，点 🤖 自治任务选择恢复"
+        log(line)
+        self.status.setText(line)
 
     def _cut_from_user(self, text: str):
         """把这个用户回合（含之后的回复）从会话里砍掉，返回 (位置, 那轮的图)。"""

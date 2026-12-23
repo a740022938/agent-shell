@@ -103,6 +103,7 @@ class Runtime:
         self.guard = Guard(self.limits)
         self.task: dict | None = None
         self._pause = float(self.limits.get("round_pause") or 3)
+        self.resume_check: dict | None = None   # 恢复时的产物核对结果（4.1）
 
     @property
     def pause_seconds(self) -> float:
@@ -117,6 +118,29 @@ class Runtime:
         self.agent.cfg["confirm_danger"] = False
         self._save()
         self._to(taskmod.PLANNING, note="开始规划")
+        return self.task
+
+    def load(self, tid: str) -> dict:
+        """从存盘账恢复一条未完成任务（4.1 任务恢复中心）。
+
+        只装账 + 核实现场，**不自动重发目标、不自动推状态**；续跑由上层确认后
+        再起线程，避免有副作用的操作被自动重放。终态账不接。现场核对结果存
+        `self.resume_check`。
+        """
+        task = taskmod.load(tid)
+        if task["state"] in taskmod.TERMINAL:
+            raise ValueError(f"任务已是终态（{task['state']}），不恢复")
+        self.task = task
+        self.agent.session.mode = "autonomous"
+        self.agent.cfg["confirm_danger"] = False
+        self.resume_check = taskmod.verify_artifacts(task, self.work_dir)
+        self._emit(events.TASK_PHASE, {
+            "tid": task["id"], "state": task["state"],
+            "round": task["round"], "rework": task["rework"],
+            "note": (f"已恢复：{task['title']}；产物 "
+                     f"{len(self.resume_check['present'])} 在 / "
+                     f"{len(self.resume_check['missing'])} 缺"),
+        })
         return self.task
 
     def confirm_acceptance(self, acceptance: list[dict]) -> None:

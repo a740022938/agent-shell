@@ -1,0 +1,91 @@
+"""4.1 自治任务恢复入口的无头核对：开机扫描只提示不续跑；恢复交人确认。
+
+不弹真模态框：QMessageBox.question 打桩成「取消」，验证不会自行起线程。
+跑法：venv\\Scripts\\python.exe tests\\test_auto_resume_ui.py
+"""
+from __future__ import annotations
+
+import os
+import sys
+import tempfile
+from pathlib import Path
+from unittest import mock
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+from core import config, tools  # noqa: E402
+from core.autonomous import task as taskmod  # noqa: E402
+from PySide6.QtWidgets import QApplication, QMessageBox  # noqa: E402
+
+cfg = config.load()
+tools.configure(cfg)
+tools.load_all()
+
+from ui.main_window import MainWindow  # noqa: E402
+
+PASS = FAIL = 0
+
+
+def ok(name, cond, detail=""):
+    global PASS, FAIL
+    if cond:
+        PASS += 1
+        print(f"  ok   {name}")
+    else:
+        FAIL += 1
+        print(f"  FAIL {name}  {detail}")
+
+
+def main():
+    app = QApplication.instance() or QApplication([])
+
+    tmp = Path(tempfile.mkdtemp(prefix="auto-resume-ui-"))
+    saved_dir = taskmod._OVERRIDE_DIR
+    taskmod._OVERRIDE_DIR = tmp
+
+    w = MainWindow()
+    try:
+        # 空账：开机扫描不该提示有未完成任务
+        w._pickup_autonomous()
+        ok("空账不提示", "未完成" not in w.status.text(), w.status.text())
+
+        # 造一条 RUNNING 账 + 一条终态账：扫描只认未完成
+        ta = taskmod.new("中途关掉的活", "sess-missing")
+        ta["state"] = taskmod.RUNNING
+        ta["artifacts"] = [{"path": "ghost.py", "name": "ghost.py"}]
+        taskmod.save(ta)
+        td = taskmod.new("做完的活", "sess-done")
+        td["state"] = taskmod.DONE
+        taskmod.save(td)
+
+        w._pickup_autonomous()
+        ok("扫到未完成任务并提示", "未完成自治任务" in w.status.text(),
+           w.status.text())
+
+        # 恢复：弹窗打桩成「否」，只装账 + 核对，不起后台线程
+        with mock.patch("ui.window.runner.QMessageBox.question",
+                        return_value=QMessageBox.No):
+            w._resume_autonomous(ta["id"])
+        ok("取消恢复后不起自治线程",
+           w.auto_worker is None or not w.auto_worker.isRunning())
+        ok("任务账已落位面板", w.ctl.runtime_task() is not None
+           and w.ctl.runtime_task()["id"] == ta["id"])
+        ok("状态栏记挂起", "挂起" in w.status.text(), w.status.text())
+        ok("现场核对出缺失产物",
+           w.ctl.runtime.resume_check is not None
+           and len(w.ctl.runtime.resume_check["missing"]) == 1,
+           w.ctl.runtime.resume_check)
+    finally:
+        taskmod._OVERRIDE_DIR = saved_dir
+        w.close()
+
+    print(f"\n自治恢复入口测试 {PASS + FAIL}/{PASS + FAIL}，"
+          f"通过 {PASS}，失败 {FAIL}")
+    return 0 if FAIL == 0 else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

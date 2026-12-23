@@ -133,6 +133,8 @@ class MainWindow(CommonMixin, NoteMixin, ProbesMixin, TrayMixin, StatusMixin,
         # 断点续跑：开机先看一眼上次有没有跑了一半的一轮。
         # 等一会儿再查——工具得先注册齐、本地服务也得有时间起来
         QTimer.singleShot(3000, self._pickup_run)
+        # 自治任务恢复：只扫未完成任务并提示，不自动续跑（交人确认）
+        QTimer.singleShot(3000, self._pickup_autonomous)
 
         # 后台任务：定时跑流程 / 盯窗口。跑在独立线程，有结果 emit 回来插一条提示
         self.job_done.connect(self._on_job_done)

@@ -90,6 +90,12 @@ class Controller:
         self.runtime.start(goal, session_id)
         return self.runtime
 
+    def resume_autonomous(self, tid: str) -> Runtime:
+        """从存盘账恢复一条未完成任务（4.1）。只装账 + 核对，不自动推进。"""
+        self.runtime = Runtime(self.agent, emit=None)
+        self.runtime.load(tid)
+        return self.runtime
+
     def stop_autonomous(self) -> None:
         if self.runtime:
             self.runtime.stop()

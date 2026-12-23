@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import time
 import uuid
@@ -123,6 +124,43 @@ def list_meta(limit: int = 200) -> list[dict]:
         })
     out.sort(key=lambda x: x["updated"], reverse=True)
     return out[:limit]
+
+
+def list_active(limit: int = 200) -> list[dict]:
+    """未完成（ACTIVE）任务，按最近更新倒序。开机恢复扫描只认这一批。"""
+    return [m for m in list_meta(limit=limit) if m["state"] in ACTIVE]
+
+
+def verify_artifacts(task: dict, work_dir: str = None) -> dict:
+    """恢复前核对已登记产物：还在不在、是否为空。只看文件系统，不跑命令。
+
+    返回 `{present: [...], missing: [...]}`；missing 每条带 reason。核对不抛异常——
+    对账是保险，不该反过来把恢复流程弄挂。
+    """
+    base = Path(work_dir or (config.load().get("work_dir")) or Path.cwd())
+    present, missing = [], []
+    for a in task.get("artifacts") or []:
+        raw = (a.get("path") or "").strip()
+        if not raw:
+            missing.append({**a, "reason": "账上无路径"})
+            continue
+        p = Path(os.path.expandvars(raw)).expanduser()
+        if not p.is_absolute():
+            p = base / p
+        try:
+            p = p.resolve()
+        except OSError:
+            pass
+        try:
+            if not p.exists():
+                missing.append({**a, "path": str(p), "reason": "文件不存在"})
+            elif p.is_file() and p.stat().st_size == 0:
+                missing.append({**a, "path": str(p), "reason": "文件为空"})
+            else:
+                present.append({**a, "path": str(p)})
+        except OSError as e:
+            missing.append({**a, "path": str(p), "reason": f"读取失败：{e}"})
+    return {"present": present, "missing": missing}
 
 
 def delete(tid: str) -> None:

@@ -160,6 +160,42 @@ def main() -> int:
         taskmod.delete(t["id"])
         check("删除后列表空", all(m["id"] != t["id"] for m in taskmod.list_meta()))
 
+        # ── 1.1 ACTIVE 扫描 / 产物现场核对（4.1 恢复中心）──
+        print("== 1.1 恢复扫描与现场核对 ==")
+        ta = taskmod.new("未完成的活", "sa")
+        ta["state"] = taskmod.RUNNING
+        taskmod.save(ta)
+        td = taskmod.new("已做完的活", "sd")
+        td["state"] = taskmod.DONE
+        taskmod.save(td)
+        active = taskmod.list_active()
+        check("list_active 只出未完成",
+              any(m["id"] == ta["id"] for m in active)
+              and all(m["id"] != td["id"] for m in active), active)
+        taskmod.delete(ta["id"])
+        taskmod.delete(td["id"])
+
+        # 产物核对：真实存在非空 → present；不存在 / 空文件 → missing 并带原因
+        good = tmp / "good.py"
+        good.write_text("x = 1\n", encoding="utf-8")
+        blank = tmp / "blank.py"
+        blank.write_text("", encoding="utf-8")
+        sample = {"artifacts": [
+            {"path": "good.py", "name": "good.py"},
+            {"path": "ghost.py", "name": "ghost.py"},
+            {"path": "blank.py", "name": "blank.py"},
+            {"path": "", "name": "无路径"},
+        ]}
+        v = taskmod.verify_artifacts(sample, work_dir=str(tmp))
+        check("存在非空入 present",
+              any(a["path"].endswith("good.py") for a in v["present"]), v)
+        miss_paths = [m["path"] for m in v["missing"]]
+        check("不存在 / 空文件 / 无路径入 missing",
+              any("ghost.py" in p for p in miss_paths)
+              and any("blank.py" in p for p in miss_paths)
+              and any("无路径" in (m.get("reason") or "") for m in v["missing"]),
+              v["missing"])
+
         # ── 2. 护栏 ──
         print("== 2. 护栏 ==")
         g = guard.Guard({"max_seconds": 100, "max_tokens": 500, "max_rework": 5,
@@ -388,6 +424,43 @@ def main() -> int:
         before = rt2.task["state"]
         rt2.advance()
         check("终态不动", rt2.task["state"] == before, rt2.task["state"])
+
+        # 4.4 恢复存盘账（4.1）：装回状态与产物核对，不自动重发目标
+        print("== 4.4 存盘账恢复 ==")
+        rec = taskmod.new("中途关掉的活", "srec")
+        rec["state"] = taskmod.RUNNING
+        rec["round"] = 2
+        rec["artifacts"] = [{"path": "good.py", "name": "good.py"},
+                            {"path": "ghost.py", "name": "ghost.py"}]
+        taskmod.save(rec)
+
+        fake_rec = FakeAgent()
+        fake_rec.session.mode = "chat"
+        rt_rec = Runtime(fake_rec, emit=lambda e: None, limits=limits,
+                         work_dir=str(tmp))
+        loaded = rt_rec.load(rec["id"])
+        check("恢复后状态保留", loaded["state"] == taskmod.RUNNING
+              and loaded["round"] == 2, loaded["state"])
+        check("恢复后置自治会话模式", fake_rec.session.mode == "autonomous",
+              fake_rec.session.mode)
+        check("恢复不自动跑 Agent", fake_rec.run_calls == 0, fake_rec.run_calls)
+        check("恢复核对出产物",
+              len(rt_rec.resume_check["present"]) == 1
+              and len(rt_rec.resume_check["missing"]) == 1,
+              rt_rec.resume_check)
+
+        # 终态账不接
+        done_rec = taskmod.new("收尾的活", "sdone")
+        done_rec["state"] = taskmod.DONE
+        taskmod.save(done_rec)
+        raised = False
+        try:
+            Runtime(FakeAgent(), emit=None, limits=limits).load(done_rec["id"])
+        except ValueError:
+            raised = True
+        check("终态账拒绝恢复", raised)
+        taskmod.delete(rec["id"])
+        taskmod.delete(done_rec["id"])
 
     finally:
         taskmod._OVERRIDE_DIR = saved_dir
