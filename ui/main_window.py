@@ -63,7 +63,7 @@ class MainWindow(CommonMixin, NoteMixin, ProbesMixin, TrayMixin, StatusMixin,
 
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("Agent Shell")
+        self.setWindowTitle(f"{config.APP_NAME} v{config.APP_VERSION}")
         self.resize(*self._window_size())
 
         self.cfg = config.load()
