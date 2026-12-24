@@ -19,6 +19,7 @@ from types import SimpleNamespace  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
 from core import events  # noqa: E402
+from core.autonomous import task as taskmod  # noqa: E402
 from ui.main_window import MainWindow  # noqa: E402
 from ui.widgets.observer import ObserverWindow  # noqa: E402
 
@@ -40,7 +41,7 @@ def main():
     w = ObserverWindow()
 
     # 阶段事件：开第一个块，概览记轮次 / 回炉
-    w.feed({"type": events.TASK_PHASE, "state": "RUNNING",
+    w.feed({"type": events.TASK_PHASE, "state": taskmod.RUNNING,
             "round": 1, "rework": 0, "note": "开始执行"})
     ok(len(w._blocks) == 1, "阶段事件开出一个块")
     from PySide6.QtWidgets import QLabel
@@ -84,10 +85,26 @@ def main():
         {"text": "动手", "state": "todo"}]})
     ok(w._plan_box.count() == 2, "计划步骤渲染两行")
 
-    # 第二个阶段块：验收通过
-    w.feed({"type": events.TASK_PHASE, "state": "DONE",
-            "round": 2, "rework": 1, "note": "验收通过"})
-    ok(len(w._blocks) == 2, "第二个阶段再开一块")
+    # 执行轮 update_plan 记账刀推 PLAN 事件：计划树状态跟随刷新
+    w.feed({"type": events.PLAN, "steps": [
+        {"text": "摸底", "state": "done"},
+        {"text": "动手", "state": "doing"}]})
+    ok(w._plan_box.count() == 2, "PLAN 事件刷新计划树仍两行")
+    names = [self_lb.objectName() for self_lb in
+             (w._plan_box.itemAt(i).widget() for i in range(w._plan_box.count()))]
+    ok("planDone" in names and "planDoing" in names,
+       "PLAN 事件落位 done / doing 步骤样式")
+
+    # 中转 / 终态（等待确认 / 验收 / 通过）不另开碎块，过程仍归当前块
+    for st in (taskmod.AWAITING, taskmod.CHECKING, taskmod.DONE):
+        w.feed({"type": events.TASK_PHASE, "state": st,
+                "round": 1, "rework": 0, "note": "中转"})
+    ok(len(w._blocks) == 1, "中转/终态不新增碎块")
+
+    # 回炉后新一轮执行才再开一块
+    w.feed({"type": events.TASK_PHASE, "state": taskmod.RUNNING,
+            "round": 2, "rework": 1, "note": "回炉修复"})
+    ok(len(w._blocks) == 2, "新一轮执行再开一块")
 
     # 筛选：仅失败 → 只留有失败的块；仅产物 → 只留有产物的块
     # 未 show 的 offscreen 窗口里 isVisible() 恒 False，用 isHidden() 读手动显隐。
@@ -113,12 +130,12 @@ def main():
             self.agent = SimpleNamespace(session=SimpleNamespace(mode=mode))
 
     ha = _Holder("autonomous")
-    MainWindow._feed_observer(ha, {"type": events.TASK_PHASE, "state": "RUNNING",
+    MainWindow._feed_observer(ha, {"type": events.TASK_PHASE, "state": taskmod.RUNNING,
                                    "round": 1, "rework": 0, "note": "x"})
     ok(len(ha.observer._blocks) == 1, "自治会话事件喂进观察窗")
 
     hc = _Holder("chat")
-    MainWindow._feed_observer(hc, {"type": events.TASK_PHASE, "state": "RUNNING",
+    MainWindow._feed_observer(hc, {"type": events.TASK_PHASE, "state": taskmod.RUNNING,
                                    "round": 1, "rework": 0, "note": "x"})
     ok(len(hc.observer._blocks) == 0, "普通聊天会话不喂观察窗")
 

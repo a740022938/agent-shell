@@ -340,6 +340,9 @@ class ObserverWindow(QDialog):
             self._on_phase(ev)
         elif t == events.TASK_PLAN:
             self._render_plan(ev.get("steps") or [])
+        elif t == events.PLAN:
+            # 执行轮 update_plan 记账刀推进步骤状态：同步刷新左栏计划树
+            self._render_plan(ev.get("steps") or [])
         elif t == events.REASONING:
             if self._cur:
                 self._cur.append_reason(ev.get("text", ""))
@@ -383,9 +386,21 @@ class ObserverWindow(QDialog):
 
     # ---------- 内部 ----------
 
+    # 只有规划、执行两个阶段值得开独立流水块；等待确认 / 验收 / 回炉 / 终态
+    # 属中转或收尾，只刷新概览徽章，过程继续归入当前块，避免一轮拆出一串空碎块。
+    _OPEN_BLOCK = {taskmod.PLANNING, taskmod.RUNNING}
+
     def _on_phase(self, ev: dict) -> None:
         state = ev.get("state", "")
         note = ev.get("note", "")
+        # 概览指标每次相位都刷，开块与否只影响右栏流水分组
+        self._state_badge(state, note)
+        self._metrics["round"].setText(str(ev.get("round", 0)))
+        self._metrics["rework"].setText(str(ev.get("rework", 0)))
+        if state not in self._OPEN_BLOCK:
+            self._apply_filter()
+            self._stick_bottom()
+            return
         if self._cur is not None:
             self._cur.close()
         self._seq += 1
@@ -393,9 +408,6 @@ class ObserverWindow(QDialog):
         self._blocks.append(block)
         self._cur = block
         self._insert_block(block)
-        self._state_badge(state, note)
-        self._metrics["round"].setText(str(ev.get("round", 0)))
-        self._metrics["rework"].setText(str(ev.get("rework", 0)))
         self._apply_filter()
         self._stick_bottom()
 
