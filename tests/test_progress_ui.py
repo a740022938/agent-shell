@@ -133,5 +133,47 @@ ok(dl.human(1048576) == "1.0 MB", f"1MB → {dl.human(1048576)!r}")
 ok(dl.human(20971520) == "20.0 MB", f"20MB → {dl.human(20971520)!r}")
 ok(dl.human(3 * 1024 ** 3) == "3.0 GB", f"3GB → {dl.human(3 * 1024 ** 3)!r}")
 
+print("\n[8] 自治规划步骤进计划面板")
+
+class _PlanCtl:
+    def __init__(self, task=None): self._task = task
+    def runtime_task(self): return self._task
+
+class _FakePlan:
+    def __init__(self): self.got = None
+    def set_steps(self, steps, progress="", note=""):
+        self.got = (list(steps), progress, note)
+    def progress_text(self): return self.got[1] if self.got else ""
+
+class _FakeProgress:
+    def __init__(self): self.badge = ""; self.expanded = False
+    def set_badge(self, t): self.badge = t
+    def is_expanded(self): return self.expanded
+    def set_expanded(self, v): self.expanded = True
+
+def _plan_holder(task=None):
+    h = OnlyStatus()
+    h.plan = _FakePlan()
+    h.progress_panel = _FakeProgress()
+    h.ctl = _PlanCtl(task)
+    h._render_plan = lambda steps, progress="", note="": MainWindow._render_plan(
+        h, steps, progress, note)
+    return h
+
+task_plan = [{"text": "摸底", "state": "todo"}, {"text": "动手", "state": "todo"}]
+
+h = _plan_holder({"plan": task_plan})
+MainWindow._on_event(h, {"type": events.TASK_PLAN, "steps": task_plan})
+ok(h.plan.got[0] == task_plan, "事件 steps 直接填进计划面板")
+ok(h.progress_panel.expanded, "有计划摊开进度页")
+
+h2 = _plan_holder({"plan": task_plan})
+MainWindow._on_event(h2, {"type": events.TASK_PLAN})
+ok(h2.plan.got[0] == task_plan, "事件缺 steps 时从任务账兜底")
+
+h3 = _plan_holder(None)
+MainWindow._on_event(h3, {"type": events.TASK_PLAN})
+ok(h3.plan.got[0] == [], "无步骤不炸、面板落空")
+
 print(f"\n{'=' * 46}\n通过 {PASS} / 失败 {FAIL}\n{'=' * 46}")
 sys.exit(1 if FAIL else 0)

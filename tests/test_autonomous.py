@@ -17,7 +17,7 @@ sys.path.insert(0, str(ROOT))
 
 from core.tools import registry                      # noqa: E402
 from core.tools.loader import load_builtin           # noqa: E402
-from core import projects, pending                    # noqa: E402
+from core import projects, pending, events                    # noqa: E402
 from core.autonomous import critic, guard, task as taskmod  # noqa: E402
 from core.autonomous.runtime import (                # noqa: E402
     Runtime, clean_plan, _plan_tool_allow)
@@ -638,6 +638,12 @@ def main() -> int:
         rt.advance()
         check("规划结束等确认", rt.task["state"] == taskmod.AWAITING, rt.task["state"])
         check("规划轮跑了一次 Agent", fake.run_calls == 1, fake.run_calls)
+        plan_ev = next((e for e in evs if e["type"] == events.TASK_PLAN), None)
+        check("规划事件带结构化步骤", plan_ev and plan_ev["steps"] == rt.task["plan"],
+              [e["type"] for e in evs])
+        check("步骤条目带 text/state",
+              bool(plan_ev) and plan_ev["steps"][0].get("state") == "todo",
+              plan_ev["steps"] if plan_ev else None)
         # 规划轮标志位必须在收尾复位：残留到执行轮会让执行轮跳过产物自检（假账漏网）。
         check("规划轮标志位收尾复位", fake._plan_turn is False, fake._plan_turn)
 

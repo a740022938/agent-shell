@@ -180,6 +180,7 @@ class RunnerMixin:
             # 取消：留账在面板，不起线程；下次点自治任务还能再进来。
             self.auto_panel_box.show()
             self.auto_panel.update_task(task)
+            self._sync_plan_from_task(task)
             self._refresh_sidebar()
             self._refresh_status()
             self.status.setText("自治任务已挂起 · 未推进")
@@ -190,6 +191,7 @@ class RunnerMixin:
         self.auto_panel_box.show()
         self.auto_panel_box.set_expanded(True)
         self.auto_panel.update_task(task)
+        self._sync_plan_from_task(task)
         self._refresh_sidebar()
         self._refresh_status()
         self.status.setText("自治任务已恢复 · 接着推进")

@@ -29,7 +29,7 @@ GRANT = "grant"               # 目录授权待确认：{"call_id", "path", "act
 
 # ── 自治长程任务（Autonomous Long-horizon）──
 TASK_PHASE = "task_phase"    # 状态流转：{"tid", "state", "round", "rework", "note"}
-TASK_PLAN = "task_plan"      # 规划阶段模型给的计划与验收建议：{"tid", "plan", "acceptance"}
+TASK_PLAN = "task_plan"      # 规划阶段模型给的计划与验收建议：{"tid", "plan", "steps":[{text,state}], "acceptance"}
 ACCEPTANCE = "acceptance"    # 验收结果：{"tid", "ok", "bad", "evidence", "index"}
 GUARD = "guard"              # 护栏触发 / 剩余：{"tid", "kind", "remaining", "note"}
 TASK_DONE = "task_done"      # 终态：{"tid", "state", "summary", "artifacts"}

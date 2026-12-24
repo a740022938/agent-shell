@@ -59,12 +59,18 @@ class EventsMixin:
             return
 
         if t == events.PLAN:
-            self.plan.set_steps(ev.get("steps") or [], ev.get("progress", ""),
-                                ev.get("note", ""))
-            self.progress_panel.set_badge(self.plan.progress_text())
-            if not self.progress_panel.is_expanded():
-                self.progress_panel.set_expanded(True)     # 有计划就摊开，别让用户去点
+            self._render_plan(ev.get("steps") or [], ev.get("progress", ""),
+                              ev.get("note", ""))
             self.status.setText("计划已更新")
+            return
+
+        if t == events.TASK_PLAN:
+            # 自治规划步骤：事件带结构化 steps；兜底从任务账取，恢复重发不漏。
+            task = self.ctl.runtime_task() if getattr(self, "ctl", None) else None
+            steps = ev.get("steps")
+            if steps is None and task:
+                steps = task.get("plan") or []
+            self._render_plan(steps or [], note="规划步骤")
             return
 
         if t == events.STATUS:
@@ -136,6 +142,21 @@ class EventsMixin:
             self._refresh_sidebar()
             self.status.setText("出错了")
             self._show_step("出错了 · 详情在对话里")
+
+    def _render_plan(self, steps: list, progress: str = "", note: str = "") -> None:
+        """计划面板共用落盘：填步骤、刷新角标；有计划就摊开进度页。"""
+        self.plan.set_steps(steps, progress, note)
+        self.progress_panel.set_badge(self.plan.progress_text())
+        if not self.progress_panel.is_expanded():
+            self.progress_panel.set_expanded(True)
+
+    def _sync_plan_from_task(self, task: dict) -> None:
+        """从自治任务账回填计划面板（恢复旧任务时规划轮不会重发 TASK_PLAN）。"""
+        if not task:
+            return
+        steps = task.get("plan") or []
+        if steps:
+            self._render_plan(steps, note="规划步骤")
 
     def _ask_approval(self, ev: dict) -> None:
         """危险操作的人工闸门：模态弹窗，工作线程在那边等结果。"""

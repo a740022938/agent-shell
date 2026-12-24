@@ -253,7 +253,9 @@ class Runtime:
         self.guard.note_progress(self.task)
         self._save()
         self._to(taskmod.AWAITING, note="等待确认验收标准")
-        self._emit(events.TASK_PLAN, {"plan": plan, "acceptance": self.task["acceptance"]})
+        self._emit(events.TASK_PLAN, {
+            "plan": plan, "steps": self.task["plan"],
+            "acceptance": self.task["acceptance"]})
 
     def _running(self) -> None:
         # 护栏先拦一轮：超时 / 预算 / 回炉 / 死循环 / 空回。
