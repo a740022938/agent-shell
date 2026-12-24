@@ -105,10 +105,15 @@ def main():
         with mock.patch("ui.window.runner.QMessageBox.question",
                         return_value=QMessageBox.No):
             w._resume_autonomous(ta["id"])
+        w._render_plan([{"text": "第一步：核对目录", "state": "doing"}],
+                        "1/1", "规划步骤")
         w._on_panel_delete_auto()
         ok("面板删除后账文件消失", not (tmp / f"{ta['id']}.json").exists())
         ok("面板删除后门面 runtime 清空", w.ctl.runtime_task() is None)
         ok("删除后面板按钮禁用", not w.auto_panel._del_btn.isEnabled())
+        ok("删除后计划步骤清空", w.plan.progress_text() == ""
+           and len(w.plan._rows) == 0)
+        ok("删除后进度徽标清空", w.progress_panel.badge.text() == "")
 
         # 终态交付摘要：面板只在终态显示 report 一行短摘，非终态清空。
         panel = AutonomousPanel()

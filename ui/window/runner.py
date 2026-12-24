@@ -65,6 +65,9 @@ class RunnerMixin:
         """删除一条自治任务账并刷新面板 / 侧边栏 / 状态栏。"""
         self.ctl.delete_autonomous(tid)
         self.auto_panel.update_task(self.ctl.runtime_task())
+        # 账已不存在：计划步骤与进度徽标不能接着挂着上一条旧任务的残留。
+        self.plan.clear()
+        self.progress_panel.set_badge("")
         self._save_session()
         self._refresh_sidebar()
         self._refresh_status()
