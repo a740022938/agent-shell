@@ -180,6 +180,17 @@ with mock.patch("urllib.request.urlopen", _slow_then_fail):
 chk("按钮还原成「测试连接」", sd2.test_btn.text() == _real, sd2.test_btn.text())
 chk("按钮也重新可点", sd2.test_btn.isEnabled() is True)
 
+print("— 底栏角标样式 —")
+from ui import theme
+_q = theme.qss()
+_c = theme.colors()
+chk("进度角标有专属规则", "#planBadge" in _q)
+chk("手机角标有专属规则", "#phoneBadge" in _q)
+# 手机角标必须走灰底 ghost_bg；漏写专属规则就会掉进全局默认蓝底主按钮，在底栏很扎眼
+_phone_block = _q.split("#phoneBadge", 1)[1].split("}", 1)[0]
+chk("手机角标用灰底", f"background:{_c['ghost_bg']}" in _phone_block, _phone_block[:60])
+chk("手机角标不沾蓝主按钮底", f"background:{_c['accent']}" not in _phone_block, _phone_block[:60])
+
 print()
 print(f"插头页测试 {ok}/{ok + fail}" + ("" if not fail else f"，失败：{fails}"))
 sys.exit(0 if not fail else 1)

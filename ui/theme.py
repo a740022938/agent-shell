@@ -279,6 +279,11 @@ QPushButton#planBadge {{ background:{c['ghost_bg']}; border:1px solid {c['border
                          border-radius:5px; color:{c['muted']}; font-size:11px;
                          padding:0 8px; }}
 QPushButton#planBadge:hover {{ color:{c['accent']}; border-color:{c['accent']}; }}
+/* 手机接入角标：和进度角标同属底栏信息行，同款灰底小角标，不抢主按钮的蓝 */
+QPushButton#phoneBadge {{ background:{c['ghost_bg']}; border:1px solid {c['border']};
+                          border-radius:5px; color:{c['muted']}; font-size:11px;
+                          padding:0 8px; }}
+QPushButton#phoneBadge:hover {{ color:{c['accent']}; border-color:{c['accent']}; }}
 /* 进度页顶上那行「上次看的」：低调，但点得动——它是一条门，不是一句话 */
 QPushButton#lastSeen {{ background:transparent; border:none; color:{c['muted']};
                         font-size:11px; text-align:left; padding:2px 2px 0 4px; }}
