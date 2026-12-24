@@ -131,9 +131,13 @@ a.add_user("建个 note-e2e.txt")
 a.run()
 
 notes = [m for m in a.session.messages if m.get("role") == "note"]
-chk("跑完会话里多了一条 note", len(notes) == 1, a.session.messages)
-chk("note 说自检通过", notes and "自检通过" in notes[0]["content"], notes)
-chk("note 落在回答后面",
+selfcheck = [n for n in notes if "自检通过" in n["content"]]
+cand = [n for n in notes if "可沉淀候选" in n["content"]]
+chk("跑完会话里留了自检 note", len(selfcheck) == 1, notes)
+chk("自检 note 说自检通过", selfcheck and "自检通过" in selfcheck[0]["content"], notes)
+chk("收口另留了一条沉淀候选 note", len(cand) == 1, notes)
+chk("候选带上了本轮产物", cand and "note-e2e.txt" in cand[0]["content"], cand)
+chk("候选 note 落在回答后面",
     a.session.messages[-1].get("role") == "note",
     [m.get("role") for m in a.session.messages])
 chk("界面收到了 note 事件",
@@ -142,6 +146,9 @@ chk("界面收到了 note 事件",
 chk("结束原因里也带证据",
     any(e["type"] == events.DONE and "自检" in (e.get("reason") or "") for e in got),
     [e.get("reason") for e in got if e["type"] == events.DONE])
+chk("DONE 事件带出沉淀候选",
+    any(e["type"] == events.DONE and e.get("memory_candidates") for e in got),
+    [e.get("memory_candidates") for e in got if e["type"] == events.DONE])
 
 # 再发一轮：这一轮的请求里绝不能出现 role=note
 a.add_user("再说一句")

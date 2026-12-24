@@ -1793,6 +1793,23 @@ class Agent:
         except Exception as e:            # noqa: BLE001 落盘失败不该盖住真正的原因
             log(f"收尾落盘失败：{e}")
 
+    def _memory_candidates(self) -> list[str]:
+        """本轮收口时规则化出「可沉淀候选」，仅供留痕与提示，不自动写 L3。
+
+        壳侧只把本轮结论要点和落盘产物摆出来；落不落长期记忆仍由模型按
+        remember 规矩判断——临时输出、随口一说的过程不进记忆。防脏优先于兜底。
+        """
+        out: list[str] = []
+        said = (getattr(self, "_said", "") or "").strip()
+        if said:
+            head = said.split("。", 1)[0].strip() or said
+            out.append(head[:memory.MAX_ITEM_CHARS])
+        arts = [a for a in (getattr(self, "_artifacts", None) or [])
+                if isinstance(a, dict) and a.get("path")]
+        for a in arts[:5]:
+            out.append(f"产物：{a['path']}")
+        return out
+
     def _finish(self, reason: str) -> None:
         """收工。走到这儿说明这一轮有了结论（答完、停了、到上限），断点账要销掉——
         留着它，下次开机会拿旧账去套新问题。"""
@@ -1804,10 +1821,18 @@ class Agent:
                 journal.clear(self.session.id)
         except Exception:
             pass
+        cands = self._memory_candidates()
+        if cands:
+            try:
+                self.session.add_note(
+                    "本轮可沉淀候选：" + "；".join(cands) +
+                    "（值得长期留的用 remember；临时输出、过程不必记）")
+            except Exception:  # noqa: BLE001 留痕失败不挡收工
+                pass
         # 产物卡在 DONE 之前一次发完：模型已经把话说完了，读者正好接着看东西
         for ev in self.__dict__.pop("_out_cards", []) or []:
             self.emit(ev)
-        self.emit({"type": events.DONE, "reason": reason})
+        self.emit({"type": events.DONE, "reason": reason, "memory_candidates": cands})
 
     def _abort(self, reason: str) -> None:
         """出错收尾：照样发 DONE 解锁前端，但不落 assistant、不销断点账。

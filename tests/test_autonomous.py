@@ -17,6 +17,7 @@ sys.path.insert(0, str(ROOT))
 
 from core.tools import registry                      # noqa: E402
 from core.tools.loader import load_builtin           # noqa: E402
+from core import projects                             # noqa: E402
 from core.autonomous import critic, guard, task as taskmod  # noqa: E402
 from core.autonomous.runtime import (                # noqa: E402
     Runtime, clean_plan, _plan_tool_allow)
@@ -62,7 +63,9 @@ def main() -> int:
     tmp = Path(tempfile.mkdtemp(prefix="auto-test-"))
     saved_dir = taskmod._OVERRIDE_DIR
     saved_work = registry.WORK_DIR
+    saved_proj = projects.PATH
     taskmod._OVERRIDE_DIR = tmp
+    projects.PATH = tmp / "projects.md"
 
     try:
         # ── 0. 计划行过滤 ──
@@ -650,6 +653,12 @@ def main() -> int:
         check("抛了 done 事件", any(e["type"] == "task_done" for e in evs),
               [e["type"] for e in evs])
 
+        card = projects.match_for(rt.work_dir)
+        check("验收通过回写项目卡最近改动",
+              card and "做完了" in card["fields"].get("last_change", ""), card)
+        check("项目卡记产物项数",
+              card and "产物 1 项" in card["fields"].get("last_change", ""), card)
+
         # 4.1b 产物跨轮不被清空：Agent.run() 每轮会清空自身缓冲，执行轮只读
         # 无新产物时，上一轮已落盘的产物不能被覆盖成空。
         evs1b = []
@@ -1015,6 +1024,7 @@ def main() -> int:
     finally:
         taskmod._OVERRIDE_DIR = saved_dir
         registry.WORK_DIR = saved_work
+        projects.PATH = saved_proj
         for f in tmp.rglob("*"):
             if f.is_file():
                 f.unlink()

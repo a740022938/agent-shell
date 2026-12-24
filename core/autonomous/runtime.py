@@ -17,7 +17,7 @@ import shutil
 import time
 from pathlib import Path
 
-from .. import config, events
+from .. import config, events, projects
 from ..tools import registry as treg
 from . import critic, guard, task as taskmod
 from .guard import Guard
@@ -312,6 +312,7 @@ class Runtime:
             self.task["result"]["ok"] = True
             self.task["result"]["summary"] = (self.agent._said or "").strip()
             self._save()
+            self._sync_project_card()
             self._to(taskmod.DONE, note="验收通过")
             self._done_event()
             return
@@ -482,6 +483,28 @@ class Runtime:
             "round": self.task["round"], "rework": self.task["rework"],
             "note": note,
         })
+
+    def _sync_project_card(self) -> None:
+        """验收通过后按当前工作目录刷新项目卡「最近改动」。
+
+        只更新命中卡的 last_change；没卡就建一张只带路径 + 最近改动的卡。
+        项目卡记项目本身的固定信息，这里只回写最近改动一句；值得长期留的
+        决策 / 坑仍由模型在任务里 remember 进 L3，壳侧不自动往长期记忆塞。
+        异常不挡自治收尾。
+        """
+        task = self.task
+        if not task or not task.get("result", {}).get("ok"):
+            return
+        summary = (task["result"].get("summary") or "").strip() or task.get("title") or ""
+        arts = [a for a in (task.get("artifacts") or [])
+                if isinstance(a, dict) and a.get("path")]
+        change = summary[:projects.MAX_VALUE_CHARS]
+        if arts:
+            change = f"{change}（产物 {len(arts)} 项）"
+        try:
+            projects.save(path=self.work_dir, last_change=change)
+        except Exception:  # noqa: BLE001 卡片锦上添花，写失败不挡收尾
+            pass
 
     def _done_event(self) -> None:
         self._cleanup_tmp()
