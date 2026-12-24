@@ -126,8 +126,14 @@ def list_tools(group: str = "", keyword: str = "") -> str:
         head += "（筛选后）"
     body = [head]
 
+    # 分组概览：内核按真实注册表把每组数量列全，模型汇报时照这一行分组，
+    # 别自己把尾部小组并进「其余」，否则 disk / demo 这类小组容易被漏掉。
+    grouped = sorted(order, key=lambda x: (x.startswith("mcp:"), x))
+    brief = "、".join(f"{_gname(g)} {len(order[g])}" for g in grouped)
+    body.append(f"分组：{brief}")
+
     blocked = 0
-    for g in sorted(order, key=lambda x: (x.startswith("mcp:"), x)):
+    for g in grouped:
         items = sorted(order[g])
         g_ok = sum(1 for n in items if _state(registry.REGISTRY[n]) == (True, ""))
         body.append("")
