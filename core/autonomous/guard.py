@@ -1,11 +1,13 @@
-"""跨轮护栏：自治任务跑久了最容易烧穿的五件事，这里统一拦。
+"""跨轮护栏：自治任务跑久了最容易烧穿的几件事，这里统一拦。
 
 护判决不靠模型自觉——每轮结束由 runtime 把状态账喂进来，Guard 按硬数值判：
   timeout  总时长超了
   budget   累计 token 超了（0 = 不判预算，由上层按上下文自动给值）
+  steps    跨轮累计工具步数超全局上限（0 = 不判总步数）
   rework   回炉次数超了
   stuck    同一动作 + 同一报错连续 N 次，判死循环
   empty    连续几轮空回（没正文也没工具调用）
+  stall    连续几轮没有落新产物（有正文 / 有动作但原地打转，0 = 不判）
 
 触顶一律停并交代卡点，不硬烧、不静默换路子。
 """
@@ -15,17 +17,21 @@ import time
 
 TIMEOUT = "timeout"
 BUDGET = "budget"
+STEPS = "steps"
 REWORK = "rework"
 STUCK = "stuck"
 EMPTY = "empty"
+STALL = "stall"
 
 # 与 config.autonomous 对齐的起步值；上层可注入自己的 limits 覆盖。
 DEFAULTS = {
     "max_seconds": 7200,
     "max_tokens": 0,
+    "max_total_steps": 0,
     "max_rework": 5,
     "max_stuck": 3,
     "max_empty": 2,
+    "max_stall": 3,
 }
 
 
@@ -47,6 +53,22 @@ class Guard:
     def record_usage(self, task: dict, total: int) -> None:
         g = task.setdefault("guard", {})
         g["usage_total"] = int(g.get("usage_total", 0)) + int(total or 0)
+
+    def record_steps(self, task: dict, steps: int) -> None:
+        """跨轮累计工具步数。与单轮步长（agent.cfg.max_steps）不同口径：
+        这是整个任务从头到尾的总步数，供全局步数上限判决。"""
+        g = task.setdefault("guard", {})
+        g["steps_total"] = int(g.get("steps_total", 0)) + int(steps or 0)
+
+    def note_stall(self, task: dict, has_progress: bool) -> None:
+        """记本轮是否有新进展。
+
+        有新产物（或仍有正文交代）→ 连续无进展计数清零；
+        既无新产物也无正文 → 连续无进展累加，供 stall 判决。与 empty 的区别：
+        empty 是真空回（无正文也无工具调用），stall 是有动作 / 有正文但没落新文件。
+        """
+        g = task.setdefault("guard", {})
+        g["stall_rounds"] = 0 if has_progress else int(g.get("stall_rounds", 0)) + 1
 
     def note_action(self, task: dict, key: str) -> None:
         """记一个动作指纹。key 是「命令 / 工具 + 关键报错」的归一化串。
@@ -90,6 +112,10 @@ class Guard:
         if max_tokens and int(g.get("usage_total", 0)) > max_tokens:
             return False, f"累计用量 {g['usage_total']} 超预算 {max_tokens}", BUDGET
 
+        max_total_steps = self._int(lim.get("max_total_steps"), DEFAULTS["max_total_steps"])
+        if max_total_steps and int(g.get("steps_total", 0)) >= max_total_steps:
+            return False, f"累计工具步数 {g['steps_total']} 超全局上限 {max_total_steps}", STEPS
+
         if int(task.get("rework", 0)) >= self._int(lim.get("max_rework"), DEFAULTS["max_rework"]):
             return False, f"已回炉 {task['rework']} 次，触顶", REWORK
 
@@ -98,5 +124,9 @@ class Guard:
 
         if int(g.get("empty_rounds", 0)) >= self._int(lim.get("max_empty"), DEFAULTS["max_empty"]):
             return False, "连续多轮无正文也无工具调用，卡死", EMPTY
+
+        max_stall = self._int(lim.get("max_stall"), DEFAULTS["max_stall"])
+        if max_stall and int(g.get("stall_rounds", 0)) >= max_stall:
+            return False, "连续多轮没落新产物，原地打转", STALL
 
         return True, "", ""

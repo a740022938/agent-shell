@@ -201,6 +201,25 @@ def main():
     ok(w._step_ok == 0 and w._step_fail == 0 and w._token_total == 0,
        "清空后步数 / Token 计数归零")
 
+    # 换会话复位：上一条的流水 / 计划 / 概览 / 徽章标题一并清掉，不串场
+    w.feed({"type": events.TASK_PHASE, "state": taskmod.RUNNING,
+            "round": 3, "rework": 2, "note": "旧任务在跑"})
+    w.feed({"type": events.TOOL_CALL, "name": "read_file",
+            "args": {"path": "x.py"}, "call_id": "r1"})
+    w.feed({"type": events.TOOL_RESULT, "call_id": "r1", "ok": True,
+            "elapsed": 0.5, "output": "ok"})
+    w.set_title("旧任务标题")
+    w.set_plan([{"text": "旧步骤", "state": "doing"}])
+    w.reset_session()
+    ok(len(w._blocks) == 0, "换会话复位后流水块清空")
+    ok(w._step_ok == 0 and w._step_fail == 0 and w._token_total == 0,
+       "换会话复位后步数 / Token 计数归零")
+    ok(w._plan_box.count() == 0, "换会话复位后计划树清空")
+    ok(w.state_badge.text() == "" and w.task_title.text() == "",
+       "换会话复位后徽章 / 标题清空")
+    ok(w._metrics["round"].text() == "—" and w._metrics["rework"].text() == "—",
+       "换会话复位后概览轮次 / 回炉归位")
+
     # 转发口径：只喂自治会话，普通聊天会话不喂
     class _Holder:
         def __init__(self, mode):

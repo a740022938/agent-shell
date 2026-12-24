@@ -628,6 +628,22 @@ class ObserverWindow(QDialog):
         self._token_total = 0
         self._refresh_overview()
 
+    def reset_session(self) -> None:
+        """换一条自治任务 / 新会话：清掉上一条的流水、计数、概览与计划树。
+
+        区别于手动「清空」按钮：那条只拆流水块、保留计划；这里是换场，
+        旧任务的计划树、徽章、标题、概览数字一并归位，避免两条任务串在一个窗里。
+        """
+        self.clear_view()
+        self._render_plan([])
+        self._model = ""
+        self._t0 = time.monotonic()
+        self.state_badge.setText("")
+        self.task_title.setText("")
+        self._metrics["round"].setText("—")
+        self._metrics["rework"].setText("—")
+        self._refresh_overview()
+
     def closeEvent(self, event) -> None:
         # X 只隐藏：观察窗是常驻浮窗，下次打开接着看，不重建流水。
         event.ignore()

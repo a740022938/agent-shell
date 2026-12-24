@@ -162,9 +162,11 @@ DEFAULTS = {
     "autonomous": {
         "max_seconds": 7200,      # 总时长 2 小时
         "max_rework": 5,          # 最大回炉次数
-        "max_steps": 20,          # 单轮步长
+        "max_steps": 20,          # 单轮步长（一轮内工具调用上限）
+        "max_total_steps": 0,     # 跨轮累计工具步数全局上限，0=不判总步数
         "max_stuck": 3,           # 同一动作+同一报错连续几次判死循环
         "max_empty": 2,           # 连续几轮空回判卡死
+        "max_stall": 3,           # 连续几轮没落新产物判原地打转，0=不判
         "max_tokens": 0,          # 总 token 预算，0=按上下文自动
         "round_pause": 3,         # 轮间停顿秒数（自治降速，不挤前台）
     },

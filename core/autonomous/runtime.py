@@ -227,8 +227,11 @@ class Runtime:
     def stop(self) -> None:
         if self.task and self.task["state"] not in taskmod.TERMINAL:
             self.agent.stop()
-            self._cleanup_tmp()
             self._to(taskmod.STOPPED, note="用户手动停止")
+            # 终态收口与 DONE / BLOCKED / FAILED 同口径：清副产物并发 TASK_DONE，
+            # 观察窗才翻「已停止」收口态、前端收到结束信号；原先只靠 worker
+            # finally 兜底，观察窗终态翻态缺这一刀。
+            self._done_event()
 
     def advance(self) -> dict | None:
         """推进一步。终态不再动；返回任务账（无任务返回 None）。"""
@@ -273,6 +276,7 @@ class Runtime:
         self._collect_artifacts()
         self._collect_usage()
         self.guard.note_progress(self.task)
+        self.guard.note_stall(self.task, bool(plan))
         self._save()
         self._to(taskmod.AWAITING, note="等待确认验收标准")
         self._emit(events.TASK_PLAN, {
@@ -308,8 +312,15 @@ class Runtime:
         self.agent.run()
 
         said = (self.agent._said or "").strip()
+        # 收集前先记已有产物路径，收集后差集判断本轮是否落了新文件——
+        # 累计产物集历史上有过产物，不能再用来判断本轮有无进展。
+        before_paths = {a.get("path") for a in self.task["artifacts"] if isinstance(a, dict)}
         self._collect_artifacts()
+        after_paths = {a.get("path") for a in self.task["artifacts"] if isinstance(a, dict)}
+        new_art = bool(after_paths - before_paths)
         self._collect_usage()
+        # 跨轮累计工具步数（全局上限用），与单轮步长 cfg.max_steps 不同口径。
+        self.guard.record_steps(self.task, len(getattr(self.agent, "_trace", []) or []))
 
         # 执行轮 update_plan 的最新步骤状态回写任务账：恢复旧任务时计划栏能
         # 看到真实完成 / 在做，而不是规划期全 todo；本轮没记账刀就沿用规划期计划。
@@ -326,6 +337,9 @@ class Runtime:
             self.guard.note_empty(self.task)
         else:
             self.guard.note_progress(self.task)
+        # 连续无新产物计数：本轮落了新产物，或仍有正文交代，算有进展清零；
+        # 否则连续累加，供 stall 护栏（有动作 / 有正文但原地打转）。
+        self.guard.note_stall(self.task, bool(said) or new_art)
 
         self._save()
         self._to(taskmod.CHECKING, note=f"第 {self.task['round']} 轮跑完，验收")

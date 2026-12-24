@@ -265,7 +265,8 @@ def main() -> int:
         # ── 2. 护栏 ──
         print("== 2. 护栏 ==")
         g = guard.Guard({"max_seconds": 100, "max_tokens": 500, "max_rework": 5,
-                         "max_stuck": 3, "max_empty": 2})
+                         "max_stuck": 3, "max_empty": 2,
+                         "max_total_steps": 5, "max_stall": 3})
 
         t2 = taskmod.new("护栏任务")
         now = time.time()
@@ -307,6 +308,32 @@ def main() -> int:
         g.record_usage(t2, 120)
         check("用量累进", t2["guard"]["usage_total"] == 120, t2["guard"])
 
+        # 跨轮全局步数护栏：步数累进，触顶判 STEPS。
+        t3 = taskmod.new("步数护栏")
+        g.record_steps(t3, 3)
+        g.record_steps(t3, 2)
+        check("步数累进", t3["guard"]["steps_total"] == 5, t3["guard"])
+        ok, _, kind = g.check(t3, now=now)
+        check("全局步数触顶拦得住", not ok and kind == guard.STEPS, kind)
+
+        # 连续无新产物护栏：有进展清零，连续无进展累加判 STALL（步数不触顶）。
+        t4 = taskmod.new("打转护栏")
+        g.note_stall(t4, True)
+        check("有进展 stall 清零", t4["guard"]["stall_rounds"] == 0, t4["guard"])
+        g.note_stall(t4, False)
+        g.note_stall(t4, False)
+        g.note_stall(t4, False)
+        ok, _, kind = g.check(t4, now=now)
+        check("连续无新产物拦得住", not ok and kind == guard.STALL, kind)
+
+        # 阈值 0 = 不判：步数 / stall 不触顶，护栏放行。
+        g_off = guard.Guard({"max_total_steps": 0, "max_stall": 0})
+        t5 = taskmod.new("护栏关闭")
+        t5["guard"]["steps_total"] = 999
+        t5["guard"]["stall_rounds"] = 99
+        ok, _, kind = g_off.check(t5, now=now)
+        check("阈值 0 不判步数 / stall", ok, (ok, kind, t5["guard"]))
+
         # 护栏脏阈值：非数字 / 负值回落默认或收口 ≥0，不抛穿、不误触顶
         dirty_g = guard.Guard({"max_seconds": "半分钟", "max_tokens": "",
                                "max_rework": -3, "max_stuck": None,
@@ -319,7 +346,7 @@ def main() -> int:
         # 脏阈值收口后不抛穿；保守配置（max_rework=0）零容忍可触顶，kind 须是合法类别
         check("脏阈值不抛穿、判决类别合法",
               kind in ("", guard.REWORK, guard.STUCK, guard.EMPTY,
-                       guard.TIMEOUT, guard.BUDGET),
+                       guard.TIMEOUT, guard.BUDGET, guard.STEPS, guard.STALL),
               (ok, kind, dt["guard"]))
         check("负阈值收口 0（不回落默认）",
               dirty_g._int(dirty_g.limits["max_rework"], 5) == 0,
@@ -1115,12 +1142,23 @@ def main() -> int:
         rep3["state"] = taskmod.RUNNING
         taskmod.save(rep3)
         fake_rep3 = FakeAgent()
-        rt_rep3 = Runtime(fake_rep3, emit=lambda e: None, limits=limits, work_dir=str(tmp))
+        evs_rep3 = []
+        rt_rep3 = Runtime(fake_rep3, emit=lambda e: evs_rep3.append(e),
+                           limits=limits, work_dir=str(tmp))
         rt_rep3.load(rep3["id"])
         rt_rep3.stop()                                 # stopped 终态
         rep3_text = rt_rep3.task["result"].get("report", "")
         check("无产物终态摘要无产物段", "交付产物" not in rep3_text, rep3_text)
         check("无证据终态摘要无判据段", "验收判据" not in rep3_text, rep3_text)
+        # 停止路径与其他终态同口径：发 TASK_DONE 终态事件（观察窗翻收口态、
+        # 前端收结束信号），不再只靠 worker finally 兜底。
+        check("停止路径发终态 TASK_DONE",
+              any(e["type"] == events.TASK_DONE and e["state"] == taskmod.STOPPED
+                  for e in evs_rep3), [e.get("type") for e in evs_rep3])
+        rt_rep3.stop()                                 # 已终态重复停不重发
+        check("终态重复停止不重复发事件",
+              sum(e["type"] == events.TASK_DONE for e in evs_rep3) == 1,
+              [e.get("type") for e in evs_rep3])
 
         taskmod.delete(rep["id"])
         taskmod.delete(rep2["id"])

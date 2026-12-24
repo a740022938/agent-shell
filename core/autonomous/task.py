@@ -72,7 +72,9 @@ def new(goal: str, session_id: str = "") -> dict:
         "guard": {
             "started": now,
             "usage_total": 0,
+            "steps_total": 0,
             "empty_rounds": 0,
+            "stall_rounds": 0,
             "stuck_key": "",
             "stuck_count": 0,
         },
@@ -106,7 +108,8 @@ def _normalize(d: dict) -> dict:
 
     raw_guard = d.get("guard")
     empty_guard = {"started": time.time(), "usage_total": 0,
-                   "empty_rounds": 0, "stuck_key": "", "stuck_count": 0}
+                   "steps_total": 0, "empty_rounds": 0, "stall_rounds": 0,
+                   "stuck_key": "", "stuck_count": 0}
     g["guard"] = {**empty_guard, **(raw_guard if isinstance(raw_guard, dict) else {})}
 
     raw_result = d.get("result")

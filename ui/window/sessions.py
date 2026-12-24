@@ -22,6 +22,11 @@ class SessionMixin:
         self._reset_preview()
         self._reset_input_drafts()
         self._ctx = {}
+        # 观察窗是常驻浮窗、实例复用：换场时把上一条自治任务的流水 / 概览 /
+        # 计划树一并复位，避免两条任务串在同一个窗里（清画面不清任务账）。
+        obs = getattr(self, "observer", None)
+        if obs is not None:
+            obs.reset_session()
 
     def _reset_input_drafts(self) -> None:
         """换场时清掉还没发出去的东西：输入草稿、待发附件、控制条提示。
