@@ -149,6 +149,9 @@ def main() -> int:
     sh.cfg = {"ui": {"thinking": "auto"}}
     ok(Agent.thinking_on(sh) is None,
        "自动 → None：这个字段整个不提，交服务端自己判断，不是硬塞 True")
+    sh.cfg = {"ui": {"thinking": None}}
+    ok(Agent.thinking_on(sh) is None,
+       "旧账落 None 同样按自动，不误判成关")
     sh.cfg = {}
     ok(Agent.thinking_on(sh) is False, "没设过就是关，沿用老行为")
 

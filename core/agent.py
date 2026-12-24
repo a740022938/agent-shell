@@ -1085,8 +1085,11 @@ class Agent:
           「自动」不等于「开」：认这个问题的服务（Qwen 官方）自有判断，
           我们硬塞一个 enabled 反而是替它做主。
         """
-        v = (self.cfg.get("ui") or {}).get("thinking")
-        if v == "auto":
+        ui = self.cfg.get("ui") or {}
+        if "thinking" not in ui:
+            return False        # 没设过，沿用老行为：关
+        v = ui["thinking"]
+        if v in ("auto", None):
             return None
         return bool(v)
 

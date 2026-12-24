@@ -210,7 +210,7 @@ class RemoteAgent:
             "api_key": act["api_key"],
             "temperature": act["temperature"],
             "request_timeout": act["request_timeout"],
-            "thinking": (self.cfg.get("ui") or {}).get("thinking", True),
+            "thinking": (self.cfg.get("ui") or {}).get("thinking", False),
             "providers": self.providers(),
             "busy": self._busy,
         }
@@ -255,7 +255,7 @@ class RemoteAgent:
 
         self.cfg["provider"] = name
         tv = draft.get("thinking")
-        thinking = True if tv == "on" else (False if tv == "off" else None)
+        thinking = True if tv == "on" else (False if tv == "off" else "auto")
         self.cfg.setdefault("ui", {})["thinking"] = thinking
 
         act = config.active(self.cfg)
@@ -290,7 +290,7 @@ class RemoteAgent:
         config.save(self.cfg)
 
     def set_thinking(self, value) -> None:
-        # True 开 / False 关 / None 自动（不下发 thinking 参数）
+        # True 开 / False 关 / "auto" 自动（不下发 thinking 参数）
         self.cfg.setdefault("ui", {})["thinking"] = value
         config.save(self.cfg)
 

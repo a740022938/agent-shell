@@ -459,7 +459,7 @@ class _Handler(BaseHTTPRequestHandler):
 
         if path == "/api/thinking":
             v = body.get("value")
-            val = True if v == "on" else (False if v == "off" else None)
+            val = True if v == "on" else (False if v == "off" else "auto")
             remote.set_thinking(val)
             self._json({"ok": True, "settings": remote.current()})
             return

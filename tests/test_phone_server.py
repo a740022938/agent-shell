@@ -205,7 +205,7 @@ def main():
     st, j = _post_body("/api/thinking", {"value": "off"})
     check("思考关 200", st == 200 and cfg.get("ui", {}).get("thinking") is False, str((st, j)))
     st, j = _post_body("/api/thinking", {"value": "auto"})
-    check("思考自动回写 None", st == 200 and cfg.get("ui", {}).get("thinking") is None, str((st, j)))
+    check("思考自动回写 auto", st == 200 and cfg.get("ui", {}).get("thinking") == "auto", str((st, j)))
     st, j = _post_body("/api/thinking", {"value": "on"})
     check("思考开 200", st == 200 and cfg.get("ui", {}).get("thinking") is True, str((st, j)))
 

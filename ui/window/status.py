@@ -24,8 +24,15 @@ class StatusMixin:
         # 以前这里只看了能力位，本地档下拉直接是灰的，点都点不动。
         supported = (self._is_local(self._active())
                      or bool(self._active().get("thinking"))) and not hard_off
-        v = (self.cfg.get("ui") or {}).get("thinking")
-        key = "auto" if v == "auto" else ("on" if v else "off")
+        ui = self.cfg.get("ui") or {}
+        if "thinking" not in ui:
+            key = "off"
+        elif ui["thinking"] in ("auto", None):
+            key = "auto"
+        elif ui["thinking"]:
+            key = "on"
+        else:
+            key = "off"
 
         self.think_box.blockSignals(True)
         self.think_box.setCurrentIndex(max(0, self.think_box.findData(key)))
