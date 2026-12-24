@@ -184,6 +184,18 @@ QLabel#planDone {{ font-size:12px; color:{c['muted']}; }}
 QLabel#planDoing {{ font-size:12px; color:{c['accent']}; font-weight:600; }}
 QLabel#planHead {{ font-size:11px; color:{c['muted']}; padding:0 0 3px 0; }}
 QLabel#planNote {{ font-size:11px; color:{c['muted']}; font-style:italic; padding-left:2px; }}
+QLabel#planCount {{ color:{c['muted']}; font-size:11px; }}
+QLabel#planDot {{ font-size:11px; font-weight:600; border-radius:9px; }}
+QLabel#planDot[planState="done"] {{ color:#fff; background:{c['ok']}; }}
+QLabel#planDot[planState="doing"] {{ color:#fff; background:{c['accent']}; }}
+QLabel#planDot[planState="todo"] {{ color:{c['dot_idle']}; background:transparent; }}
+QLabel#planDot[planState="skip"] {{ color:{c['muted']}; background:transparent; }}
+QWidget#planRow[doing="true"] {{ border:1px solid {c['accent']}; border-radius:6px; background:{c['ghost_bg']}; }}
+QLabel#planStateText[state="done"] {{ color:{c['ok']}; }}
+QLabel#planStateText[state="doing"] {{ color:{c['accent']}; }}
+QLabel#planStateText[state="todo"] {{ color:{c['muted']}; }}
+QLabel#planStateText[state="skip"] {{ color:{c['muted']}; }}
+QLabel#observerTaskTitle {{ color:{c['fg']}; font-size:13px; font-weight:600; padding:0 10px; }}
 
 QWidget#sidebar {{ background:{c['panel']}; border-right:1px solid {c['border']}; }}
 QListWidget#sessionList {{ background:transparent; border:none; outline:none; }}

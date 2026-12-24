@@ -200,6 +200,8 @@ class RunnerMixin:
         self._refresh_status()
         self.status.setText("自治任务已恢复 · 接着推进")
         self._open_observer()
+        # 规划轮事件不重发：从任务账回填观察窗计划树，状态取执行轮回写后的最新值。
+        self.observer.set_plan(task.get("plan") or [])
 
     def _start_auto_worker(self, rt) -> None:
         """把自治运行时挂上后台线程并接好事件信号（新建 / 恢复共用）。"""
@@ -219,7 +221,7 @@ class RunnerMixin:
             return
         cmd, ok = QInputDialog.getMultiLineText(
             self, "确认验收标准",
-            "这条命令在工作目录跑通、收集到本轮测试且全绿，才算完成（可改）。"
+            "这条命令在本轮专用目录跑通、只收集本轮专属测试且全绿，才算完成（可改）。"
             "后续回炉沿用同一套，不放宽。",
             "python -m pytest -q")
         cmd = (cmd or "").strip()

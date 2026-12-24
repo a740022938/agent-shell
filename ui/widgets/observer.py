@@ -10,13 +10,14 @@ from __future__ import annotations
 
 import time
 
-from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtCore import Qt, QTimer, QUrl, Signal
+from PySide6.QtGui import QDesktopServices, QPixmap
 from PySide6.QtWidgets import (
-    QComboBox, QDialog, QHBoxLayout, QLabel, QPushButton, QScrollArea,
-    QSplitter, QVBoxLayout, QWidget,
+    QComboBox, QDialog, QHBoxLayout, QLabel, QPushButton,
+    QScrollArea, QSplitter, QVBoxLayout, QWidget,
 )
 
-from core import events
+from core import attach, events
 from core.autonomous import task as taskmod
 from ui import theme
 from ui.widgets.chat_view import (
@@ -48,7 +49,13 @@ _STATE_COLOR = {
     taskmod.FAILED: "err",
 }
 
-_MARK = {"todo": "○", "doing": "◐", "done": "●", "skip": "–"}
+# 计划行：状态 → (右侧文案, 主题色键, 圆点符号)。doing 圆点里填步骤序号。
+_PLAN_META = {
+    "done":  ("已完成", "ok",     "✓"),
+    "doing": ("执行中", "accent", None),
+    "todo":  ("待执行", "muted",  "•"),
+    "skip":  ("已跳过", "muted",  "–"),
+}
 
 
 class _HeadLabel(QLabel):
@@ -73,6 +80,69 @@ def _esc(s) -> str:
         .replace(">", "&gt;")
 
 
+class _ObsThumb(QLabel):
+    """观察窗流水里的回传小图，点一下拿系统看图打开原图。"""
+
+    def __init__(self, att_id: str, parent=None):
+        super().__init__(parent)
+        self.path = attach.local_path(att_id)
+        self.setObjectName("bubbleThumb")
+        self.setCursor(Qt.PointingHandCursor)
+        self.setToolTip("点开看原图" if self.path else "（文件已不在）")
+        pm = QPixmap(self.path) if self.path else QPixmap()
+        if not pm.isNull():
+            self.setPixmap(pm.scaled(200, 130, Qt.KeepAspectRatio,
+                                     Qt.SmoothTransformation))
+        else:
+            self.setText("图已丢失")
+
+    def mousePressEvent(self, event):
+        if self.path:
+            QDesktopServices.openUrl(QUrl.fromLocalFile(self.path))
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
+
+class _PlanRow(QWidget):
+    """计划步骤一行：状态圆点 + 步骤文字 + 右侧状态文案，doing 行蓝边高亮。"""
+
+    def __init__(self, idx: int, text: str, state: str, parent=None):
+        super().__init__(parent)
+        state = state if state in _PLAN_META else "todo"
+        state_text, _, glyph = _PLAN_META[state]
+
+        self.setObjectName("planRow")
+        self.setProperty("doing", state == "doing")
+        self.setAttribute(Qt.WA_StyledBackground, True)
+        row = QHBoxLayout(self)
+        row.setContentsMargins(6, 3, 6, 3)
+        row.setSpacing(8)
+
+        self.dot = QLabel()
+        self.dot.setObjectName("planDot")
+        self.dot.setProperty("planState", state)
+        self.dot.setAlignment(Qt.AlignCenter)
+        self.dot.setFixedSize(18, 18)
+        self.dot.setText(str(idx) if state == "doing" else glyph)
+
+        self.text = QLabel(text)
+        self.text.setWordWrap(True)
+        self.text.setObjectName({
+            "done": "planDone", "skip": "planDone",
+            "doing": "planDoing",
+        }.get(state, "planItem"))
+
+        self.state_lb = QLabel(state_text)
+        self.state_lb.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        self.state_lb.setObjectName("planStateText")
+        self.state_lb.setProperty("state", state)
+
+        row.addWidget(self.dot)
+        row.addWidget(self.text, 1)
+        row.addWidget(self.state_lb)
+
+
 class RoundBlock(QWidget):
     """一个阶段块：轮次头 + 思考 + 工具时间线 + 正文 + 产物 + 验收结论。"""
 
@@ -84,6 +154,11 @@ class RoundBlock(QWidget):
         self._has_fail = False
         self._has_artifact = False
         self._body_md = ""
+        self._t0 = time.monotonic()
+        self._start_str = time.strftime("%H:%M:%S")
+        self._step_n = 0
+        self._tok = 0
+        self._span = 0.0
 
         v = QVBoxLayout(self)
         v.setContentsMargins(0, 0, 0, 0)
@@ -131,7 +206,13 @@ class RoundBlock(QWidget):
         self.text.set_md(self._body_md, theme.colors(), cursor=True)
 
     def add_step(self, name: str, args: dict, call_id: str) -> None:
+        self._step_n += 1
         self.timeline.add_call(name, args or {}, call_id)
+        self._paint_head()
+
+    def add_tokens(self, n: int) -> None:
+        self._tok += int(n or 0)
+        self._paint_head()
 
     def finish_step(self, call_id: str, ok: bool, elapsed: float,
                     output: str) -> None:
@@ -144,23 +225,46 @@ class RoundBlock(QWidget):
         card = ArtifactCard(path, name, size, kind)
         self.arts.addWidget(card)
 
+    def add_images(self, att_ids: list) -> None:
+        for att in att_ids or []:
+            self.arts.addWidget(_ObsThumb(att))
+
     def add_note(self, text: str, ok: bool = True) -> None:
         self.arts.addWidget(NoticeLine(text, ok=ok))
 
     def set_acceptance(self, ok: bool, bad: list, evidence: list) -> None:
         c = theme.colors()
+        briefs: list[str] = []
+        for e in evidence or []:
+            if not isinstance(e, dict):
+                continue
+            brief = (e.get("bad") or e.get("evidence") or "").strip().splitlines()
+            brief = brief[0].strip() if brief else ""
+            if brief:
+                briefs.append(brief)
+        summary = "；".join(briefs)
+        if len(summary) > 120:
+            summary = summary[:120] + "…"
         if ok:
-            self.accept.setText(
-                f'<span style="color:{c.get("ok")}">● 验收通过</span>')
+            head = f'<span style="color:{c.get("ok")}">● 验收通过</span>'
         else:
             self._has_fail = True
             n = len(bad or [])
-            self.accept.setText(
-                f'<span style="color:{c.get("err")}">● 验收未过 · {n} 项</span>')
+            head = f'<span style="color:{c.get("err")}">● 验收未过 · {n} 项</span>'
+        if summary:
+            head += (f' <span style="color:{c.get("muted")};font-size:11px">'
+                     f'{_esc(summary)}</span>')
+        self.accept.setText(head)
         self.accept.show()
+
+    def set_state(self, state: str) -> None:
+        """终态翻块头状态：验收通过 / 未过 / 停止等，配色与文案跟着收口态走。"""
+        self._state = state
+        self._paint_head()
 
     def close(self) -> None:
         """阶段收口：思考 / 时间线定稿，正文抹掉流式光标。"""
+        self._span = time.monotonic() - self._t0
         if self.reason._used:
             self.reason.finish()
         self.timeline.close_run()
@@ -184,12 +288,16 @@ class RoundBlock(QWidget):
         label = _STATE_TEXT.get(self._state, self._state)
         seq = f"R{self._seq:02d}"
         tail = f" · {_esc(self._note)}" if self._note else ""
+        span = self._span if self._span else time.monotonic() - self._t0
+        stat = f"{span:.1f}s · {self._step_n}步 · {self._tok}tok"
         arrow = "▾" if self.head._open else "▸"
         self.head.setText(
             f'<span style="color:{col}">●</span>&nbsp;&nbsp;'
             f'<b>{seq}</b>&nbsp;&nbsp;'
-            f'<span style="color:{c.get("fg")}">{_esc(label)}</span>'
+            f'<span style="color:{c.get("muted")};font-size:11px">{self._start_str}</span>'
+            f'&nbsp;&nbsp;<span style="color:{c.get("fg")}">{_esc(label)}</span>'
             f'<span style="color:{c.get("muted")};font-size:11px">{tail}</span>'
+            f'&nbsp;&nbsp;<span style="color:{c.get("muted")};font-size:11px">{_esc(stat)}</span>'
             f'&nbsp;&nbsp;<span style="color:{c.get("muted")}">{arrow}</span>')
 
     def _toggle(self, on: bool) -> None:
@@ -239,6 +347,11 @@ class ObserverWindow(QDialog):
         self.state_badge = QLabel("")
         self.state_badge.setObjectName("planHead")
         bar.addWidget(self.state_badge)
+
+        self.task_title = QLabel("")
+        self.task_title.setObjectName("observerTaskTitle")
+        bar.addWidget(self.task_title)
+
         bar.addStretch(1)
 
         self.filter_box = QComboBox()
@@ -303,9 +416,16 @@ class ObserverWindow(QDialog):
             self._ov.addLayout(row)
             self._metrics[key] = val
 
+        plan_head = QHBoxLayout()
+        plan_head.setContentsMargins(4, 0, 4, 0)
         plan_title = QLabel("计划步骤")
         plan_title.setObjectName("sideTitle")
-        self._ov.addWidget(plan_title)
+        self._plan_count = QLabel("0 步")
+        self._plan_count.setObjectName("planCount")
+        plan_head.addWidget(plan_title)
+        plan_head.addStretch(1)
+        plan_head.addWidget(self._plan_count)
+        self._ov.addLayout(plan_head)
         self._plan_box = QVBoxLayout()
         self._plan_box.setSpacing(3)
         self._ov.addLayout(self._plan_box)
@@ -333,6 +453,13 @@ class ObserverWindow(QDialog):
     def set_model(self, name: str) -> None:
         self._model = name or ""
         self._refresh_overview()
+
+    def set_title(self, text: str) -> None:
+        self.task_title.setText(text or "")
+
+    def set_plan(self, steps: list) -> None:
+        """恢复旧任务时从任务账回填计划树（规划轮不会重发 TASK_PLAN）。"""
+        self._render_plan(steps or [])
 
     def feed(self, ev: dict) -> None:
         t = ev.get("type")
@@ -366,13 +493,21 @@ class ObserverWindow(QDialog):
             if self._cur:
                 self._cur.add_artifact(ev.get("path", ""), ev.get("name", ""),
                                        int(ev.get("size") or 0), ev.get("kind", ""))
+        elif t == events.IMAGE:
+            # 工具回传图（出图 / 截图 / 抽帧）：缩略图落进当前阶段块。
+            if self._cur:
+                self._cur.add_images(ev.get("images") or [])
         elif t == events.NOTE:
             if self._cur:
                 self._cur.add_note(ev.get("text", ""),
                                    ok=bool(ev.get("ok", True)))
         elif t == events.USAGE:
             totals = ev.get("totals") or {}
-            self._token_total = int(totals.get("total") or self._token_total)
+            total = int(totals.get("total") or self._token_total)
+            diff = max(0, total - self._token_total)
+            if self._cur and diff:
+                self._cur.add_tokens(diff)
+            self._token_total = total
             self._refresh_overview()
         elif t == events.ACCEPTANCE:
             if self._cur:
@@ -412,15 +547,21 @@ class ObserverWindow(QDialog):
         self._stick_bottom()
 
     def _on_done(self, ev: dict) -> None:
+        final_state = ev.get("state", "")
         if self._cur is not None:
             self._cur.close()
-        state = ev.get("state", "")
-        self._state_badge(state, ev.get("summary", ""))
+            self._cur.set_state(final_state)
+        # summary 是终态整段正文（含 Markdown 表格），块内正文已铺过；
+        # 概览徽章只显状态，不把长正文塞进来，避免裸管道符横向溢出。
+        self._state_badge(final_state, "")
 
     def _state_badge(self, state: str, note: str) -> None:
         c = theme.colors()
         col = c.get(_STATE_COLOR.get(state, "muted"), c.get("muted"))
         label = _STATE_TEXT.get(state, state)
+        note = str(note or "").strip().replace("\n", " ")
+        if len(note) > 40:
+            note = note[:40] + "…"
         self.state_badge.setText(
             f'<span style="color:{col}">●</span> {_esc(label)}'
             + (f' <span style="color:{c.get("muted")};font-size:11px">'
@@ -434,27 +575,26 @@ class ObserverWindow(QDialog):
             if w is not None:
                 w.setParent(None)
                 w.deleteLater()
-        for st in steps or []:
-            if not isinstance(st, dict):
-                continue
-            mark = _MARK.get(st.get("state", "todo"), "○")
-            lb = QLabel(f"{mark} {st.get('text', '')}")
-            lb.setWordWrap(True)
-            lb.setObjectName({
-                "done": "planDone", "skip": "planDone",
-                "doing": "planDoing",
-            }.get(st.get("state"), "planItem"))
-            self._plan_box.addWidget(lb)
+        rows = [st for st in (steps or []) if isinstance(st, dict)]
+        for i, st in enumerate(rows, 1):
+            row = _PlanRow(i, st.get("text", ""), st.get("state", "todo"))
+            self._plan_box.addWidget(row)
+        self._plan_count.setText(f"{len(rows)} 步")
 
     def _insert_block(self, block: RoundBlock) -> None:
         self._stream.insertWidget(self._stream.count() - 1, block)
 
     def _refresh_overview(self) -> None:
-        self._metrics["steps"].setText(f"{self._step_ok} 成 / {self._step_fail} 败")
+        total = self._step_ok + self._step_fail
+        self._metrics["steps"].setText(
+            f"{total}（成{self._step_ok}败{self._step_fail}）")
         self._metrics["model"].setText(self._model or "—")
         self._metrics["token"].setText(f"{self._token_total:,}")
         elapsed = int(time.monotonic() - self._t0)
         self._metrics["elapsed"].setText(f"{elapsed // 60}:{elapsed % 60:02d}")
+        # 秒表顺带刷新当前块头耗时（已收口块 _span 定稿，不会被带动）
+        if self._cur is not None:
+            self._cur._paint_head()
 
     def _on_filter(self, _idx: int) -> None:
         self._filter = self.filter_box.currentData()

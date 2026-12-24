@@ -206,12 +206,12 @@ def _check_file(acc: dict) -> tuple[bool, str]:
     return True, f"存在且非空且含全部片段：{p}（{size} 字节）"
 
 
-def _check_command(acc: dict, runner) -> tuple[bool, str, str]:
+def _check_command(acc: dict, runner, work_dir: str = "") -> tuple[bool, str, str]:
     """跑命令类判据。返回 (ok, evidence, bad)。"""
     cmd = (acc.get("cmd") or "").strip()
     if not cmd:
         return False, "", "命令为空"
-    cwd = (acc.get("cwd") or "").strip()
+    cwd = (acc.get("cwd") or work_dir or "").strip()
     timeout = _int(acc.get("timeout"), 120)
     r = runner(cmd, cwd, timeout)  # 调用异常交由 evaluate 外层兜底归类
     if not isinstance(r, dict):
@@ -243,7 +243,7 @@ def _check_command(acc: dict, runner) -> tuple[bool, str, str]:
     return True, evidence, ""
 
 
-def _check_build_exe(acc: dict, runner) -> tuple[bool, str, str]:
+def _check_build_exe(acc: dict, runner, work_dir: str = "") -> tuple[bool, str, str]:
     """打包产物验收：exe 存在非空；可选跑一条冒烟命令验证 exe 真能启动。"""
     path = (acc.get("path") or "").strip()
     if not path:
@@ -258,7 +258,7 @@ def _check_build_exe(acc: dict, runner) -> tuple[bool, str, str]:
     if not smoke:
         return True, evidence, ""
 
-    cwd = (acc.get("cwd") or "").strip()
+    cwd = (acc.get("cwd") or work_dir or "").strip()
     timeout = _int(acc.get("timeout"), 60)
     r = runner(smoke, cwd, timeout)  # 调用异常交由 evaluate 外层兜底归类
     if not isinstance(r, dict):
@@ -320,16 +320,19 @@ def validate(acceptance: list[dict]) -> dict:
     return {"valid": not issues, "issues": issues}
 
 
-def evaluate(acceptance: list[dict], runner=None, artifacts=None) -> dict:
+def evaluate(acceptance: list[dict], runner=None, artifacts=None,
+             work_dir: str = "") -> dict:
     """跑全部判据。返回 `{ok, results, bad, evidence}`。
 
     runner 可注入（测试用假执行器）；默认走 shell.exec_once。
     artifacts 为任务账产物 dict 列表（跨轮合并结果）：file/build_exe 判据路径
     不在产物清单时，证据追加脱钩提示——先提示不翻否（产物漏登记是已知薄弱点）。
-    `artifacts=None` 时行为与旧版一致。
+    work_dir 为本轮隔离目录：命令类判据 cwd 缺省时回落这里，避免扫到工作目录根
+    的历史测试。`artifacts=None` 时行为与旧版一致。
     """
     runner = runner or _default_runner
     art_set = _artifact_set(artifacts) if artifacts is not None else None
+    work_dir = (work_dir or "").strip()
     results: list[dict] = []
     bad: list[str] = []
 
@@ -350,14 +353,14 @@ def evaluate(acceptance: list[dict], runner=None, artifacts=None) -> dict:
                 evidence = msg
                 b = "" if ok else msg
             elif kind == BUILD_EXE:
-                ok, evidence, b = _check_build_exe(acc, runner)
+                ok, evidence, b = _check_build_exe(acc, runner, work_dir)
             elif kind is None:
                 # 非 dict 条目：跳过可见，不静默吞（P1-2）。
                 ok = False
                 evidence = "验收条目格式非法，已跳过"
                 b = evidence
             else:
-                ok, evidence, b = _check_command(acc, runner)
+                ok, evidence, b = _check_command(acc, runner, work_dir)
         except Exception as e:                    # noqa: BLE001
             # 单条判据执行异常：记未过 + 可见证据 + 归类标签，继续后续判据；
             # 不打断整轮验收、不一路撞到 advance 兜底落 FAILED。

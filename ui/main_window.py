@@ -188,6 +188,8 @@ class MainWindow(CommonMixin, NoteMixin, ProbesMixin, TrayMixin, StatusMixin,
             self.observer = ObserverWindow(self)
         act = self._active()
         self.observer.set_model(config.short_model(act.get("model") or ""))
+        task = self.ctl.runtime_task()
+        self.observer.set_title((task or {}).get("title") or "")
         self.observer.show()
         self.observer.raise_()
         self.observer.activateWindow()

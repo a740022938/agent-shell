@@ -26,6 +26,9 @@ from .guard import Guard
 # 动态挂组，规划轮一并不给——尤其 enable_group 是放开写工具的口子，不能留。
 _PLAN_READ_EXCLUDE = {"ask_user", "remember", "update_plan", "enable_group"}
 
+# 计划步骤开放态：验收通过收口时兜底收成 done；skip 跳过项不在内，原样保留。
+_PLAN_OPEN = {"todo", "doing", ""}
+
 
 def _plan_tool_allow() -> set[str]:
     """规划轮可见的工具白名单：只读、非副作用/非挂起类。"""
@@ -36,10 +39,14 @@ def _plan_tool_allow() -> set[str]:
 _PLAN_PROMPT = (
     "这是一个需要你独立完成的自治长任务。\n"
     "目标：{goal}\n"
+    "本轮专用工作目录：{workdir}（本轮所有产物、代码和自检测试都只落这个目录，"
+    "不要写到别处，也不要引用别的任务留下的旧文件）。\n"
     "请只输出编号步骤条目（第一步做什么、第二步做什么）；不要写开场白、"
     "结束语或额外总结句。列完步骤后，另起一行用一两句话说明「怎样算做成」"
     "（比如跑哪条命令、看什么输出、落哪个文件）；这句验收说明不要编号、"
-    "不要写成第几步，单独放在步骤清单之后。不要现在就动手改，先把计划说清楚。"
+    "不要写成第几步，单独放在步骤清单之后。\n"
+    "如果需要自检测试，为本轮产物单独写一份专属 `test_*.py` 放进专用目录，"
+    "验收命令只跑这份本轮测试，不复用别处的历史测试。不要现在就动手改，先把计划说清楚。"
 )
 
 # 计划行里要剥掉的非步骤内容：Markdown 表格、分隔线、验收描述句。
@@ -147,6 +154,7 @@ class Runtime:
         # 否则规划轮模型一个反问，_ask_user 短路分支不命中，自治线程会挂到超时。
         self.agent.session.mode = "autonomous"
         self.work_dir = work_dir or config.load().get("work_dir")
+        self.task_dir = self.work_dir   # 本轮隔离产物目录；start/load 后按账覆盖
         self.limits = {**(config.load().get("autonomous") or {}), **(limits or {})}
         self.guard = Guard(self.limits)
         self.task: dict | None = None
@@ -161,6 +169,12 @@ class Runtime:
 
     def start(self, goal: str, session_id: str = "") -> dict:
         self.task = taskmod.new(goal, session_id)
+        # 本轮隔离子目录：产物与专属测试只落这里，验收 cwd 切进来，
+        # 与工作目录根的历史产物 / 旧测试物理隔开，pytest 不会扫到上一轮的 test。
+        tdir = Path(self.work_dir) / self.task["id"]
+        tdir.mkdir(parents=True, exist_ok=True)
+        self.task["workdir"] = str(tdir)
+        self.task_dir = str(tdir)
         # 围栏内动作免确认：目录边界仍由文件/路径工具的 resolve 闸门守，
         # 越界路径照样 PermissionError；shell 命令族沿用 enable_shell 开关。
         self.agent.cfg["confirm_danger"] = False
@@ -179,9 +193,10 @@ class Runtime:
         if task["state"] in taskmod.TERMINAL:
             raise ValueError(f"任务已是终态（{task['state']}），不恢复")
         self.task = task
+        self.task_dir = task.get("workdir") or self.work_dir
         self.agent.session.mode = "autonomous"
         self.agent.cfg["confirm_danger"] = False
-        self.resume_check = taskmod.verify_artifacts(task, self.work_dir)
+        self.resume_check = taskmod.verify_artifacts(task, self.task_dir)
         self._emit(events.TASK_PHASE, {
             "tid": task["id"], "state": task["state"],
             "round": task["round"], "rework": task["rework"],
@@ -198,6 +213,11 @@ class Runtime:
         if self.task["state"] != taskmod.AWAITING:
             return
         self.task["acceptance"] = acceptance or []
+        # 命令类判据 cwd 缺省落到本轮隔离目录：验收只在本轮子目录收集，
+        # 不扫工作目录根的历史测试。
+        for acc in self.task["acceptance"]:
+            if isinstance(acc, dict) and not str(acc.get("cwd") or "").strip():
+                acc["cwd"] = self.task_dir
         self.task["accepted"] = True
         # 执行前体检：判据不可执行的问题落账可见，不硬拦确认（用户可拍板保留）。
         self.task["acceptance_issues"] = critic.validate(self.task["acceptance"])["issues"]
@@ -241,7 +261,8 @@ class Runtime:
         # 规划轮只挂只读工具：模型想写文件 / 跑命令也没有工具可调，
         # 从工具层堵死规划轮越界动手（不靠提示词自觉）。
         self.agent.tool_allow = _plan_tool_allow()
-        self.agent.add_user(_PLAN_PROMPT.format(goal=self.task["goal"]))
+        self.agent.add_user(_PLAN_PROMPT.format(
+            goal=self.task["goal"], workdir=self.task_dir))
         self.agent._plan_turn = True
         try:
             self.agent.run()
@@ -276,7 +297,10 @@ class Runtime:
             msg = self._rework_message()
         # 续跑防重复提醒：已落产物 + 最近验收证据作前缀，不改变回炉坏项主体。
         hint = self._resume_hint()
-        msg = f"{hint}\n{msg}" if hint else msg
+        dir_note = f"本轮专用工作目录：{self.task_dir}（产物和专属测试只落这里）。"
+        msg = f"{dir_note}\n{msg}"
+        if hint:
+            msg = f"{hint}\n{msg}"
         self.agent.add_user(msg)
         self.task["round"] += 1
         self._save()
@@ -286,6 +310,12 @@ class Runtime:
         said = (self.agent._said or "").strip()
         self._collect_artifacts()
         self._collect_usage()
+
+        # 执行轮 update_plan 的最新步骤状态回写任务账：恢复旧任务时计划栏能
+        # 看到真实完成 / 在做，而不是规划期全 todo；本轮没记账刀就沿用规划期计划。
+        plan_steps = getattr(self.agent, "_plan_steps", None)
+        if plan_steps:
+            self.task["plan"] = [dict(s) for s in plan_steps if isinstance(s, dict)]
 
         # 死循环护栏：按本轮「动作 + 报错」指纹记一笔。指纹没变累加、变了归零，
         # 由 guard.note_action 内部按 key 相等处理；指纹只存归一化短串。
@@ -301,8 +331,12 @@ class Runtime:
         self._to(taskmod.CHECKING, note=f"第 {self.task['round']} 轮跑完，验收")
 
     def _checking(self) -> None:
+        # 验收前先归档工作目录根的历史测试，避免旧测试混进本轮收集；
+        # 本轮专属测试在 task_dir 子目录，不被扫到。
+        self._archive_legacy_tests()
         result = critic.evaluate(self.task["acceptance"],
-                                 artifacts=self.task["artifacts"])
+                                 artifacts=self.task["artifacts"],
+                                 work_dir=self.task_dir)
         self.task["evidence"] = result["evidence"]
         self.task["result"]["bad"] = result["bad"]
         self._save()
@@ -314,6 +348,7 @@ class Runtime:
         if result["ok"]:
             self.task["result"]["ok"] = True
             self.task["result"]["summary"] = (self.agent._said or "").strip()
+            self._settle_plan_done()
             self._save()
             self._sync_project_card()
             self._to(taskmod.DONE, note="验收通过")
@@ -426,13 +461,39 @@ class Runtime:
         total = int(self.agent.session.usage.get("total", 0))
         self.guard.record_usage(self.task, total - self.task["guard"]["usage_total"])
 
-    def _cleanup_tmp(self) -> None:
-        """收尾清掉验收工具留下的已知副产物（pytest 缓存目录）。
+    def _archive_legacy_tests(self) -> None:
+        """验收前把工作目录根平铺的历史 test_*.py 归档到 `_archived_tests/`。
 
-        覆盖工作目录和本轮产物所在目录——模型可能把测试写进会话产物目录，
-        缓存也会跟着落在那边。
+        只扫根层（不递归子目录）：本轮专属测试在 task_dir 子目录里，不会被挪；
+        归档目录自身也在根层，里面的旧文件不再二次搬移。只移动不删除，可回退。
+        """
+        root = Path(self.work_dir)
+        if not root.is_dir():
+            return
+        archive = root / "_archived_tests"
+        for f in root.glob("test_*.py"):
+            if not f.is_file():
+                continue
+            archive.mkdir(parents=True, exist_ok=True)
+            target = archive / f.name
+            n = 1
+            while target.exists():
+                target = archive / f"{f.stem}-{n}{f.suffix}"
+                n += 1
+            try:
+                shutil.move(str(f), str(target))
+            except OSError:
+                continue
+
+    def _cleanup_tmp(self) -> None:
+        """收尾清掉验收 / 运行留下的已知副产物（pytest 缓存、Python 字节码缓存）。
+
+        覆盖工作目录、本轮隔离目录和产物所在目录——模型可能把测试写进
+        会话产物目录，缓存也会跟着落在那边。
         """
         dirs = {Path(self.work_dir)}
+        if getattr(self, "task_dir", ""):
+            dirs.add(Path(self.task_dir))
         for a in (self.task or {}).get("artifacts") or []:
             if not isinstance(a, dict):
                 continue
@@ -443,6 +504,9 @@ class Runtime:
             cache = d / ".pytest_cache"
             if cache.is_dir():
                 shutil.rmtree(cache, ignore_errors=True)
+            pyc = d / "__pycache__"
+            if pyc.is_dir():
+                shutil.rmtree(pyc, ignore_errors=True)
 
     def _build_report(self) -> str:
         """终态交付汇总：产物清单 + 各判据通过状态 + 遗留未过项。
@@ -486,6 +550,24 @@ class Runtime:
             "round": self.task["round"], "rework": self.task["rework"],
             "note": note,
         })
+
+    def _settle_plan_done(self) -> None:
+        """验收通过兜底：计划若还停在进行中/待办，收口标 done，避免终态计划树留 ◐/○。
+
+        skip 跳过项原样保留；只在确实有开放态被收成 done 时才回灌 agent 留存并
+        发一次 PLAN 事件刷新界面，全 done / 无计划都不打扰。
+        """
+        plan = self.task.get("plan") or []
+        changed = False
+        for s in plan:
+            if isinstance(s, dict) and s.get("state") in _PLAN_OPEN:
+                s["state"] = "done"
+                changed = True
+        if not changed:
+            return
+        settled = [dict(s) for s in plan if isinstance(s, dict)]
+        self.agent._plan_steps = settled
+        self._emit(events.PLAN, {"steps": settled})
 
     def _sync_project_card(self) -> None:
         """验收通过后按当前工作目录刷新项目卡「最近改动」。

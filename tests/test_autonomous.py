@@ -17,7 +17,7 @@ sys.path.insert(0, str(ROOT))
 
 from core.tools import registry                      # noqa: E402
 from core.tools.loader import load_builtin           # noqa: E402
-from core import projects, pending, events                    # noqa: E402
+from core import projects, pending, events, config          # noqa: E402
 from core.autonomous import critic, guard, task as taskmod  # noqa: E402
 from core.autonomous.runtime import (                # noqa: E402
     Runtime, clean_plan, _plan_tool_allow)
@@ -65,9 +65,18 @@ def main() -> int:
     saved_work = registry.WORK_DIR
     saved_proj = projects.PATH
     saved_pending = pending.PATH
+    saved_config_load = config.load
     taskmod._OVERRIDE_DIR = tmp
     projects.PATH = tmp / "projects.md"
     pending.PATH = tmp / "pending.md"
+
+    # Runtime 缺省 work_dir 走 config.load()；一并改道临时目录，避免测试在
+    # 真实工作目录建本轮子目录、误触发归档旧测试。
+    def _cfg_load():
+        cfg = saved_config_load()
+        cfg["work_dir"] = str(tmp)
+        return cfg
+    config.load = _cfg_load
 
     try:
         # ── 0. 计划行过滤 ──
@@ -354,6 +363,25 @@ def main() -> int:
                                 "expect": "2 failed"}], runner=runner_ok)
         check("tests 缺期望字样 → 不通过", not res["ok"], res)
 
+        # 隔离目录回落：判据没写 cwd 时，命令执行目录落到本轮隔离目录，
+        # 不回落到工作目录根，避免扫到历史旧测试。
+        captured: dict = {}
+        def runner_cap(cmd, cwd, timeout):
+            captured["cwd"] = cwd
+            return {"code": 0, "out": "1 passed", "cwd": cwd}
+        res = critic.evaluate([{"kind": "tests", "cmd": "pytest"}],
+                              runner=runner_cap, work_dir=str(tmp / "tid"))
+        check("空 cwd 判据回落本轮隔离目录",
+              res["ok"] and captured["cwd"] == str(tmp / "tid"), captured)
+
+        captured2: dict = {}
+        def runner_cap2(cmd, cwd, timeout):
+            captured2["cwd"] = cwd
+            return {"code": 0, "out": "1 passed", "cwd": cwd}
+        res = critic.evaluate([{"kind": "tests", "cmd": "pytest", "cwd": "D:/explicit"}],
+                              runner=runner_cap2, work_dir=str(tmp / "tid"))
+        check("判据显式 cwd 优先于本轮目录", captured2["cwd"] == "D:/explicit", captured2)
+
         def runner_empty(cmd, cwd, timeout):
             return {"code": 0, "out": "collected 0 items\nno tests ran", "cwd": cwd}
 
@@ -634,6 +662,9 @@ def main() -> int:
         check("覆盖误置的普通聊天模式", fake.session.mode == "autonomous", fake.session.mode)
         rt.start("写一个求和脚本", "s1")
         check("启动后规划中", rt.task["state"] == taskmod.PLANNING, rt.task["state"])
+        check("本轮隔离目录已建", Path(rt.task_dir).is_dir(), rt.task_dir)
+        check("账 workdir 指向本轮目录", rt.task["workdir"] == rt.task_dir, rt.task["workdir"])
+        check("本轮目录在工作目录之下", Path(rt.task_dir).parent == Path(rt.work_dir), rt.task_dir)
 
         rt.advance()
         check("规划结束等确认", rt.task["state"] == taskmod.AWAITING, rt.task["state"])
@@ -648,6 +679,8 @@ def main() -> int:
         check("规划轮标志位收尾复位", fake._plan_turn is False, fake._plan_turn)
 
         rt.confirm_acceptance([{"kind": "file", "path": "sum.py"}])
+        check("判据补本轮目录 cwd",
+              rt.task["acceptance"][0]["cwd"] == rt.task_dir, rt.task["acceptance"])
         check("确认后进执行", rt.task["state"] == taskmod.RUNNING, rt.task["state"])
         check("验收标准已确认", rt.task["accepted"] and rt.task["acceptance"])
 
@@ -660,6 +693,30 @@ def main() -> int:
         check("重复产物按路径去重", len(rt.task["artifacts"]) == 1, rt.task["artifacts"])
         check("抛了 done 事件", any(e["type"] == "task_done" for e in evs),
               [e["type"] for e in evs])
+
+        # 归档旧测试：根平铺历史 test 挪进 _archived_tests，本轮子目录专属测试不动。
+        old_test = Path(rt.work_dir) / "test_old.py"
+        old_test.write_text("x", encoding="utf-8")
+        round_test = Path(rt.task_dir) / "test_round.py"
+        round_test.write_text("y", encoding="utf-8")
+        rt._archive_legacy_tests()
+        check("根旧测试被归档到 _archived_tests",
+              not old_test.exists() and
+              (Path(rt.work_dir) / "_archived_tests" / "test_old.py").exists(),
+              "归档")
+        check("本轮子目录专属测试不被挪动", round_test.exists(), round_test)
+
+        # 收尾清理：pytest 缓存与 __pycache__ 字节码缓存一并清掉，源码不被误删。
+        cache1 = Path(rt.task_dir) / "__pycache__"
+        cache1.mkdir(exist_ok=True)
+        (cache1 / "round.pyc").write_text("z", encoding="utf-8")
+        cache2 = Path(rt.work_dir) / "__pycache__"
+        cache2.mkdir(exist_ok=True)
+        (cache2 / "root.pyc").write_text("z", encoding="utf-8")
+        rt._cleanup_tmp()
+        check("收尾清掉本轮目录 __pycache__", not cache1.exists(), cache1)
+        check("收尾清掉工作目录 __pycache__", not cache2.exists(), cache2)
+        check("清理不误删本轮源码", round_test.exists(), round_test)
 
         card = projects.match_for(rt.work_dir)
         check("验收通过回写项目卡最近改动",
@@ -712,6 +769,22 @@ def main() -> int:
         check("回炉触顶 → blocked", rt2.task["state"] == taskmod.BLOCKED,
               rt2.task["state"])
         check("回炉记到 1", rt2.task["rework"] == 1, rt2.task["rework"])
+
+        # 4.2c 执行轮记账刀步骤状态回写任务账：恢复旧任务时计划栏能看到真实
+        # 完成 / 在做，而不是规划期全 todo；本轮没记账刀则沿用规划期计划。
+        evs3 = []
+        fake3 = FakeAgent()
+        fake3._plan_steps = [
+            {"text": "摸底", "state": "done"},
+            {"text": "动手", "state": "doing"},
+        ]
+        rt3 = Runtime(fake3, emit=lambda e: evs3.append(e), limits=limits)
+        rt3.start("回写计划测试", "s3")
+        rt3.advance()                                  # planning → awaiting
+        rt3.confirm_acceptance([{"kind": "file", "path": "x.py"}])
+        rt3.advance()                                  # running → checking
+        check("执行轮 _plan_steps 回写任务账",
+              rt3.task["plan"] == fake3._plan_steps, rt3.task["plan"])
 
         # 4.2b STUCK 死循环护栏接线：同一动作 + 同一报错连续 N 次 → 触顶 blocked。
         print("== 4.2b STUCK 护栏接线 ==")
@@ -982,9 +1055,18 @@ def main() -> int:
             {"index": 0, "kind": "file", "ok": True, "evidence": "存在且非空"},
         ]
         rep["result"]["bad"] = []
+        # 模型收尾漏刷计划：残留 doing / todo，收口兜底应收成 done；skip 保留。
+        rep["plan"] = [
+            {"text": "摸底", "state": "doing"},
+            {"text": "动手", "state": "todo"},
+            {"text": "跳过项", "state": "skip"},
+        ]
         taskmod.save(rep)
+        evs_rep = []
         fake_rep = FakeAgent()
-        rt_rep = Runtime(fake_rep, emit=lambda e: None, limits=limits, work_dir=str(tmp))
+        fake_rep._plan_steps = [dict(s) for s in rep["plan"]]
+        rt_rep = Runtime(fake_rep, emit=lambda e: evs_rep.append(e),
+                         limits=limits, work_dir=str(tmp))
         rt_rep.load(rep["id"])
         rt_rep.confirm_acceptance([{"kind": "file", "path": "src/a.py"}])
         rt_rep.task["acceptance"] = [{"kind": "file", "path": "src/a.py"}]
@@ -996,6 +1078,21 @@ def main() -> int:
         check("摘要含产物路径", "src/a.py" in rep_text and "tests/test_a.py" in rep_text,
               rep_text)
         check("摘要记全部通过", "全部通过" in rep_text, rep_text)
+        check("终态兜底：开放步骤收成 done",
+              rt_rep.task["plan"][0]["state"] == "done"
+              and rt_rep.task["plan"][1]["state"] == "done",
+              rt_rep.task["plan"])
+        check("终态兜底：skip 跳过项原样保留",
+              rt_rep.task["plan"][2]["state"] == "skip", rt_rep.task["plan"])
+        check("终态兜底：agent 留存同步为收口态",
+              rt_rep.agent._plan_steps == rt_rep.task["plan"],
+              rt_rep.agent._plan_steps)
+        plan_ev = next((e for e in evs_rep if e["type"] == events.PLAN), None)
+        check("终态兜底：回灌 PLAN 刷新界面计划树",
+              bool(plan_ev) and plan_ev["steps"][0]["state"] == "done"
+              and plan_ev["steps"][1]["state"] == "done"
+              and plan_ev["steps"][2]["state"] == "skip",
+              plan_ev)
 
         # 非终态（REWORK）：摘要不提前落，等进终态再汇总。
         rep2 = taskmod.new("未过收尾", "srep2")
@@ -1034,6 +1131,7 @@ def main() -> int:
         registry.WORK_DIR = saved_work
         projects.PATH = saved_proj
         pending.PATH = saved_pending
+        config.load = saved_config_load
         for f in tmp.rglob("*"):
             if f.is_file():
                 f.unlink()

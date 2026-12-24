@@ -62,6 +62,7 @@ def new(goal: str, session_id: str = "") -> dict:
         "state": IDLE,
         "plan": [],                 # [{text, state}]
         "acceptance": [],           # [{kind, cmd, cwd, expect, timeout, note}]
+        "workdir": "",              # 本轮隔离产物目录（绝对路径）；老账缺省回落工作目录根
         "accepted": False,          # 验收标准是否已被用户确认一次
         "acceptance_issues": [],   # 确认前体检出的判据问题 [{index, kind, msg}]
         "round": 0,                 # 已跑了几轮
