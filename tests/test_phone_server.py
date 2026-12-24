@@ -303,6 +303,18 @@ def main():
     check("artifact 换成 file token 且不下发绝对路径",
           bool(rw) and "file" in rw and "path" not in rw, str(rw))
 
+    # 计划事件（普通轮 plan / 自治 task_plan）：非 artifact/image，原样透传、步骤结构不动
+    plan_ev = {"type": "plan", "steps": [{"text": "第一步", "state": "doing"}],
+               "progress": "0/1", "note": "先看目录"}
+    rw = ps._rewrite(plan_ev)
+    check("plan 事件原样透传、步骤保留",
+          bool(rw) and rw["steps"] == plan_ev["steps"] and rw.get("note") == "先看目录", str(rw))
+    task_plan_ev = {"type": "task_plan", "tid": "x",
+                    "steps": [{"text": "第一步", "state": "todo"}], "acceptance": []}
+    rw = ps._rewrite(task_plan_ev)
+    check("task_plan 事件原样透传、步骤保留",
+          bool(rw) and rw["steps"] == task_plan_ev["steps"], str(rw))
+
     # 历史回填：历史消息里的附件图 id / 产物路径同样换成 file token，不下发绝对路径
     hist_msgs = [
         {"role": "user", "content": "看这张", "images": [att_id]},

@@ -127,6 +127,14 @@ PAGE = r"""<!DOCTYPE html>
   .sess-gist { font-size: 12px; color: var(--sub); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-top: 2px; }
   .sess-time { font-size: 11px; color: var(--sub); margin-top: 2px; }
   .sess-del { background: none; border: none; color: var(--warn); font-size: 16px; padding: 4px 8px; }
+  /* 计划步骤卡片 */
+  .plan { font-size: 13px; }
+  .plan .plan-head { font-size: 12px; color: var(--sub); margin-bottom: 6px; }
+  .plan .plan-steps { display: flex; flex-direction: column; gap: 6px; }
+  .plan .plan-step { display: flex; gap: 8px; line-height: 1.5; }
+  .plan .plan-step .mark { flex: 0 0 auto; }
+  .plan .plan-step.done, .plan .plan-step.skip { color: var(--sub); }
+  .plan .plan-note { font-size: 12px; color: var(--sub); margin-top: 6px; }
 </style>
 </head>
 <body>
@@ -585,6 +593,35 @@ function renderArtifact(ev) {
   box.innerHTML = html;
 }
 
+// 计划步骤：状态符号与桌面端对齐（○ 待 · ◐ 在做 · ● 完 · – 跳过）
+const PLAN_MARK = { todo: "○", doing: "◐", done: "●", skip: "–" };
+function renderPlan(ev) {
+  const steps = ev.steps || [];
+  if (!steps.length) return;
+  const total = steps.length;
+  const done = steps.filter(s => s.state === "done" || s.state === "skip").length;
+  const doing = steps.find(s => s.state === "doing");
+  let head;
+  if (doing) {
+    const idx = steps.indexOf(doing) + 1;
+    head = `第 ${idx} 步 / 共 ${total} 步 · ${esc(doing.text || "")}`;
+  } else if (done >= total) {
+    head = `${total} 步全做完了`;
+  } else {
+    head = `已做 ${done} 步 / 共 ${total} 步`;
+  }
+  const box = addDiv("card plan");
+  let html = `<div class="plan-head">${esc(head)}</div><div class="plan-steps">`;
+  steps.forEach(s => {
+    const st = s.state || "todo";
+    const mark = PLAN_MARK[st] || "○";
+    html += `<div class="plan-step ${esc(st)}"><span class="mark">${mark}</span><span>${esc(s.text || "")}</span></div>`;
+  });
+  html += "</div>";
+  if (ev.note) html += `<div class="plan-note">↳ ${esc(ev.note)}</div>`;
+  box.innerHTML = html;
+}
+
 async function postJSON(path, body) {
   const q = TOKEN ? "?token=" + encodeURIComponent(TOKEN) : "";
   const r = await fetch(path + q, {
@@ -699,6 +736,8 @@ function handle(ev) {
       refreshFlow(currentFlow);
       break;
     }
+    case "plan":
+    case "task_plan": renderPlan(ev); break;
     case "question": renderQuestion(ev); break;
     case "approval": renderApproval(ev); break;
     case "grant": renderGrant(ev); break;
