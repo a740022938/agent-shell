@@ -95,7 +95,7 @@ ZH = {
     "tidy_memory": "整记忆",
     # ---- 系统状态（core/tools/builtin/system.py）----
     "system_report": "系统报告",
-    # ---- 本地出图（core/tools/builtin/imagegen.py）----
+    # ---- 本地出图（tools/image/imagegen.py 插件）----
     "image_generate": "文生图",
     "image_edit": "图生图改",
     "image_ops": "图片处理",

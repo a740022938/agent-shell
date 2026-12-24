@@ -6,17 +6,24 @@
     参数传进去，拿回产物路径。两边不共用依赖、不共用脚本。
   - 跑完进程退出、释放显存；不做常驻 server。
 
-产物落在 sd-shell 的 outputs 目录；这里读字节附给模型看（attach 直读，不过文件闸门）。
+本文件是 `tools/` 下的进程内薄封装插件：core 主体不感知 sd-shell 路径，
+换引擎只改这一个文件。产物落在 sd-shell 的 outputs 目录；这里读字节附给模型看
+（attach 直读，不过文件闸门）。
 """
 from __future__ import annotations
 
 import os
 import subprocess
+import sys
 from pathlib import Path
 
-from ... import attach, config, execproc
-from .. import registry
-from ..registry import report, resolve, tool
+ROOT = Path(__file__).resolve().parent.parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from core import attach, config, execproc  # noqa: E402
+from core.tools import registry  # noqa: E402
+from core.tools.registry import report, resolve, tool  # noqa: E402
 
 SD_ROOT = Path(r"D:\AI-Models\sd-shell")
 SD_PY = SD_ROOT / "venv" / "Scripts" / "python.exe"

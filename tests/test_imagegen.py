@@ -8,6 +8,7 @@
 """
 from __future__ import annotations
 
+import importlib.util
 import os
 import sys
 import tempfile
@@ -19,10 +20,13 @@ sys.path.insert(0, str(ROOT))
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from core.tools import registry  # noqa: E402
-from core.tools.loader import load_builtin  # noqa: E402
-from core.tools.builtin import imagegen  # noqa: E402
 
-load_builtin()
+# 出图工具已挪到 tools/image/ 插件位（进程内薄封装），按 loader 同样的方式加载它。
+_plugin = ROOT / "tools" / "image" / "imagegen.py"
+_spec = importlib.util.spec_from_file_location("test_imagegen_plugin", _plugin)
+imagegen = importlib.util.module_from_spec(_spec)
+sys.modules["test_imagegen_plugin"] = imagegen
+_spec.loader.exec_module(imagegen)
 
 PASS = FAIL = 0
 OLD_WORK = registry.WORK_DIR
@@ -89,6 +93,16 @@ def main() -> int:
         ok(True, "越界路径抛闸门错误")
     except Exception as e:  # noqa: BLE001
         ok(False, "越界抛的是闸门错误", f"{type(e).__name__}: {e}")
+
+    print("— 链路不在位降级（sd-shell 缺失返回人话，不起进程）—")
+    orig_py, orig_cli = imagegen.SD_PY, imagegen.SD_CLI
+    imagegen.SD_PY = tmp / "no" / "py.exe"
+    imagegen.SD_CLI = tmp / "no" / "cli.py"
+    try:
+        msg = imagegen.image_generate("一只猫")
+        ok("链路不在位" in msg, "sd-shell 缺失返回人话", msg[:60])
+    finally:
+        imagegen.SD_PY, imagegen.SD_CLI = orig_py, orig_cli
 
     print("— 成功路径：桩掉起进程，产物附上 —")
     prod = tmp / "made.png"
