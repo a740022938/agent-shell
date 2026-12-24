@@ -61,6 +61,7 @@ chk("不影响别的模型", config.model_caps(cfg, "local", "qwen4")["tools"] i
 
 print("— 提示词两套 —")
 chk("有工具版提到 update_plan", "update_plan" in SYSTEM_TMPL)
+chk("提示词引导优先文件工具", "优先用结构化文件工具" in SYSTEM_TMPL)
 chk("纯聊天版明说不支持", "不支持工具调用" in SYSTEM_CHAT_TMPL)
 chk("纯聊天版不许编文件", "绝不要编造" in SYSTEM_CHAT_TMPL)
 
