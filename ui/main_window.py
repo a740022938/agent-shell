@@ -213,6 +213,7 @@ class MainWindow(CommonMixin, NoteMixin, ProbesMixin, TrayMixin, StatusMixin,
         # 状态是定语、内容是主语，所以模型在左、进度在中。
         self.topbar = TopBar()
         self.topbar.stopped.connect(self._stop)
+        self.topbar.picked.connect(self._model_menu)
         outer.addWidget(self.topbar)
 
         split = QSplitter(Qt.Horizontal)

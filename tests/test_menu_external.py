@@ -11,6 +11,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+from PySide6.QtCore import SIGNAL
 from PySide6.QtWidgets import QApplication, QMenu   # noqa: E402
 
 from core import config                              # noqa: E402
@@ -64,6 +65,10 @@ try:
     chk("外部端点写明了不启停", "不启停进程" in joined)
     chk("换档那套方法已经不在了", not hasattr(w, "_pick_profile")
         and not hasattr(w, "_srv_switch"))
+
+    print("— 顶栏模型按钮接线：picked → 菜单 —")
+    n = w.topbar.receivers(SIGNAL("picked()"))
+    chk("点模型名弹菜单（picked 已接）", n > 0, n)
 
     print("— 后台验活：回来再决策切不切 —")
     w.cfg["provider"] = "local"
