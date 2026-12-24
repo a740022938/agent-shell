@@ -13,6 +13,9 @@ from ui.dialogs.approval import build as build_approval
 class EventsMixin:
     def _on_event(self, ev: dict):
         t = ev.get("type")
+        feed = getattr(self, "_feed_observer", None)
+        if callable(feed):
+            feed(ev)
 
         if t == events.TASK_PHASE:
             if self.ctl.runtime:
@@ -181,3 +184,18 @@ class EventsMixin:
         dlg.exec()
         self.ctl.resolve_grant(ev.get("call_id", ""), dlg.allowed)
         print(f"[授权] {action} {path} {'允许' if dlg.allowed else '拒绝'}")
+
+    def _feed_observer(self, ev: dict) -> None:
+        """自治会话过程事件转发到独立观察窗；普通聊天会话不喂。
+
+        不按 runtime 是否存在判断：自治收尾后 runtime 仍持有，新开普通会话
+        也可能残留，会话 mode 才是准口径。
+        """
+        obs = getattr(self, "observer", None)
+        if obs is None:
+            return
+        agent = getattr(self, "agent", None)
+        sess = getattr(agent, "session", None) if agent else None
+        if sess is None or getattr(sess, "mode", "chat") != "autonomous":
+            return
+        obs.feed(ev)

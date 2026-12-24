@@ -1,0 +1,130 @@
+"""独立观察窗无头核对：阶段分组、步数成败、Token 总消耗、产物/验收落块、筛选与清空。
+
+不弹真窗口：offscreen 构造 ObserverWindow，直接喂事件，核对概览计数与块显隐。
+跑法：venv\\Scripts\\python.exe tests\\test_observer_ui.py
+"""
+from __future__ import annotations
+
+import os
+import sys
+from pathlib import Path
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+from types import SimpleNamespace  # noqa: E402
+
+from PySide6.QtWidgets import QApplication  # noqa: E402
+
+from core import events  # noqa: E402
+from ui.main_window import MainWindow  # noqa: E402
+from ui.widgets.observer import ObserverWindow  # noqa: E402
+
+PASS = FAIL = 0
+
+
+def ok(cond, what: str) -> None:
+    global PASS, FAIL
+    if cond:
+        PASS += 1
+        print(f"  ok   {what}")
+    else:
+        FAIL += 1
+        print(f"  FAIL {what}")
+
+
+def main():
+    app = QApplication.instance() or QApplication([])
+    w = ObserverWindow()
+
+    # 阶段事件：开第一个块，概览记轮次 / 回炉
+    w.feed({"type": events.TASK_PHASE, "state": "RUNNING",
+            "round": 1, "rework": 0, "note": "开始执行"})
+    ok(len(w._blocks) == 1, "阶段事件开出一个块")
+    ok(w._metrics["round"].text() == "1", "概览轮次记为 1")
+    ok(w._metrics["rework"].text() == "0", "概览回炉记为 0")
+
+    # 工具步：一成一败
+    w.feed({"type": events.TOOL_CALL, "name": "read_file",
+            "args": {"path": "a.py"}, "call_id": "c1"})
+    w.feed({"type": events.TOOL_RESULT, "call_id": "c1", "ok": True,
+            "elapsed": 0.8, "output": "ok"})
+    w.feed({"type": events.TOOL_CALL, "name": "run_shell",
+            "args": {"cmd": "x"}, "call_id": "c2"})
+    w.feed({"type": events.TOOL_RESULT, "call_id": "c2", "ok": False,
+            "elapsed": 1.2, "output": "boom"})
+    ok(w._step_ok == 1 and w._step_fail == 1, "步数记 1 成 / 1 败")
+    ok("1 成 / 1 败" in w._metrics["steps"].text(), "概览步数文案落位")
+
+    # 思考 / 正文 / 产物 / 验收
+    w.feed({"type": events.REASONING, "text": "先看目录结构"})
+    w.feed({"type": events.DELTA, "text": "已读完三个文件。"})
+    w.feed({"type": events.ARTIFACT, "path": "out/a.py", "name": "a.py",
+            "size": 128, "kind": "code"})
+    w.feed({"type": events.ACCEPTANCE, "ok": False, "bad": ["#1 未过"],
+            "evidence": [{"ok": False, "bad": "缺测试"}]})
+    block = w._cur
+    ok(block.reason._used, "思考内容落进当前块")
+    ok("已读完三个文件" in block.text._md, "正文落进当前块")
+    ok(block.has_artifact(), "产物卡标记当前块")
+    ok(block.has_fail(), "验收未过标记当前块为失败")
+
+    # Token 总消耗：取 totals.total
+    w.feed({"type": events.USAGE, "usage": {},
+            "totals": {"prompt": 100, "completion": 50, "total": 150}})
+    ok("150" in w._metrics["token"].text(), "Token 总消耗记为 150")
+
+    # 计划步骤渲染
+    w.feed({"type": events.TASK_PLAN, "steps": [
+        {"text": "摸底", "state": "doing"},
+        {"text": "动手", "state": "todo"}]})
+    ok(w._plan_box.count() == 2, "计划步骤渲染两行")
+
+    # 第二个阶段块：验收通过
+    w.feed({"type": events.TASK_PHASE, "state": "DONE",
+            "round": 2, "rework": 1, "note": "验收通过"})
+    ok(len(w._blocks) == 2, "第二个阶段再开一块")
+
+    # 筛选：仅失败 → 只留有失败的块；仅产物 → 只留有产物的块
+    # 未 show 的 offscreen 窗口里 isVisible() 恒 False，用 isHidden() 读手动显隐。
+    w.filter_box.setCurrentIndex(w.filter_box.findData("fail"))
+    ok(w._blocks[1].isHidden() and not w._blocks[0].isHidden(),
+       "仅失败：通过块隐藏、失败块留着")
+    w.filter_box.setCurrentIndex(w.filter_box.findData("artifact"))
+    ok(not w._blocks[0].isHidden() and w._blocks[1].isHidden(),
+       "仅产物：无产物的通过块隐藏")
+    w.filter_box.setCurrentIndex(w.filter_box.findData("all"))
+    ok(not any(b.isHidden() for b in w._blocks), "全部：两块都显示")
+
+    # 清空：清画面不清账，计数归零、块拆掉
+    w.clear_view()
+    ok(len(w._blocks) == 0 and w._cur is None, "清空后块拆掉")
+    ok(w._step_ok == 0 and w._step_fail == 0 and w._token_total == 0,
+       "清空后步数 / Token 计数归零")
+
+    # 转发口径：只喂自治会话，普通聊天会话不喂
+    class _Holder:
+        def __init__(self, mode):
+            self.observer = ObserverWindow()
+            self.agent = SimpleNamespace(session=SimpleNamespace(mode=mode))
+
+    ha = _Holder("autonomous")
+    MainWindow._feed_observer(ha, {"type": events.TASK_PHASE, "state": "RUNNING",
+                                   "round": 1, "rework": 0, "note": "x"})
+    ok(len(ha.observer._blocks) == 1, "自治会话事件喂进观察窗")
+
+    hc = _Holder("chat")
+    MainWindow._feed_observer(hc, {"type": events.TASK_PHASE, "state": "RUNNING",
+                                   "round": 1, "rework": 0, "note": "x"})
+    ok(len(hc.observer._blocks) == 0, "普通聊天会话不喂观察窗")
+
+    w.close()
+    print(f"\n观察窗测试 {PASS + FAIL}/{PASS + FAIL}，"
+          f"通过 {PASS}，失败 {FAIL}")
+    return 0 if FAIL == 0 else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

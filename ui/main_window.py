@@ -25,6 +25,7 @@ from ui.panels.plan import PlanPanel
 from ui.sidebar import Sidebar
 from ui.widgets import chat_view
 from ui.widgets.chat_view import ChatView
+from ui.widgets.observer import ObserverWindow
 from ui.widgets.panel import Panel
 from ui.widgets.preview import PreviewPanel
 from ui.widgets.top_bar import TopBar
@@ -112,6 +113,7 @@ class MainWindow(CommonMixin, NoteMixin, ProbesMixin, TrayMixin, StatusMixin,
             print(f"[手机接入] 启动失败：{e}")
         self.worker = None
         self.auto_worker = None
+        self.observer = None
         self.mcp = None
 
         self.setAcceptDrops(True)       # 文件拖进来就当输入
@@ -177,6 +179,18 @@ class MainWindow(CommonMixin, NoteMixin, ProbesMixin, TrayMixin, StatusMixin,
     # 方法运行时查本模块命名空间才能命中（见 tests/test_attach.py）。
     def _build_worker(self, agent):
         return AgentWorker(agent, self)
+
+    # ---------- 独立观察窗 ----------
+
+    def _open_observer(self) -> None:
+        """懒建独立观察窗并抬到前台。隐藏后再开复用同一实例，不重建流水。"""
+        if self.observer is None:
+            self.observer = ObserverWindow(self)
+        act = self._active()
+        self.observer.set_model(config.short_model(act.get("model") or ""))
+        self.observer.show()
+        self.observer.raise_()
+        self.observer.activateWindow()
 
     # ---------- 配置 ----------
 
@@ -477,6 +491,7 @@ class MainWindow(CommonMixin, NoteMixin, ProbesMixin, TrayMixin, StatusMixin,
         pv.addWidget(self.task_view, 1)
         self.auto_panel = AutonomousPanel()
         self.auto_panel.delete_requested.connect(self._on_panel_delete_auto)
+        self.auto_panel.open_observer.connect(self._open_observer)
         self.auto_panel_box = Panel("自治任务", self.auto_panel, expanded=False)
         self.auto_panel_box.hide()      # 平时右栏只剩进度；开自治任务时再摊出来
         pv.addWidget(self.auto_panel_box, 0)

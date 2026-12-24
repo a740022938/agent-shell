@@ -120,6 +120,7 @@ class RunnerMixin:
         self._refresh_sidebar()
         self._refresh_status()
         self.status.setText("自治任务已启动 · 规划中")
+        self._open_observer()
 
     def _resume_autonomous(self, tid: str) -> None:
         """从存盘账恢复一条未完成任务（4.1）。
@@ -198,11 +199,16 @@ class RunnerMixin:
         self._refresh_sidebar()
         self._refresh_status()
         self.status.setText("自治任务已恢复 · 接着推进")
+        self._open_observer()
 
     def _start_auto_worker(self, rt) -> None:
         """把自治运行时挂上后台线程并接好事件信号（新建 / 恢复共用）。"""
         self.auto_worker = AutonomousWorker(rt, self)
         rt.emit = self.auto_worker.event.emit
+        # 过程事件（思考 / 工具步 / 正文 / 产物）走的是 agent.emit，不是 rt.emit。
+        # 这里必须把 agent.emit 也接到本线程信号，否则它落到旧普通 worker 的
+        # 信号（已 finished 断连），主区和观察窗都收不到自治轮的过程流水。
+        self.agent.emit = self.auto_worker.event.emit
         self.auto_worker.event.connect(self._on_event)
         self.auto_worker.finished_task.connect(self._on_auto_finished)
         self.auto_worker.start()

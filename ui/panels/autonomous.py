@@ -24,6 +24,7 @@ _STATE_TEXT = {
 
 class AutonomousPanel(QWidget):
     delete_requested = Signal()
+    open_observer = Signal()
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -54,6 +55,10 @@ class AutonomousPanel(QWidget):
         self._arts.setWordWrap(True)
         self._v.addWidget(self._arts)
 
+        self._watch_btn = QPushButton("观察窗")
+        self._watch_btn.setObjectName("ghost")
+        self._watch_btn.setToolTip("打开独立观察窗，看执行过程流水")
+        self._watch_btn.clicked.connect(self.open_observer.emit)
         self._del_btn = QPushButton("停止并删除")
         self._del_btn.setObjectName("ghost")
         self._del_btn.setToolTip("停止当前自治任务并删掉这条账")
@@ -61,6 +66,7 @@ class AutonomousPanel(QWidget):
         self._del_btn.setEnabled(False)
         bar = QHBoxLayout()
         bar.setContentsMargins(0, 0, 0, 0)
+        bar.addWidget(self._watch_btn)
         bar.addStretch(1)
         bar.addWidget(self._del_btn)
         self._v.addLayout(bar)
