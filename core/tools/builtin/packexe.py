@@ -68,6 +68,7 @@ def _tmp_dir() -> Path:
     },
     group="code",
     mode="exec",
+    timeout=MAX_TIMEOUT,
 )
 def package_exe(entry: str, name: str = "", onefile: bool = True,
                 console: bool = True, hidden: str = "", timeout: int = 300) -> str:

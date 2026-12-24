@@ -59,7 +59,7 @@ ACCESS_HINTS = {
 class Tool:
     def __init__(self, name, description, parameters, func,
                  danger=False, group="general", mode="read", meta=None,
-                 par=False):
+                 par=False, timeout=None):
         self.name = name
         self.description = description
         self.parameters = parameters
@@ -68,6 +68,9 @@ class Tool:
         self.mode = "exec" if danger else mode      # read / write / exec
         self.group = group          # 界面分组用：fs / shell / image / media / mcp:<名字>
         self.meta = meta or {}      # 远端工具记着它本来的名字，报错时要还原
+        # 工具级超时（秒）。None = 走调度层按 mode 分档；出图 / 长任务这类
+        # 显式给一个更长的，免得被 write/exec 档 120s 先掐断。
+        self.timeout = timeout
         # 并发安全：true 表示这个工具是纯读、不碰界面、不写共享状态，
         # 模型一次发好几个时可以并发跑（见 core.agent.MAX_PAR）。
         # mode=read 本身不够——ask_user / update_plan / remember 也是 read 档，
@@ -96,25 +99,25 @@ class Tool:
 
 
 def tool(name, description, parameters, danger=False, group="general",
-         mode="read", par=False):
+         mode="read", par=False, timeout=None):
     def deco(fn):
         if name in REGISTRY:
             raise ValueError(f"工具名重复：{name}")
         REGISTRY[name] = Tool(name, description, parameters, fn, danger, group,
-                              mode, par=par)
+                              mode, par=par, timeout=timeout)
         return fn
 
     return deco
 
 
 def register_remote(name, description, parameters, func,
-                    mode="read", group="mcp", meta=None) -> None:
+                    mode="read", group="mcp", meta=None, timeout=None) -> None:
     """注册远端（MCP）工具。它和本地工具走同一张表、同一套权限闸门。
 
     重连会重注册，所以同名直接覆盖，不报错。
     """
     REGISTRY[name] = Tool(name, description, parameters, func,
-                          group=group, mode=mode, meta=meta)
+                          group=group, mode=mode, meta=meta, timeout=timeout)
 
 
 def configure(cfg: dict) -> None:

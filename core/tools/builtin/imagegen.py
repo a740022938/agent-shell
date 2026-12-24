@@ -145,6 +145,7 @@ def _generate(argv: list[str], timeout: int, action: str) -> str:
     },
     group="image",
     mode="exec",
+    timeout=DEFAULT_TIMEOUT,
 )
 def image_generate(prompt: str, width: int = 768, height: int = 1360, steps: int = 6,
                    cfg: float = 1.0, seed: int = -1, negative: str = "",
@@ -180,6 +181,7 @@ def image_generate(prompt: str, width: int = 768, height: int = 1360, steps: int
     },
     group="image",
     mode="exec",
+    timeout=DEFAULT_TIMEOUT,
 )
 def image_edit(init_image: str, prompt: str, width: int = 0, height: int = 0, steps: int = 6,
                cfg: float = 1.0, seed: int = -1, negative: str = "",

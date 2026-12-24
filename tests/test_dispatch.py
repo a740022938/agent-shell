@@ -45,6 +45,12 @@ def reg_fake(name, fn, mode="read"):
         fn, group="test", mode=mode, par=True)
 
 
+def reg_fake_to(name, fn, mode="read", timeout=None):
+    registry.REGISTRY[name] = registry.Tool(
+        name, "测试假工具", {"type": "object", "properties": {}},
+        fn, group="test", mode=mode, par=True, timeout=timeout)
+
+
 # ---------- 1. 失败分类 ----------
 print("— 异常类型归类 —")
 chk("ValueError 归参数", errors.classify(ValueError("缺参"))[0] == errors.PARAM)
@@ -213,6 +219,35 @@ dispatch.clear_cache()
 r = dispatch.run("read_file", {"path": "x.txt"}, backend=backend_slow)
 chk("超时判失败", r["ok"] is False)
 chk("超时类别", r["kind"] == errors.TIMEOUT, r["kind"])
+
+# ---------- 4a. 工具级超时优先于 mode 档位 ----------
+print("— 工具级超时覆盖调度档位 —")
+
+
+def backend_slow_long(name, args):
+    time.sleep(0.3)
+    return "长超时回来"
+
+
+reg_fake_to("img_gen", backend_slow_long, mode="exec", timeout=1.0)
+dispatch.clear_cache()
+r = dispatch.run("img_gen", {"prompt": "x"}, backend=backend_slow_long)
+chk("工具级长超时放行", r["ok"] and "长超时" in r["output"], r)
+
+
+def backend_slow_short(name, args):
+    time.sleep(0.3)
+    return "不该回来"
+
+
+reg_fake_to("short_to", backend_slow_short, mode="exec", timeout=0.1)
+r = dispatch.run("short_to", {}, backend=backend_slow_short)
+chk("工具级短超时掐断", r["ok"] is False and r["kind"] == errors.TIMEOUT, r)
+
+# 没给工具级：exec 档回退到配置档位（这里 120s，后端睡 0.3s 应成功）
+reg_fake_to("no_to", backend_slow_short, mode="exec", timeout=None)
+r = dispatch.run("no_to", {}, backend=backend_slow_short)
+chk("缺省回退档位", r["ok"], r)
 
 # ---------- 4b. 挂起等人工具不套调度限时 ----------
 print("— ask_user 等人超过 read 档限时也不被掐 —")

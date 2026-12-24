@@ -169,8 +169,13 @@ def run(name: str, args: dict, backend=None) -> dict:
             return {"ok": True, "output": cached, "kind": "ok",
                     "cached": True, "elapsed": 0.0}
 
-    deadline = None if name in _NO_DEADLINE else _CFG["timeout"].get(
-        getattr(tool, "mode", "read"), _DEFAULT_TIMEOUT["read"])
+    # 工具级超时优先（出图 / 长任务显式给长一点）；没给再按 mode 分档。
+    if name in _NO_DEADLINE:
+        deadline = None
+    else:
+        deadline = (getattr(tool, "timeout", None)
+                    or _CFG["timeout"].get(
+                        getattr(tool, "mode", "read"), _DEFAULT_TIMEOUT["read"]))
     attempts = 1 + (1 if _CFG["retry"] else 0)
     t0 = time.time()
     last_kind = errors.RUNTIME

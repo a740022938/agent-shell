@@ -57,6 +57,7 @@ from ..registry import tool
     },
     group="shell",
     mode="exec",
+    timeout=300,
 )
 def uninstall_app(path: str = "", silent: str = "", verify: str = "",
                   watch: str = "", own: str = "", clean: bool = False,

@@ -606,6 +606,7 @@ chk("长名字会截断", len(mcp.wire_name("s", "x" * 100)) <= 64)
 class _Srv:
     def __init__(self, tools):
         self.tools = tools
+        self.timeout = None
 
     def call(self, name, args):
         return "ok", False, []
@@ -616,8 +617,9 @@ class _Reg:
         self.items = {}
 
     def register_remote(self, name, description, parameters, func, mode="read",
-                        group="mcp", meta=None):
-        self.items[name] = {"mode": mode, "meta": meta, "group": group}
+                        group="mcp", meta=None, timeout=None):
+        self.items[name] = {"mode": mode, "meta": meta, "group": group,
+                             "timeout": timeout}
 
 
 r = _Reg()

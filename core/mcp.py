@@ -348,6 +348,7 @@ class Manager:
         # 个别工具单独提权：{"browser_click": "write"}。整台 server 提权太粗，
         # 读页面和点按钮的风险差得远，按工具分开更实在。
         per_tool = {str(k): str(v) for k, v in (spec.get("tool_modes") or {}).items()}
+        per_tool_to = {str(k): float(v) for k, v in (spec.get("tool_timeouts") or {}).items()}
         for t in srv.tools:
             tname = t.get("name")
             if not tname:
@@ -362,6 +363,8 @@ class Manager:
                 desc = desc[:900] + "…"
             schema = t.get("inputSchema") or {"type": "object", "properties": {}}
             tmode = per_tool.get(tname) or per_tool.get(wire) or mode
+            t_timeout = (per_tool_to.get(tname) or per_tool_to.get(wire)
+                         or getattr(srv, "timeout", None))
             registry.register_remote(
                 name=wire,
                 description=desc,
@@ -370,6 +373,7 @@ class Manager:
                 mode=tmode,
                 group=f"mcp:{name}",
                 meta={"server": name, "tool": tname, "wire": wire},
+                timeout=t_timeout,
             )
 
     @staticmethod
