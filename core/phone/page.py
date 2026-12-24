@@ -89,6 +89,16 @@ PAGE = r"""<!DOCTYPE html>
   .tr-result.open .tr-body { display: block; }
   .tr-result .caret { transition: transform .15s; }
   .tr-result.open .caret { transform: rotate(90deg); }
+  /* 一轮工具流水折叠容器 */
+  .tool-flow { margin: 4px 0; }
+  .tf-head { background: none; border: none; padding: 0; font: inherit; width: 100%; text-align: left;
+    color: var(--sub); cursor: pointer; display: flex; gap: 6px; align-items: center; }
+  .tf-head b { color: var(--ink); }
+  .tf-head .tf-fail { color: var(--warn); }
+  .tf-body { display: none; flex-direction: column; gap: 8px; margin-top: 6px; }
+  .tool-flow.open .tf-body { display: flex; }
+  .tool-flow .caret { transition: transform .15s; }
+  .tool-flow.open .caret { transform: rotate(90deg); }
   /* 抽屉浮层：遮罩 + 底部面板（会话列表 / 设置共用） */
   #mask { position: fixed; inset: 0; background: rgba(20,24,32,.35); z-index: 10; display: none; }
   #mask.open { display: block; }
@@ -246,6 +256,7 @@ const newSessionBtn = document.getElementById("newSession");
 let busy = false;
 let currentBubble = null;
 let currentReason = null;
+let currentFlow = null;
 let pendingImgs = [];
 let providers = [];
 let settings = null;
@@ -523,8 +534,31 @@ function fmtElapsed(e) {
   return ` · ${n.toFixed(1)}s`;
 }
 
-function renderToolResult(ev) {
-  const box = addDiv("tr-result");
+function makeFlow() {
+  const box = document.createElement("div");
+  box.className = "tool-flow";
+  const head = document.createElement("button");
+  head.className = "tf-head";
+  const body = document.createElement("div");
+  body.className = "tf-body";
+  box.appendChild(head); box.appendChild(body);
+  feed.appendChild(box);
+  const flow = { box, head, body, total: 0, ok: 0, fail: 0 };
+  head.onclick = () => box.classList.toggle("open");
+  refreshFlow(flow);
+  return flow;
+}
+
+function refreshFlow(flow) {
+  let st = "";
+  if (flow.fail > 0) st = ` · <span class="tf-fail">失败 ${flow.fail}</span>`;
+  else if (flow.ok > 0) st = ` · 成功 ${flow.ok}`;
+  flow.head.innerHTML = `🔧 <b>${flow.total} 个工具</b>${st} <span class="caret">▸</span>`;
+}
+
+function renderToolResult(ev, mount) {
+  const box = document.createElement("div");
+  box.className = "tr-result";
   const ok = ev.ok ? "成功" : "失败";
   const head = document.createElement("button");
   head.className = "tr-head";
@@ -535,6 +569,7 @@ function renderToolResult(ev) {
   head.onclick = () => box.classList.toggle("open");
   box.appendChild(head);
   box.appendChild(body);
+  (mount || feed).appendChild(box);
 }
 
 function renderArtifact(ev) {
@@ -647,12 +682,23 @@ function handle(ev) {
       currentReason.count.textContent = currentReason.body.textContent.length;
       break;
     }
-    case "tool_call":
-      addDiv("tool", `<b>${esc(ev.name)}</b> ${esc(JSON.stringify(ev.args || {}))}`);
+    case "tool_call": {
+      if (!currentFlow) currentFlow = makeFlow();
+      currentFlow.total++;
+      const tCall = document.createElement("div");
+      tCall.className = "tool";
+      tCall.innerHTML = `<b>${esc(ev.name)}</b> ${esc(JSON.stringify(ev.args || {}))}`;
+      currentFlow.body.appendChild(tCall);
+      refreshFlow(currentFlow);
       break;
-    case "tool_result":
-      renderToolResult(ev);
+    }
+    case "tool_result": {
+      if (!currentFlow) currentFlow = makeFlow();
+      if (ev.ok) currentFlow.ok++; else currentFlow.fail++;
+      renderToolResult(ev, currentFlow.body);
+      refreshFlow(currentFlow);
       break;
+    }
     case "question": renderQuestion(ev); break;
     case "approval": renderApproval(ev); break;
     case "grant": renderGrant(ev); break;
@@ -673,6 +719,7 @@ function handle(ev) {
       }
       currentBubble = null;
       currentReason = null;
+      currentFlow = null;
       setBusy(false);
       break;
     }
@@ -773,6 +820,7 @@ function clearFeed() {
   feed.innerHTML = "";
   currentBubble = null;
   currentReason = null;
+  currentFlow = null;
 }
 
 function renderArtCard(art) {
@@ -891,6 +939,7 @@ sendBtn.onclick = async () => {
   setBusy(true);
   currentBubble = null;
   currentReason = null;
+  currentFlow = null;
   await postJSON("/api/chat", { text, images: ids });
 };
 
