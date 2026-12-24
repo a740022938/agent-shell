@@ -19,7 +19,8 @@ sys.path.insert(0, str(ROOT))
 from PySide6.QtGui import QCloseEvent                      # noqa: E402
 from PySide6.QtWidgets import QApplication                 # noqa: E402
 
-from core import config                                     # noqa: E402
+from core import config, searxng                              # noqa: E402
+searxng.stop = lambda cfg=None: None                          # 桩掉，收口别真扫进程杀 searxng
 
 _tmp = Path(tempfile.mkdtemp(prefix="agent-close-"))
 config.CONFIG_FILE = _tmp / "config.json"

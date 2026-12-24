@@ -12,7 +12,7 @@ from PySide6.QtWidgets import (
     QScrollArea, QSplitter, QStackedWidget, QVBoxLayout, QWidget,
 )
 
-from core import config, jobs, store, tools
+from core import config, jobs, searxng, store, tools
 from core.agent import Agent
 from core.phone import PhoneServer, netutil
 from core.session import Session
@@ -616,6 +616,10 @@ class MainWindow(CommonMixin, NoteMixin, ProbesMixin, TrayMixin, StatusMixin,
                 self.phone_server.stop()
             except Exception:                 # noqa: BLE001
                 pass
+        try:
+            searxng.stop(self.cfg)
+        except Exception:                 # noqa: BLE001  关窗口别为了它报错
+            pass
         self._save_session()
         if getattr(self, "tray", None):
             self.tray.hide()
