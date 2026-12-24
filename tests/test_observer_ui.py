@@ -43,6 +43,8 @@ def main():
     w.feed({"type": events.TASK_PHASE, "state": "RUNNING",
             "round": 1, "rework": 0, "note": "开始执行"})
     ok(len(w._blocks) == 1, "阶段事件开出一个块")
+    from PySide6.QtWidgets import QLabel
+    ok(isinstance(w._cur.head, QLabel), "块头是 QLabel（能渲染富文本，不裸露 HTML）")
     ok(w._metrics["round"].text() == "1", "概览轮次记为 1")
     ok(w._metrics["rework"].text() == "0", "概览回炉记为 0")
 

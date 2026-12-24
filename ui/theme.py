@@ -397,6 +397,7 @@ QPushButton#stepHead:hover {{ color:{c['accent']}; }}
 QPushButton#stepHead[state="run"] {{ color:{c['warn']}; }}
 QPushButton#stepHead[state="done"] {{ color:{c['ok']}; }}
 QPushButton#stepHead[state="fail"] {{ color:{c['err']}; }}
+QLabel#stepHead {{ background:transparent; font-size:12px; padding:2px 0; }}
 QLabel#stepLine {{ background:transparent; padding:1px 0; }}
 
 /* 顶上那一条：灯 + 模型 + 本轮进度 + 停止 */

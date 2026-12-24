@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import time
 
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtWidgets import (
     QComboBox, QDialog, QHBoxLayout, QLabel, QPushButton, QScrollArea,
     QSplitter, QVBoxLayout, QWidget,
@@ -51,6 +51,23 @@ _STATE_COLOR = {
 _MARK = {"todo": "○", "doing": "◐", "done": "●", "skip": "–"}
 
 
+class _HeadLabel(QLabel):
+    """阶段块折叠头：QLabel 才吃富文本（QPushButton 不渲染 HTML），点击收折。"""
+
+    toggled = Signal(bool)
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setCursor(Qt.PointingHandCursor)
+        self._open = True
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.LeftButton:
+            self._open = not self._open
+            self.toggled.emit(self._open)
+        super().mousePressEvent(event)
+
+
 def _esc(s) -> str:
     return str(s or "").replace("&", "&amp;").replace("<", "&lt;") \
         .replace(">", "&gt;")
@@ -63,6 +80,7 @@ class RoundBlock(QWidget):
         super().__init__(parent)
         self._seq = seq
         self._state = state
+        self._note = note
         self._has_fail = False
         self._has_artifact = False
         self._body_md = ""
@@ -71,11 +89,8 @@ class RoundBlock(QWidget):
         v.setContentsMargins(0, 0, 0, 0)
         v.setSpacing(3)
 
-        self.head = QPushButton("")
+        self.head = _HeadLabel()
         self.head.setObjectName("stepHead")
-        self.head.setCursor(Qt.PointingHandCursor)
-        self.head.setCheckable(True)
-        self.head.setChecked(True)
         self.head.toggled.connect(self._toggle)
         v.addWidget(self.head)
 
@@ -104,7 +119,7 @@ class RoundBlock(QWidget):
         self.accept.hide()
         bv.addWidget(self.accept)
 
-        self._paint_head(note)
+        self._paint_head()
 
     # ---------- 写入 ----------
 
@@ -163,20 +178,23 @@ class RoundBlock(QWidget):
 
     # ---------- 外观 ----------
 
-    def _paint_head(self, note: str) -> None:
+    def _paint_head(self) -> None:
         c = theme.colors()
         col = c.get(_STATE_COLOR.get(self._state, "muted"), c.get("muted"))
         label = _STATE_TEXT.get(self._state, self._state)
         seq = f"R{self._seq:02d}"
-        tail = f" · {_esc(note)}" if note else ""
+        tail = f" · {_esc(self._note)}" if self._note else ""
+        arrow = "▾" if self.head._open else "▸"
         self.head.setText(
             f'<span style="color:{col}">●</span>&nbsp;&nbsp;'
             f'<b>{seq}</b>&nbsp;&nbsp;'
             f'<span style="color:{c.get("fg")}">{_esc(label)}</span>'
-            f'<span style="color:{c.get("muted")};font-size:11px">{tail}</span>')
+            f'<span style="color:{c.get("muted")};font-size:11px">{tail}</span>'
+            f'&nbsp;&nbsp;<span style="color:{c.get("muted")}">{arrow}</span>')
 
     def _toggle(self, on: bool) -> None:
         self.body.setVisible(on)
+        self._paint_head()
 
 
 class ObserverWindow(QDialog):
