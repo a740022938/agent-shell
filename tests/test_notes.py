@@ -15,6 +15,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from core import config, events, tools, verify          # noqa: E402
+from core import pending, memory as mem                  # noqa: E402
 from core.agent import Agent                            # noqa: E402
 from core.session import Session                        # noqa: E402
 
@@ -111,6 +112,9 @@ class Mock(BaseHTTPRequestHandler):
 
 
 work = Path(tempfile.mkdtemp(prefix="note-"))
+_mem_tmp = Path(tempfile.mkdtemp(prefix="note-mem-"))
+pending.PATH = _mem_tmp / "pending.md"
+mem.PATH = _mem_tmp / "memory.md"
 srv = HTTPServer(("127.0.0.1", 18769), Mock)
 threading.Thread(target=srv.serve_forever, daemon=True).start()
 
@@ -149,6 +153,8 @@ chk("结束原因里也带证据",
 chk("DONE 事件带出沉淀候选",
     any(e["type"] == events.DONE and e.get("memory_candidates") for e in got),
     [e.get("memory_candidates") for e in got if e["type"] == events.DONE])
+pend_rows = pending._read()
+chk("收口候选进了待定候选账", any("note-e2e.txt" in r["text"] for r in pend_rows), pend_rows)
 
 # 再发一轮：这一轮的请求里绝不能出现 role=note
 a.add_user("再说一句")
@@ -157,6 +163,10 @@ a.run()
 leaked = [m for req in Mock.seen for m in req if m.get("role") == "note"]
 chk("note 一条都没漏进请求（不回灌模型）", not leaked, leaked)
 chk("两轮都真的发了请求", len(Mock.seen) >= 3, len(Mock.seen))
+sys_msgs = [m for req in Mock.seen for m in req if m.get("role") == "system"]
+chk("第二轮 system 带上待定候选段",
+    any("待定沉淀候选" in (m.get("content") or "") for m in sys_msgs),
+    [m.get("content", "")[:40] for m in sys_msgs])
 
 srv.shutdown()
 

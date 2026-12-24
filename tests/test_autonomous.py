@@ -17,7 +17,7 @@ sys.path.insert(0, str(ROOT))
 
 from core.tools import registry                      # noqa: E402
 from core.tools.loader import load_builtin           # noqa: E402
-from core import projects                             # noqa: E402
+from core import projects, pending                    # noqa: E402
 from core.autonomous import critic, guard, task as taskmod  # noqa: E402
 from core.autonomous.runtime import (                # noqa: E402
     Runtime, clean_plan, _plan_tool_allow)
@@ -64,8 +64,10 @@ def main() -> int:
     saved_dir = taskmod._OVERRIDE_DIR
     saved_work = registry.WORK_DIR
     saved_proj = projects.PATH
+    saved_pending = pending.PATH
     taskmod._OVERRIDE_DIR = tmp
     projects.PATH = tmp / "projects.md"
+    pending.PATH = tmp / "pending.md"
 
     try:
         # ── 0. 计划行过滤 ──
@@ -1025,6 +1027,7 @@ def main() -> int:
         taskmod._OVERRIDE_DIR = saved_dir
         registry.WORK_DIR = saved_work
         projects.PATH = saved_proj
+        pending.PATH = saved_pending
         for f in tmp.rglob("*"):
             if f.is_file():
                 f.unlink()

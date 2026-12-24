@@ -81,22 +81,23 @@ def main():
     check("facts 比 full 短", len(facts) < len(full), f"{len(facts)} < {len(full)}")
     check("三档都不为空（别把提示也关没了）", all(x.strip() for x in (off, facts, full)))
 
-    print("\n[3b] 出口总长收口（裁剪顺序：索引 → 项目卡 → 记忆结论）")
-    # 三段都撑过 limit：先丢最近会话索引，再丢项目卡，最后才截记忆结论。
+    print("\n[3b] 出口总长收口（裁剪顺序：索引 → 待定候选 → 项目卡 → 记忆结论）")
+    # 四段都撑过 limit：先丢最近会话索引，再丢待定候选，再丢项目卡，最后才截记忆结论。
     text = "记忆结论" * 30
     proj = "项目卡" * 30
     recent = "最近会话索引" * 30
-    capped = agent._cap_digest(text, proj, recent, 60)
+    pend = "待定候选" * 30
+    capped = agent._cap_digest(text, proj, recent, pend, 60)
     check("收口后接近上限（省略号占一字）", len(capped) <= 61, len(capped))
     check("先砍最近会话索引", "最近会话索引" not in capped, capped)
     check("其次保住记忆结论", "记忆结论" in capped, capped)
 
     # 只超长一点点：项目卡先被剥离，记忆结论完整。
-    capped2 = agent._cap_digest("记忆结论完整一段话", "项目卡" * 20, "", 60)
+    capped2 = agent._cap_digest("记忆结论完整一段话", "项目卡" * 20, "", "", 60)
     check("项目卡先于记忆结论被剥", "项目卡" not in capped2 and "记忆结论" in capped2, capped2)
 
     # 记忆结论本身就超上限：兜底尾部截断带省略号。
-    capped3 = agent._cap_digest("啊" * 200, "", "", 60)
+    capped3 = agent._cap_digest("啊" * 200, "", "", "", 60)
     check("记忆结论兜底截断带省略号", capped3.rstrip().endswith("…"), capped3[-20:])
 
     print("\n[4] 设置页写回")

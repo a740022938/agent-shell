@@ -4,6 +4,7 @@
 recall 是给「想找更早某条细节」用的。
 """
 from ... import memory as mem
+from ... import pending
 from ..registry import tool
 
 
@@ -27,7 +28,14 @@ from ..registry import tool
     mode="read",
 )
 def remember(text: str, section: str = "其它") -> str:
-    return mem.remember(section, text)
+    receipt = mem.remember(section, text)
+    # 记进长期记忆后，把候选账里说同一件事的勾掉；失败回执（空内容/超长）不销。
+    if not receipt.startswith(("没写内容", "这条太长")):
+        try:
+            pending.consume(text)
+        except Exception:  # noqa: BLE001 核销失败不挡记记忆
+            pass
+    return receipt
 
 
 @tool(

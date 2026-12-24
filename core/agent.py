@@ -20,8 +20,8 @@ import time
 from pathlib import Path
 
 from . import (artifacts, attach, config, context, events, handoff, journal, memory,
-               nudge, ocr, presets, projects, route, secret, smalltalk, store, summary,
-               toolnames, tools, verify, watchdog)
+               nudge, ocr, pending, presets, projects, route, secret, smalltalk,
+               store, summary, toolnames, tools, verify, watchdog)
 from .client import LLMClient
 from .logging import log, log_exec
 from .session import Session
@@ -224,8 +224,9 @@ OFF_HINT = ("（这一档没开跨会话记忆，所以上面没有历史事实�
 DIGEST_TOTAL_CHARS = 4000
 
 
-def _cap_digest(text: str, proj: str, recent: str, limit: int) -> str:
-    """按固定顺序收口三段：先砍最近会话索引 → 再砍项目卡尾部 → 记忆结论最后动。
+def _cap_digest(text: str, proj: str, recent: str, pend: str, limit: int) -> str:
+    """按固定顺序收口四段：先砍最近会话索引 → 再砍待定候选 → 再砍项目卡尾部 →
+    记忆结论最后动。
 
     只在出口收口，不改各段内部单段预算与策略；装不下的段整段剥离，不从
     记忆结论 / 项目卡字段中间硬切断。
@@ -233,20 +234,25 @@ def _cap_digest(text: str, proj: str, recent: str, limit: int) -> str:
     def join(*parts: str) -> str:
         return "\n\n".join(p for p in parts if p)
 
-    if len(join(text, proj, recent)) <= limit:
-        return join(text, proj, recent)
+    if len(join(text, proj, pend, recent)) <= limit:
+        return join(text, proj, pend, recent)
 
     # 1) 先砍最近会话索引（纯索引，需要时可 find_sessions 现查）。
     recent = ""
-    if len(join(text, proj, recent)) <= limit:
-        return join(text, proj, recent)
+    if len(join(text, proj, pend, recent)) <= limit:
+        return join(text, proj, pend, recent)
 
-    # 2) 再剥离项目卡整段；仍超才动记忆结论。
+    # 2) 再剥离待定候选（仍成立可 remember 现记，不必常驻上下文）。
+    pend = ""
+    if len(join(text, proj, pend, recent)) <= limit:
+        return join(text, proj, pend, recent)
+
+    # 3) 再剥离项目卡整段；仍超才动记忆结论。
     proj = ""
-    if len(join(text, proj, recent)) <= limit:
-        return join(text, proj, recent)
+    if len(join(text, proj, pend, recent)) <= limit:
+        return join(text, proj, pend, recent)
 
-    # 3) 记忆结论段最后动：仍超才从结论尾部截断（保开头结论性信息）。
+    # 4) 记忆结论段最后动：仍超才从结论尾部截断（保开头结论性信息）。
     return text[:limit].rstrip() + "…"
 
 
@@ -282,7 +288,8 @@ def memory_digest(sid: str = "", cfg: dict = None) -> str:
     if mode != "facts":
         recent = recent_digest(sid)
 
-    return _cap_digest(text, proj, recent, DIGEST_TOTAL_CHARS)
+    pend = pending.digest()
+    return _cap_digest(text, proj, recent, pend, DIGEST_TOTAL_CHARS)
 
 
 # 工具把图片回传给我时的标记。MCP server 的 image content 由 core/mcp.py# 存进附件仓库后只回一个 id，这里剥出来换成真正的图。
@@ -1823,6 +1830,10 @@ class Agent:
             pass
         cands = self._memory_candidates()
         if cands:
+            try:
+                pending.add(cands, self.session.id)
+            except Exception:  # noqa: BLE001 入账失败不挡收工
+                pass
             try:
                 self.session.add_note(
                     "本轮可沉淀候选：" + "；".join(cands) +
