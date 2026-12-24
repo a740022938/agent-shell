@@ -348,6 +348,9 @@ class SettingsDialog(QDialog):
         self.tabs.addTab(self.tools_page, "工具")
         self.tabs.addTab(self.plug_page, "插头")
         self.tabs.addTab(self.storage_page, "存储")
+        # 标题跟随当前页签：直达「插头」页时，窗口名别还停在「设置」
+        self.tabs.currentChanged.connect(self._sync_title)
+        self._sync_title()
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(12, 12, 12, 12)
@@ -358,6 +361,10 @@ class SettingsDialog(QDialog):
         self._load_provider()
 
     # ---------- 服务商 ----------
+
+    def _sync_title(self, *_):
+        """窗口标题随当前页签走：设置 · 模型 / 工具 / 插头 / 存储。"""
+        self.setWindowTitle(f"设置 · {self.tabs.tabText(self.tabs.currentIndex())}")
 
     def _launch_switch(self, name: str) -> bool:
         """启动器那块点「切过去」：只把上面的服务商下拉换过去。
