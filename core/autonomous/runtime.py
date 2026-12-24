@@ -17,7 +17,7 @@ import shutil
 import time
 from pathlib import Path
 
-from .. import config, events, projects
+from .. import config, events, memory, projects
 from ..tools import registry as treg
 from . import critic, guard, task as taskmod
 from .guard import Guard
@@ -498,7 +498,7 @@ class Runtime:
         summary = (task["result"].get("summary") or "").strip() or task.get("title") or ""
         arts = [a for a in (task.get("artifacts") or [])
                 if isinstance(a, dict) and a.get("path")]
-        change = summary[:projects.MAX_VALUE_CHARS]
+        change = memory.tighten_summary(summary, memory.CARD_CHANGE_CHARS)
         if arts:
             change = f"{change}（产物 {len(arts)} 项）"
         try:

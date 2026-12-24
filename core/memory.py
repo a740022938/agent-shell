@@ -20,10 +20,14 @@ PATH: Path = config.ROOT / "data" / "memory.md"
 BACKUP_DIR: Path = config.ROOT / "data" / "memory.bak"
 
 MAX_ITEMS = 80          # 总条数软上限，超了只提醒、不自动删
-MAX_ITEM_CHARS = 200    # 单条长度上限
+MAX_ITEM_CHARS = 200    # 落 L3 单条长度上限（remember 校验用，别动）
 DIGEST_CHARS = 4000     # 注入 system prompt 的字数预算
 STALE_DAYS = 180        # 超过这个天数没更新的，整理时列出来让人看一眼
 KEEP_BACKUPS = 5        # 备份留几份
+# 候选 / 项目卡摘要这类「提示性短句」的收紧上限，比落 L3 短：只是摆给模型判断用，
+# 不需要把整段结论或表格带进去。
+CAND_CHARS = 80         # 普通轮候选结论单条上限
+CARD_CHANGE_CHARS = 120  # 项目卡「最近改动」单条上限
 
 HEAD = """# 记忆
 
@@ -80,6 +84,33 @@ def _write(sections: list[tuple[str, list[tuple[str, str]]]]) -> None:
 
 def count() -> int:
     return sum(len(items) for _, items in _read())
+
+
+# 候选 / 摘要收短句的断句符：中文句读、分号、换行，以及英文句点后跟空格
+# （版本号 v1.2.3 里句点后无空格，不会被误断）。
+_SENT_SPLIT = re.compile(r"[。！？；;\n]|\.\s")
+
+
+def tighten_summary(text: str, limit: int) -> str:
+    """把模型结论收成一句干净短句：切首句、剥 markdown 噪声、按上限截断。
+
+    只做规则化清洗，不替模型判断内容取舍；空串返回空。
+    - 切句：在句读 / 分号 / 换行 / 英文句点+空格处断，取第一段；
+    - 噪声：含表格管道符时截到第一个 `|` 前；剥行首列表 / 引用符号；
+    - 截断：超 limit 裁掉并补省略号（限长内不补）。
+    """
+    body = (text or "").strip()
+    if not body:
+        return ""
+    parts = _SENT_SPLIT.split(body, maxsplit=1)
+    body = (parts[0] if parts else body).strip()
+    body = " ".join(body.split())
+    if "|" in body:                       # 表格行：管道符视为表格片段，截到它前面
+        body = body.split("|", 1)[0].strip()
+    body = body.lstrip(">*-–—· ").strip()
+    if len(body) > limit:
+        body = body[:limit].rstrip() + "…"
+    return body
 
 
 # ── 文本比对：判断「这两条是不是在说同一件事」 ──

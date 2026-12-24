@@ -1809,8 +1809,9 @@ class Agent:
         out: list[str] = []
         said = (getattr(self, "_said", "") or "").strip()
         if said:
-            head = said.split("。", 1)[0].strip() or said
-            out.append(head[:memory.MAX_ITEM_CHARS])
+            head = memory.tighten_summary(said, memory.CAND_CHARS)
+            if head:
+                out.append(head)
         arts = [a for a in (getattr(self, "_artifacts", None) or [])
                 if isinstance(a, dict) and a.get("path")]
         for a in arts[:5]:
