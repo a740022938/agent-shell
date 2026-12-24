@@ -137,6 +137,31 @@ def main() -> int:
         got = nudge.readonly_cmd(cmd)
         chk(f"{'只读' if want else '会改东西'}：{cmd[:28]!r}", got == want, got)
 
+    print("— run_python 探查脚本也认空转 —")
+    for code, want in [
+        ("print(len(rows)); print(rows[:5])", True),
+        ("import os; print(os.listdir('D:/x'))", True),
+        ("open('out.txt', 'w').write('x')", False),
+        ("df.to_csv('a.csv')", False),
+        ("import json; json.dump(d, f)", False),
+        ("", False),
+    ]:
+        got = nudge.readonly_py({"code": code})
+        chk(f"{'只读' if want else '会改东西'}：{code[:26]!r}", got == want, got)
+    chk("给的是 file 脚本：读不到内容，不判只读", not nudge.readonly_py({"file": "x.py"}))
+
+    g = nudge.Nudge()
+    outs = [g.feed("run_python", {"code": f"print({i})"}, f"第{i}次目录 " * 8) for i in range(1, 4)]
+    chk("python 探查前两条不吭声", outs[0] == "" and outs[1] == "", outs[:2])
+    chk("python 探查第 3 条提醒", "只读命令" in outs[2] and "探查脚本" in outs[2], outs[2][:90])
+    g2 = nudge.Nudge()
+    g2.feed("run_python", {"code": "open('o.txt','w').write('x')"}, "写好了")
+    chk("python 写盘脚本不算空转、账清零", g2.shell_reads == 0, g2.shell_reads)
+    g3 = nudge.Nudge()
+    for i in range(nudge.HARD_SHELL):
+        g3.feed("run_python", {"code": f"print({i})"}, "输出 " * 10)
+    chk("python 探查满线也节流", not g3.allow("run_python", {"code": "print(9)"})["ok"], g3.shell_reads)
+
     g = nudge.Nudge()
     outs = [g.feed("run_shell", {"command": f"dir D:\\x{i}"}, f"第{i}次目录 " * 8) for i in range(1, 4)]
     chk("前两条只读命令不吭声", outs[0] == "" and outs[1] == "", outs[:2])

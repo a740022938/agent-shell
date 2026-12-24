@@ -118,6 +118,39 @@ def readonly_cmd(cmd) -> bool:
     return True
 
 
+# run_python 代码里出现这些标记，就当成"会改东西"，不算只读探查。
+# 判不准一律往"不是只读"倒：误拦真活儿代价大，少省几刀代价小。
+PY_WRITE_MARKS = (
+    "open(", "with open", ".write(", ".writelines(", "os.remove", "os.unlink",
+    "os.rmdir", "os.rename", "os.replace", "shutil", "os.makedirs", "os.mkdir",
+    ".unlink(", "rmtree", ".save(", "json.dump", ".to_csv", ".to_excel",
+    "pickle.dump", "np.save", "savefig", "imwrite", "image.save", "os.chmod",
+)
+
+
+def readonly_py(args: dict) -> bool:
+    """这段 Python 是不是纯只读探查（打印 / 计算 / 读数据结构，不碰文件系统）。
+
+    只看 code 里的写盘标记；跑 .py 文件（file 参数）读不到内容，保守算"不是只读"，
+    不猜脚本里头写了什么。
+    """
+    args = args or {}
+    code = str(args.get("code") or "").strip()
+    if not code:
+        return False                      # 给的是 file：不判只读
+    low = code.lower()
+    return not any(m in low for m in PY_WRITE_MARKS)
+
+
+def _exec_readonly(name: str, args: dict) -> bool:
+    """执行侧（shell / python）这一刀是不是"只看不改"。"""
+    if name == "run_shell":
+        return readonly_cmd((args or {}).get("command"))
+    if name == "run_python":
+        return readonly_py(args)
+    return False
+
+
 def _act_of(name: str, args: dict) -> str:
     """这个动作的名字（desk_step 的 action 在参数里）。"""
     if name == "desk_step":
@@ -231,13 +264,14 @@ class Nudge:
         """
         # 只读命令扫盘：到线就节流，不是断头——只读任务本来就得用 shell，拦死就没路了。
         # 拦一次把账退一格：下一条同类命令能过，之后每两条拦一条。
-        if name == "run_shell" and readonly_cmd((args or {}).get("command")):
+        if name in ("run_shell", "run_python") and _exec_readonly(name, args):
             if self.shell_reads >= HARD_SHELL:
                 self.shell_blocks += 1
                 n = self.shell_reads
                 self.shell_reads = HARD_SHELL - 1
                 return {"ok": False, "n": n, "kind": "shell", "why":
-                        f"系统拦截：这一轮已经连着跑了 {n} 条只读命令（dir / type / findstr 这类），"
+                        f"系统拦截：这一轮已经连着跑了 {n} 条只读命令 / 探查脚本"
+                        "（dir / type / findstr 这类，或只打印结果的 Python 脚本），"
                         "盘面翻了一堆，一个结论都没落地。这一条先不放行——"
                         "下一条同类命令会过，但之后每两条拦一条，直到你真动手改东西。"
                         "\n更要紧的是换路：要目录用 list_dir、按名找文件用 find_files、"
@@ -277,15 +311,15 @@ class Nudge:
                     + (f"（看到 {HARD_READ} 刀我就把看的路关掉）" if self.reads < HARD_READ else "")
                 )
 
-        # 1.5) 只读命令扫盘：run_shell 不在"看类"里，这条账得单独记
-        if ok and name == "run_shell":
-            cmd = str(args.get("command") or "")
-            if readonly_cmd(cmd):
+        # 1.5) 只读命令扫盘：run_shell / run_python 不在"看类"里，这条账得单独记
+        if ok and name in ("run_shell", "run_python"):
+            if _exec_readonly(name, args):
                 self.shell_reads += 1
                 if self.shell_reads in (SHELL_READ_AT,) and f"shell{self.shell_reads}" not in self._fired:
                     self._fired.add(f"shell{self.shell_reads}")
                     tips.append(
-                        f"系统提示：这一轮已经连着跑了 {self.shell_reads} 条只读命令（dir / type / findstr 这类），"
+                        f"系统提示：这一轮已经连着跑了 {self.shell_reads} 条只读命令 / 探查脚本"
+                        "（dir / type / findstr 这类，或只打印结果的 Python），"
                         "一次也没改东西。要目录去 list_dir、找文件用 find_files、搜内容用 grep、"
                         "读正文用 read_file——它们一次给全的结构化结果，比一条条翻 shell 输出省事得多。"
                         f"（到 {HARD_SHELL} 条我就开始拦）"
@@ -317,7 +351,7 @@ class Nudge:
             )
         self.last_out = out
 
-        if ok and name not in ("run_shell",):
+        if ok and name not in ("run_shell", "run_python"):
             self.shell_reads = 0            # 换工具了（尤其换回结构化工具）：扫盘的账清了
 
         # 动手成功就清账：往前走了，之前的"看太多"不算数了
