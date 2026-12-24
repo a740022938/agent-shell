@@ -212,6 +212,29 @@ chk("走 registry.call 也能用",
 chk("工具报错时前缀标明",
     tools.call("mcp__mk__boom", {}).startswith("（工具报错）"))
 
+print("— 拔插与缺失降级 —")
+cfg2 = {"work_dir": ".", "access": "standard",
+        "mcp": {"servers": {
+            "ok2": spec(),
+            "broken": {"command": str(TMP / "nope.exe"), "args": [], "mode": "read"},
+            "off2": spec(enabled=False),
+        }}}
+mgr2 = mcp.Manager()
+errs = mgr2.load(cfg2, TMP)
+chk("加载不抛、坏 server 的错误被记下", len(errs) == 1 and "broken" in errs[0], errs)
+chk("坏 server 没注册任何工具",
+    not any(t.meta.get("server") == "broken" for t in tools.REGISTRY.values()))
+chk("停用 server 没注册任何工具",
+    not any(t.meta.get("server") == "off2" for t in tools.REGISTRY.values()))
+chk("好 server 工具正常在册",
+    any(t.meta.get("server") == "ok2" for t in tools.REGISTRY.values()))
+
+from core.tools import dispatch  # noqa: E402
+res = dispatch.run("mcp__broken__echo", {"text": "x"})
+chk("缺失 server 上的工具调用结构化失败、不抛崩",
+    res["ok"] is False and bool(res["output"]), (res["ok"], res["output"][:60]))
+mgr2.close()
+
 print("— 权限档 —")
 tools.configure({**cfg, "access": "read"})
 chk("只读档也能用 MCP 只读工具",

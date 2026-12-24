@@ -47,7 +47,7 @@ _TEXT_RULES = [
     )),
     (NOT_FOUND, (
         "filenotfound", "no such file", "找不到文件", "找不到路径", "找不到控件",
-        "找不到文本", "does not exist", "系统找不到指定的", "element not found",
+        "找不到文本", "找不到命令", "does not exist", "系统找不到指定的", "element not found",
         "no element", "没有找到", "命令不存在", "commandnotfound", "不是内部或外部命令",
         "cannot find", "cannot open", "unable to find",
     )),

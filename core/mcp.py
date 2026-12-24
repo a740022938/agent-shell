@@ -333,10 +333,12 @@ class Manager:
             except MCPError as e:
                 srv.last_error = str(e)
                 self.errors.append(f"{name}: {e}")
+                srv.close()
                 continue
             except Exception as e:                        # noqa: BLE001
                 srv.last_error = f"{type(e).__name__}: {e}"
                 self.errors.append(f"{name}: {srv.last_error}")
+                srv.close()
                 continue
             self._register(name, srv, spec, registry)
         return self.errors
