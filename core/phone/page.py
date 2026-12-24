@@ -709,6 +709,11 @@ function handle(ev) {
       break;
     case "error":
       addDiv("err", esc(ev.message || "出错了"));
+      // 兜底解锁：后端正常会紧跟一条 done 收尾；万一漏发，这里也不能把按钮一直卡成忙。
+      currentBubble = null;
+      currentReason = null;
+      currentFlow = null;
+      setBusy(false);
       break;
     case "done": {
       const msgEl = currentBubble ? currentBubble.parentElement : null;

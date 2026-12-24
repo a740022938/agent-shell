@@ -927,12 +927,14 @@ class Agent:
                 except Exception as e:
                     log(f"模型错误：{e}")
                     self.emit({"type": events.ERROR, "message": str(e)})
-                    # 这里刻意不 _finish：断点留着，下回开机还能接着跑。
-                    # 但会话里得留一句"为什么断的"，不然翻记录只看到一串工具。
+                    # 会话里得留一句"为什么断的"，不然翻记录只看到一串工具。
                     try:
                         self.session.add_note(f"这一轮模型调用出错，停在半路：{e}")
                     except Exception:         # noqa: BLE001
                         pass
+                    # 照样发 DONE 解锁前端（前端只在 DONE 解锁，漏了手机端一直卡忙）；
+                    # 不落 assistant、不销断点账，下次开机还能接着跑。
+                    self._abort(f"模型调用出错：{type(e).__name__}")
                     return
 
                 said = text or ""
@@ -1797,6 +1799,17 @@ class Agent:
         except Exception:
             pass
         # 产物卡在 DONE 之前一次发完：模型已经把话说完了，读者正好接着看东西
+        for ev in self.__dict__.pop("_out_cards", []) or []:
+            self.emit(ev)
+        self.emit({"type": events.DONE, "reason": reason})
+
+    def _abort(self, reason: str) -> None:
+        """出错收尾：照样发 DONE 解锁前端，但不落 assistant、不销断点账。
+
+        为什么不落 assistant：中途的工具往返只记在断点账（journal.turn）里，
+        session 里提前补一条 assistant，会让断点恢复把"session 变长"误判成
+        "这轮已经答完"，重开就接不上了。断因靠一条 note 留在会话里。
+        """
         for ev in self.__dict__.pop("_out_cards", []) or []:
             self.emit(ev)
         self.emit({"type": events.DONE, "reason": reason})

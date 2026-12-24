@@ -108,6 +108,9 @@ class RemoteAgent:
             self._agent.run()
         except Exception as e:  # 兜底，别让线程静默死掉（与 GUI worker 同口径）
             self._on_event({"type": events.ERROR, "message": f"线程内部异常：{e}"})
+            # 兜底也发 DONE：前端只认 DONE 解锁，漏了会一直卡忙。
+            self._on_event({"type": events.DONE,
+                            "reason": f"线程内部异常：{type(e).__name__}"})
         finally:
             self._busy = False
             self._save_session()
