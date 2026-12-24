@@ -65,11 +65,26 @@ try:
     chk("换档那套方法已经不在了", not hasattr(w, "_pick_profile")
         and not hasattr(w, "_srv_switch"))
 
-    print("— 没跑就不许切 —")
+    print("— 后台验活：回来再决策切不切 —")
     w.cfg["provider"] = "local"
     w.cfg["providers"]["strata"]["base_url"] = "http://127.0.0.1:9/v1"
-    w._pick_external("strata")
+
+    w._ext_pending = "strata"
+    w._on_external_ready("strata", {"state": "down"})
     chk("没监听时没切过去", w.cfg.get("provider") == "local", w.cfg.get("provider"))
+
+    w._ext_pending = "strata"
+    w._on_external_ready("strata", {"state": "loading"})
+    chk("加载中没切过去", w.cfg.get("provider") == "local", w.cfg.get("provider"))
+
+    w._ext_pending = "strata"
+    w._on_external_ready("strata", {"state": "ok"})
+    chk("探活通过切到 strata", w.cfg.get("provider") == "strata", w.cfg.get("provider"))
+
+    w.cfg["provider"] = "local"
+    w._ext_pending = "deepseek"          # 等待期间已经选了别的端点
+    w._on_external_ready("strata", {"state": "ok"})
+    chk("旧结果过期作废", w.cfg.get("provider") == "local", w.cfg.get("provider"))
 
     print("— 接口探测清单并入菜单（手写 ∪ 探测） —")
     w.cfg["provider"] = "deepseek"

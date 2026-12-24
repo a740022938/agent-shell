@@ -138,23 +138,54 @@ class ModelMenuMixin:
         return m
 
     def _pick_external(self, name: str) -> None:
-        """切到另一个本机端点：只换地址，不碰进程。
+        """点菜单切到另一个本机端点：后台探活，不阻塞界面。
 
-        服务活着没，一问就知道——没活就直说它没在跑，别切过去让人发一句才撞墙。
+        服务活着没一问便知；但 `engine.health` 有 2 秒超时，放主线程点菜单会卡一下，
+        所以跟其他探针一样丢后台线程，结果经 `ext_ready` 回主线程再决定切不切。
         启动它不归这个程序：那是启动器或插头的事。
         """
         if name == (self.cfg.get("provider") or ""):
             self._note(f"已经在用 {name} 了")
             return
+        if self._ext_probing:
+            self._note("正在检查另一个端点，稍等再切")
+            return
         e = (self.cfg.get("providers") or {}).get(name) or {}
         label = str(e.get("label") or name)
         base = str(e.get("base_url") or "")
-        h = engine.health(base)
-        if h.get("state") == "down":
+        if not base:
+            self._note(f"{label} 没填接口地址，先去设置里填")
+            return
+        self._ext_probing = True
+        self._ext_pending = name
+        self._note(f"正在检查 {label} 是否在运行…")
+
+        def work():
+            try:
+                h = engine.health(base)
+            except Exception as e:                      # noqa: BLE001 探活不把界面带崩
+                h = {"state": "error", "detail": str(e), "code": 0}
+            self.ext_ready.emit(name, h)
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _on_external_ready(self, name: str, h: dict) -> None:
+        """后台探活结果回主线程：按状态决定切不切。"""
+        self._ext_probing = False
+        if name != self._ext_pending:          # 等待期间又选了别的端点，这次结果作废
+            return
+        self._ext_pending = ""
+        e = (self.cfg.get("providers") or {}).get(name) or {}
+        label = str(e.get("label") or name)
+        base = str(e.get("base_url") or "")
+        state = h.get("state")
+        if state == "down":
             self._note(f"{label} 没在跑（{base} 连不上），先用启动器把它起起来")
             return
-        if h.get("state") == "loading":
+        if state == "loading":
             self._note(f"{label} 正在加载模型，等它就绪再切")
+            return
+        if self.cfg.get("provider") == name:
             return
         self.cfg["provider"] = name
         applied = self._after_switch()

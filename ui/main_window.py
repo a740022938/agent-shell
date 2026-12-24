@@ -59,6 +59,7 @@ class MainWindow(CommonMixin, NoteMixin, ProbesMixin, TrayMixin, StatusMixin,
     models_ready = Signal(str, list)     # 服务商名 + 接口探测到的模型名清单
     job_done = Signal(str, str, str)    # 后台任务有结果：kind / 标题 / 正文
     health_ready = Signal(dict)         # 本地端口的探活结果（见 engine.health）
+    ext_ready = Signal(str, dict)       # 外部端点后台探活结果：端点名 + health dict
 
     def __init__(self):
         super().__init__()
@@ -73,6 +74,8 @@ class MainWindow(CommonMixin, NoteMixin, ProbesMixin, TrayMixin, StatusMixin,
         self._served_probing = False
         self._health = {}               # 最近一次本地探活结果
         self._health_probing = False
+        self._ext_probing = False       # 外部端点后台验活进行中
+        self._ext_pending = ""          # 正在验活的端点名（回来核对是否已切走）
         self._probe_models = {}         # 接口探测到的模型名：provider → [名]，手动刷新才填
         self._last_call = None          # 云端灯只能说这个：(成没成, 几点, 为什么)
         self._last_error = ""
@@ -135,6 +138,7 @@ class MainWindow(CommonMixin, NoteMixin, ProbesMixin, TrayMixin, StatusMixin,
 
         # 顶栏那个灯：本地隔 5 秒真探一次端口。云端不探（要花钱），只报上次调用结果
         self.health_ready.connect(self._on_health)
+        self.ext_ready.connect(self._on_external_ready)
         self.health_timer = QTimer(self)
         self.health_timer.timeout.connect(self._probe_health)
         self.health_timer.start(5000)
