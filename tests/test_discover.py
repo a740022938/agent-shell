@@ -111,6 +111,11 @@ chk("不认识的返回 None", discover.known_ctx("totally-unknown") is None)
 chk("vl 认成能看图", discover.guess_vision("qwen4-vl") is True)
 chk("纯文本不认看图", discover.guess_vision("qwen4") is False)
 
+chk("合并去重保序、探测排后",
+    discover.merge_models(["a", "b"], ["b", "c"]) == ["a", "b", "c"])
+chk("手写空也能合探测", discover.merge_models([], ["x", "x"]) == ["x"])
+chk("探测空回退手写", discover.merge_models(["a"], []) == ["a"])
+
 print("— llama.cpp：模型清单 + /props 报窗口 —")
 srv = HTTPServer(("127.0.0.1", 18821), LlamaCpp)
 threading.Thread(target=srv.serve_forever, daemon=True).start()
@@ -189,6 +194,42 @@ chk("来源标明是猜的", "猜" in rep3["ctx_src"]["deepseek-chat"],
 chk("不认识的按 32K 保守算",
     rep3["ctx"]["weird-1b"] == discover.DEFAULT_CTX, rep3["ctx"])
 srv3.shutdown()
+
+
+print("— safe_list_models：菜单兜底版，失败回空不抛 —")
+class OkModels(BaseHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+    def do_GET(self):
+        b = json.dumps({"data": [{"id": "m-a"}, {"name": "m-b"}]}).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(b)))
+        self.end_headers()
+        self.wfile.write(b)
+
+class Auth401(BaseHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+    def do_GET(self):
+        self.send_response(401)
+        self.end_headers()
+        self.wfile.write(b"unauthorized")
+
+ok_srv = HTTPServer(("127.0.0.1", 18824), OkModels)
+threading.Thread(target=ok_srv.serve_forever, daemon=True).start()
+auth_srv = HTTPServer(("127.0.0.1", 18825), Auth401)
+threading.Thread(target=auth_srv.serve_forever, daemon=True).start()
+
+chk("活后端解析 id 和 name",
+    discover.safe_list_models("http://127.0.0.1:18824/v1", "x") == ["m-a", "m-b"])
+chk("401 鉴权不过返回空", discover.safe_list_models(
+    "http://127.0.0.1:18825/v1", "x") == [])
+chk("端口没人听返回空", discover.safe_list_models(
+    "http://127.0.0.1:9/v1", "x") == [])
+chk("空地址返回空", discover.safe_list_models("", "x") == [])
+ok_srv.shutdown()
+auth_srv.shutdown()
 
 print("— 接管结果写得进配置 —")
 cfg = {"provider": "local", "providers": {"local": {

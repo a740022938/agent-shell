@@ -51,6 +51,7 @@ try:
     w = MainWindow()
     cfg = make_cfg()
     w.apply_config(cfg)
+    w._save_cfg = lambda quiet=False: True   # 测试不落真配置盘
 
     print("— 菜单条目 —")
     m = w._build_model_menu()
@@ -69,6 +70,22 @@ try:
     w.cfg["providers"]["strata"]["base_url"] = "http://127.0.0.1:9/v1"
     w._pick_external("strata")
     chk("没监听时没切过去", w.cfg.get("provider") == "local", w.cfg.get("provider"))
+
+    print("— 接口探测清单并入菜单（手写 ∪ 探测） —")
+    w.cfg["provider"] = "deepseek"
+    ds = w.cfg["providers"]["deepseek"]
+    ds["models"] = ["deepseek-flash"]
+    w._probe_models = {"deepseek": ["deepseek-flash", "deepseek-v4-pro"]}
+    m2 = w._build_model_menu()
+    joined2 = "\n".join(x.text() for x in m2.actions())
+    chk("探测到的 v4-pro 进菜单", "deepseek-v4-pro" in joined2, joined2)
+    chk("新模型标 ·新",
+        any("v4-pro" in line and "·新" in line for line in joined2.splitlines()))
+    chk("有刷新接口可用模型动作", "刷新接口可用模型" in joined2)
+
+    w._pick_model("deepseek-v4-pro")
+    chk("选中后并入手写 models", "deepseek-v4-pro" in ds["models"], ds["models"])
+    chk("当前模型切到 v4-pro", ds["model"] == "deepseek-v4-pro", ds["model"])
 finally:
     pass
 

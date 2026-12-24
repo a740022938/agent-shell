@@ -3,10 +3,12 @@
 模型菜单是全窗口唯一换端点、换模型名的入口；不启停进程。主题分「当前配色」和
 「用户偏好」两份，锁定的偏好不被系统换主题冲掉。
 """
+import threading
+
 from PySide6.QtCore import QEvent, QTimer
 from PySide6.QtWidgets import QApplication, QMenu
 
-from core import config, engine, tools
+from core import config, discover, engine, tools
 from ui import theme
 
 
@@ -116,12 +118,18 @@ class ModelMenuMixin:
             m.addSeparator()
 
         m.addAction("这一家配过的模型 · 立刻生效").setEnabled(False)
-        models = act.get("models") or []
-        for name in models:
-            a = m.addAction(("✓ " if name == act["model"] else "　　")
-                            + config.short_model(name))
+        handwritten = list(act.get("models") or [])
+        probed = (getattr(self, "_probe_models", None) or {}).get(act["name"], [])
+        names = discover.merge_models(handwritten, probed)
+        probed_set = set(probed)
+        m.addAction("⟳ 刷新接口可用模型").triggered.connect(self._refresh_models)
+        for name in names:
+            label = ("✓ " if name == act["model"] else "　　") + config.short_model(name)
+            if name in probed_set and name not in handwritten:
+                label += "  ·新"
+            a = m.addAction(label)
             a.triggered.connect(lambda _=False, n=name: self._pick_model(n))
-        if not models:
+        if not names:
             m.addAction("（这一家还没配模型）").setEnabled(False)
 
         m.addSeparator()
@@ -183,7 +191,11 @@ class ModelMenuMixin:
         act = self._active()
         if not name or name == act["model"]:
             return
-        self.cfg.setdefault("providers", {}).setdefault(act["name"], {})["model"] = name
+        prov = self.cfg.setdefault("providers", {}).setdefault(act["name"], {})
+        models = prov.setdefault("models", [])
+        if name not in models:
+            models.append(name)      # 探测到的新模型，选中后并入清单，重启后还在
+        prov["model"] = name
         applied = self._after_switch()
         self._save_cfg()
         ctx_k = int((self.cfg.get("context") or {}).get("max_tokens", 0)) // 1000
@@ -196,6 +208,39 @@ class ModelMenuMixin:
             self._note(f"已切到 {shown}（这档没记过窗口，仍按 {ctx_k}K 算）")
         self._sync_bar()
         self._refresh_status()
+
+    # ---------- 接口探测模型清单（手动刷新，后台不卡界面） ----------
+
+    def _refresh_models(self) -> None:
+        """点菜单里的刷新：问接口自己有哪些模型名，失败回退手写清单。"""
+        p = self._active()
+        base = str(p.get("base_url") or "")
+        if not base:
+            self._note("还没填接口地址，先去设置里填")
+            return
+        key = p.get("api_key") or ""
+        name = p["name"]
+
+        def work():
+            try:
+                names = discover.safe_list_models(base, key)
+            except Exception:                          # noqa: BLE001
+                names = []
+            self.models_ready.emit(name, names)
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _on_models_ready(self, name: str, names: list) -> None:
+        cache = getattr(self, "_probe_models", None) or {}
+        cache[name] = list(names or [])
+        self._probe_models = cache
+        handwritten = ((self.cfg.get("providers") or {}).get(name) or {}).get("models") or []
+        if not names:
+            self._note("接口没返回模型清单，仍用手写列表（检查地址 / Key / 服务是否在跑）")
+            return
+        fresh = [n for n in names if n not in handwritten]
+        tail = f"，新到 {len(fresh)} 个" if fresh else "，和手写清单一致"
+        self._note(f"接口返回 {len(names)} 个模型{tail}，重新点开菜单可见")
 
     def _after_switch(self) -> bool:
         """换了服务商或模型：套用那档窗口，并把估算比例换成它自己那一份。

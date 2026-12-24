@@ -56,6 +56,7 @@ class MainWindow(CommonMixin, NoteMixin, ProbesMixin, TrayMixin, StatusMixin,
     web_ready = Signal(bool, str)       # 本地搜索预热结果（ok, 说明）
     mcp_ready = Signal(int, list)       # MCP 工具数 + 错误列表
     served_ready = Signal(str, str)     # base_url + 服务端实跑模型的短说明
+    models_ready = Signal(str, list)     # 服务商名 + 接口探测到的模型名清单
     job_done = Signal(str, str, str)    # 后台任务有结果：kind / 标题 / 正文
     health_ready = Signal(dict)         # 本地端口的探活结果（见 engine.health）
 
@@ -72,6 +73,7 @@ class MainWindow(CommonMixin, NoteMixin, ProbesMixin, TrayMixin, StatusMixin,
         self._served_probing = False
         self._health = {}               # 最近一次本地探活结果
         self._health_probing = False
+        self._probe_models = {}         # 接口探测到的模型名：provider → [名]，手动刷新才填
         self._last_call = None          # 云端灯只能说这个：(成没成, 几点, 为什么)
         self._last_error = ""
         # 右栏这一轮归谁：False=系统可以自己切到预览；True=用户自己点了进度/关了预览，
@@ -129,6 +131,7 @@ class MainWindow(CommonMixin, NoteMixin, ProbesMixin, TrayMixin, StatusMixin,
         # 服务端实跑模型：配置里那个名字是"想跑的"，8686 上真跑什么要问它自己
         self.served_ready.connect(self._on_served)
         QTimer.singleShot(1500, self._probe_served)
+        self.models_ready.connect(self._on_models_ready)
 
         # 顶栏那个灯：本地隔 5 秒真探一次端口。云端不探（要花钱），只报上次调用结果
         self.health_ready.connect(self._on_health)

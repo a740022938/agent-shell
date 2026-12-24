@@ -60,13 +60,44 @@ def _post(url: str, key: str, body: dict, timeout: float = 10) -> dict:
 
 
 def list_models(base_url: str, api_key: str = "", timeout: float = 10) -> list:
-    """服务端支持哪些模型名。"""
+    """服务端支持哪些模型名。取不到会抛异常（survey 需要据此报错）。"""
     data = _get(base_url.rstrip("/") + "/models", api_key, timeout)
+    return _parse_models(data)
+
+
+def _parse_models(data: dict) -> list:
     out = []
-    for m in (data.get("data") or []):
+    for m in (data.get("data") or data.get("models") or []):
         mid = m.get("id") or m.get("name")
         if mid and mid not in out:
             out.append(mid)
+    return out
+
+
+def safe_list_models(base_url: str, api_key: str = "",
+                     timeout: float = 6.0) -> list:
+    """菜单用的兜底版：服务没起 / 连不上 / 鉴权不过 / 不是 OpenAI 兼容口，
+    都返回空列表，不抛异常。失败时上层回退手写列表。"""
+    root = str(base_url or "").rstrip("/")
+    if not root:
+        return []
+    base = root[:-3] if root.endswith("/v1") else root
+    for url in dict.fromkeys((root + "/models", base + "/models")):
+        try:
+            names = _parse_models(_get(url, api_key, timeout))
+            if names:
+                return names
+        except Exception:                                  # noqa: BLE001
+            continue
+    return []
+
+
+def merge_models(handwritten, probed) -> list:
+    """手写清单 ∪ 探测结果，去重保序；探测到的排在手写后面。"""
+    out = []
+    for n in list(handwritten or []) + list(probed or []):
+        if n and n not in out:
+            out.append(n)
     return out
 
 
