@@ -71,6 +71,34 @@ check("开头不是孤立的 tool 消息", roles[1] != "tool", str(roles))
 tiny, _ = context.fit(chat(30), 50, TOOL_CHARS, 1.0, min_keep=2)
 check("预算极小也留内容", len(tiny) >= 2, f"{len(tiny)} 条")
 
+# 5c 配对净化：裁剪后不能残留「孤儿 tool」（对应 assistant 已被裁），否则兼容口 400
+def _tc(*ids):
+    return [{"id": i, "type": "function",
+             "function": {"name": "x", "arguments": "{}"}} for i in ids]
+
+mix_orphan = [
+    SYS,
+    {"role": "user", "content": "早期问题甲" + "啊" * 40},
+    {"role": "assistant", "content": "早期回答甲" + "嗯" * 40},
+    {"role": "assistant", "content": None, "tool_calls": _tc("c1")},
+    {"role": "tool", "tool_call_id": "c1", "content": "结果一" + "啊" * 20},
+    {"role": "assistant", "content": None, "tool_calls": _tc("c2")},
+    {"role": "tool", "tool_call_id": "c2", "content": "结果二" + "啊" * 20},
+    {"role": "user", "content": "最近问题乙" + "啊" * 40},
+    {"role": "assistant", "content": "最近回答乙" + "嗯" * 40},
+]
+trim_o, _ = context.fit(mix_orphan, 250, 0, 1.0, min_keep=2)
+asst_ids = {c["id"] for m in trim_o if m["role"] == "assistant"
+            for c in (m.get("tool_calls") or [])}
+orphans = [m for m in trim_o if m["role"] == "tool" and m["tool_call_id"] not in asst_ids]
+check("裁剪后无孤儿 tool 消息", not orphans,
+      str([m.get("tool_call_id") for m in orphans]))
+leftover_tc = [c["id"] for m in trim_o if m["role"] == "assistant"
+               for c in (m.get("tool_calls") or [])]
+tool_ids = [m["tool_call_id"] for m in trim_o if m["role"] == "tool"]
+check("留下的工具调用都有回传", all(i in tool_ids for i in leftover_tc),
+      f"tc={leftover_tc} tool={tool_ids}")
+
 # 5b 分层优先级：system（记忆/项目卡/前情）恒留，早期先裁，最近保底
 sys_rich = {"role": "system",
             "content": "记忆与项目卡：" + "项" * 200}

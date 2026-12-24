@@ -118,7 +118,35 @@ def fit(messages: list, budget: int, extra_chars: int = 0,
 
     if start >= len(rest):                  # 兜底：别返回空历史
         start = max(0, len(rest) - min_keep)
-    return system + rest[start:], start
+
+    # 配对净化：裁剪后可能残留「孤儿 tool」（带对应 tool_calls 的 assistant 已被裁，
+    # tool 回传却留下），或工具回传全丢的 assistant 调用。带着这些发请求，OpenAI
+    # 兼容口会判消息配对非法、直接 400 把整轮断掉。这里按 id 重新配对，剔掉失配的。
+    kept = rest[start:]
+    assistant_ids = {
+        c.get("id") for m in kept if m.get("role") == "assistant"
+        for c in (m.get("tool_calls") or [])
+    }
+    clean = []
+    for m in kept:
+        if m.get("role") == "tool":
+            if m.get("tool_call_id") not in assistant_ids:
+                continue                    # 孤儿 tool：配对的 assistant 已被裁，剔
+        if m.get("role") == "assistant" and m.get("tool_calls"):
+            tcs = [c for c in m["tool_calls"] if c.get("id") in assistant_ids]
+            if not tcs:
+                if not (m.get("content") or "").strip():
+                    continue                # 工具回传全丢、又没正文：整条剔
+                m = {k: v for k, v in m.items() if k != "tool_calls"}
+            else:
+                m = dict(m)
+                m["tool_calls"] = tcs
+        clean.append(m)
+    if not clean:
+        # 兜底别返回空历史：只回退非 tool 的尾部消息，不能为保底把孤儿 tool 又放回来。
+        clean = [m for m in kept[-min_keep:] if m.get("role") != "tool"]
+
+    return system + clean, len(rest) - len(clean)
 
 
 def calibrate(ratio: float, real: int, est: int) -> float:
