@@ -177,6 +177,7 @@ class Server:
         self._gen += 1                                    # 让旧读线程失效
         if not p:
             return
+        pid = p.pid
         try:
             p.terminate()
             p.wait(timeout=3)
@@ -185,6 +186,13 @@ class Server:
                 p.kill()
             except Exception:                             # noqa: BLE001
                 pass
+        # 优雅退出后仍没散：按进程树杀透，别留孙进程孤儿
+        try:
+            if p.poll() is None:
+                from . import execproc
+                execproc.kill_tree(pid)
+        except Exception:                                 # noqa: BLE001
+            pass
 
     # ---------- JSON-RPC ----------
 

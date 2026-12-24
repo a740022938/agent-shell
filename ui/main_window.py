@@ -554,13 +554,46 @@ class MainWindow(CommonMixin, NoteMixin, ProbesMixin, TrayMixin, StatusMixin,
         lay.addWidget(copy)
         dlg.exec()
 
+    def _ask_close_choice(self) -> str:
+        """点 X 时的三选：退出程序 / 系统托盘 / 取消。返回 quit / tray / cancel。"""
+        from PySide6.QtWidgets import QMessageBox
+
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Question)
+        box.setWindowTitle("退出 Agent Shell？")
+        box.setText("要直接退出程序（连同后台进程一起关掉），还是先缩到系统托盘？")
+        b_quit = box.addButton("退出程序", QMessageBox.ButtonRole.AcceptRole)
+        b_tray = box.addButton("系统托盘", QMessageBox.ButtonRole.ActionRole)
+        b_cancel = box.addButton("取消", QMessageBox.ButtonRole.RejectRole)
+        box.setDefaultButton(b_cancel)
+        box.exec()
+        if box.clickedButton() is b_quit:
+            return "quit"
+        if box.clickedButton() is b_tray:
+            return "tray"
+        return "cancel"
+
+    def _close_confirmable(self) -> bool:
+        """只有窗口确实对用户可见、且建起了托盘，点 X 才弹三选。
+
+        回归测试里直接构造 MainWindow() 但不 show()，w.close() 是程序内部收口，
+        不该弹模态框；真机 main() 会 w.show()，用户点 X 时窗口可见才确认。
+        """
+        return bool(getattr(self, "tray", None)) and self.isVisible()
+
     def closeEvent(self, event) -> None:
-        # 托盘驻留：不是从托盘菜单点「退出」，就只藏窗口不退出——后台任务继续跑、
-        # 还能弹托盘气泡。真退出走 _quit_app（置 _quitting）再到这里。
-        if not getattr(self, "_quitting", False) and getattr(self, "tray", None):
-            event.ignore()
-            self.hide()
-            return
+        # 托盘驻留：真实 GUI 先弹三选（退出 / 托盘 / 取消）；无头测试或无托盘
+        # 直接走下面的退出收口，行为与原来一致。
+        if not getattr(self, "_quitting", False) and self._close_confirmable():
+            choice = self._ask_close_choice()
+            if choice == "cancel":
+                event.ignore()
+                return
+            if choice == "tray":
+                event.ignore()
+                self.hide()
+                return
+            self._quitting = True
         # 关窗前把右栏宽度落一次：拖完 400ms 内就关掉的话，那次拖动本来会丢
         if getattr(self, "_width_timer", None):
             self._width_timer.stop()
