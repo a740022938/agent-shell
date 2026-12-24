@@ -120,6 +120,15 @@ def main():
     # 清空：清画面不清账，计数归零、块拆掉
     w.clear_view()
     ok(len(w._blocks) == 0 and w._cur is None, "清空后块拆掉")
+
+    # 完整一轮真实相位序列：规划开块、等待确认不开块、执行开块、验收/终态不开
+    w2 = ObserverWindow()
+    for st in (taskmod.PLANNING, taskmod.AWAITING, taskmod.RUNNING,
+               taskmod.CHECKING, taskmod.DONE):
+        w2.feed({"type": events.TASK_PHASE, "state": st,
+                 "round": 1, "rework": 0, "note": ""})
+    ok(len(w2._blocks) == 2, "规划块 + 执行块，等待/验收/终态不拆碎块")
+    w2.close()
     ok(w._step_ok == 0 and w._step_fail == 0 and w._token_total == 0,
        "清空后步数 / Token 计数归零")
 
