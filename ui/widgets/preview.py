@@ -147,6 +147,13 @@ class PreviewPanel(QWidget):
         self.kind = kind or artifacts.kind_of(self.path)
         p = Path(self.path)
         name = name or p.name or self.path
+        # 文件已被外部删掉 / 移走：不装作能预览，提示失效、不留断源引用。
+        if self.path and not p.is_file():
+            self.title.setText(name)
+            self.title.setToolTip(self.path)
+            self.info.setText(self.path)
+            self._fallback("文件已不存在，可能被移动或删除", _kind_badge(name))
+            return
         self.title.setText(name)
         self.title.setToolTip(self.path)
         self.hint.hide()                     # 上一次留下的提示语不算数
@@ -206,13 +213,31 @@ class PreviewPanel(QWidget):
         """外面（回进度页 / 换会话 / 卡片开始响）要收声时调这个。"""
         self.media.stop()
 
+    def exists(self) -> bool:
+        """当前预览件还在磁盘上。路径空 / 文件被外部删掉或移走都算失效。"""
+        return bool(self.path) and Path(self.path).is_file()
+
+    def clear_reference(self) -> None:
+        """清掉当前预览引用：路径、类型、标题、信息行、提示语和主位控件，
+        停掉媒体。换会话 / 引用失效时调，不留上一场或断源的残件。
+        """
+        self.path = ""
+        self.kind = ""
+        self.title.setText("")
+        self.title.setToolTip("")
+        self.info.setText("")
+        self.hint.hide()
+        self.stop_media()
+        self._only(None)
+
     def resume_media(self) -> None:
         """从进度页回到预览：音视频重新装源。
 
         回进度页时已经 stop 过（连源都断了），不重装的话回来是个黑框、
         按播放没反应——那比不放更让人糊涂。重装但不自动播：他自己会点。
+        引用已失效（文件被删 / 移走）就不重装，别给黑框。
         """
-        if self.kind in ("audio", "video") and self.path and not self.media.path:
+        if self.kind in ("audio", "video") and self.exists() and not self.media.path:
             self.media.load(self.path, self.kind)
             self.media.player.pause()
 

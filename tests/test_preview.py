@@ -245,5 +245,32 @@ w._reset_preview()
 app.processEvents()
 ok(w.last_seen.isHidden(), "换会话后那行也得消失（上一场的文件已经不在右栏）")
 
+print("\n[12] 产物失效：文件被外部删掉后不显示回门，回看清引用回进度")
+lost = tmp / "会被删掉.md"
+lost.write_text("临时内容\n", encoding="utf-8")
+w._preview_artifact(str(lost), "会被删掉.md", lost.stat().st_size, "", auto=True)
+app.processEvents()
+w._show_progress(manual=True)
+app.processEvents()
+ok(not w.last_seen.isHidden(), "文件还在时回门照常出现")
+lost.unlink()                                  # 外部删掉 / 移走
+ok(not w.preview.exists(), "文件被删后 exists 判失效")
+w._sync_plan_badge()
+ok(w.last_seen.isHidden(), "失效件不再显示「上次看的」回门")
+w._back_to_preview()
+app.processEvents()
+ok(w.right_stack.currentWidget() is w.progress_page, "失效不翻断源，回进度页")
+ok(w.preview.path == "", "回看时清掉断源引用")
+
+print("\n[13] 装件时路径已不存在：明说失效，不装主位、不静默失败")
+pv3 = PreviewPanel()
+pv3.show_artifact(str(tmp / "压根没有.md"), "压根没有.md", 0, "")
+app.processEvents()
+ok(not pv3.exists(), "不存在的路径判失效")
+ok(not pv3.hint.isHidden() and "不存在" in pv3.hint.text(),
+   f"明说文件已不存在：{pv3.hint.text()!r}")
+ok(pv3.image.isHidden() and pv3.text.isHidden() and pv3.media.isHidden(),
+   "失效件不占图 / 文本 / 播放位")
+
 print(f"\n{'=' * 46}\n通过 {PASS} / 失败 {FAIL}\n{'=' * 46}")
 sys.exit(1 if FAIL else 0)

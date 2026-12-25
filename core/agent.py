@@ -1388,11 +1388,11 @@ class Agent:
                     self._turn_imgs.append(i)
             self.emit({"type": events.IMAGE, "images": list(raw_imgs)})
         self._ui_tool(name, args, ok, elapsed)
-        self._trace_tool(name, ok, kind, out)
+        self._trace_tool(name, ok, kind, out, elapsed)
         return out, imgs
 
-    def _trace_tool(self, name: str, ok: bool, kind: str, out: str) -> None:
-        """记一笔工具结果分层留痕：状态 / 一句话摘要 / 产物路径 / 时间戳。
+    def _trace_tool(self, name: str, ok: bool, kind: str, out: str, elapsed: float = 0.0) -> None:
+        """记一笔工具结果分层留痕：状态 / 一句话摘要 / 产物路径 / 耗时 / 时间戳。
 
         只存首行短摘要与状态，完整工具输出不入库；产物路径复用本轮产物账。
         摘要截断防长错误现场进账，记失败不挡干活。
@@ -1414,6 +1414,7 @@ class Agent:
                     "kind": kind or "runtime",
                     "brief": brief,
                     "paths": paths[-5:],
+                    "elapsed": round(float(elapsed or 0.0), 2),
                     "ts": time.time(),
                 })
         except Exception as e:      # 留痕失败不该带崩整轮

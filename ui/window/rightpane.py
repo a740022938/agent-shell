@@ -26,7 +26,9 @@ class RightPaneMixin:
             self.plan_badge.setText(f"▤ {p}" if p else "▤ 进度")
             self.plan_badge.setVisible(on_preview)
 
-            name = self.preview.title.text() if self.preview.path else ""
+            # 引用失效（文件被删 / 移走）就不显示这扇回门，别点进去是断源。
+            name = (self.preview.title.text()
+                    if self.preview.path and self.preview.exists() else "")
             self.last_seen.setText(f"上次看的：{name} ›")
             self.last_seen.setVisible(bool(name) and not on_preview)
         except RuntimeError:
@@ -48,8 +50,13 @@ class RightPaneMixin:
         """「上次看的」那行：回到还记着的那一件，不重新加载。
 
         （音视频是例外：回进度页时收了声、断了源，这儿得重新装上。）
+        引用已失效就清掉残件、回进度页，不翻断源 / 黑框。
         """
         if not self.preview.path:
+            return
+        if not self.preview.exists():
+            self.preview.clear_reference()
+            self._show_progress(manual=False)
             return
         self.preview.resume_media()
         self.right_stack.setCurrentWidget(self.preview)

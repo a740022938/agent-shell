@@ -44,9 +44,7 @@ class SessionMixin:
 
         会话换了就得清预览：右栏挂着的还是上一场对话的文件，看着像它属于这一场。
         """
-        self.preview.path = ""
-        self.preview.title.setText("")
-        self.preview.info.setText("")
+        self.preview.clear_reference()
         self._preview_pinned = False
         self._show_progress(manual=False)
         self._sync_plan_badge()

@@ -523,10 +523,12 @@ class Runtime:
                 shutil.rmtree(pyc, ignore_errors=True)
 
     def _build_report(self) -> str:
-        """终态交付汇总：产物清单 + 各判据通过状态 + 遗留未过项。
+        """终态交付汇总：产物清单 + 执行概览（步数 / 耗时 / 失败步骤 / 触碰文件）
+        + 各判据通过状态 + 遗留未过项。
 
         只汇总现有账字段，不触发新的产物生成或命令执行；不贴完整工具输出。
-        无产物 / 无证据时对应段不出现。
+        无产物 / 无证据时对应段不出现。执行概览取自末轮 trace（agent 每轮清空
+        留痕），跨轮累计的产物与判据结果以账目为准；命令退出码见证据段 `exit=` 行。
         """
         lines: list[str] = []
         arts = self.task.get("artifacts") or []
@@ -536,6 +538,36 @@ class Runtime:
             lines += [f"- {p}" for p in paths[:10]]
             if len(paths) > 10:
                 lines.append(f"（其余 {len(paths) - 10} 项略）")
+
+        # 执行概览：末轮留痕的步数 / 工具耗时 / 失败步骤 / 触碰文件。
+        trace = getattr(self.agent, "_trace", []) or []
+        if trace:
+            steps = [t for t in trace if isinstance(t, dict)]
+            n = len(steps)
+            secs = round(sum(float(t.get("elapsed") or 0) for t in steps), 2)
+            fails = [(i, t) for i, t in enumerate(steps) if not t.get("ok")]
+            touched: list[str] = []
+            seen: set[str] = set()
+            for t in steps:
+                for p in (t.get("paths") or []):
+                    if p and p not in seen:
+                        seen.add(p)
+                        touched.append(p)
+            for a in arts:
+                if isinstance(a, dict) and a.get("path") and a["path"] not in seen:
+                    seen.add(a["path"])
+                    touched.append(a["path"])
+            lines.append(f"执行概览：{n} 步，工具耗时 {secs}s（末轮留痕）")
+            if fails:
+                lines.append("失败步骤：")
+                for i, t in fails[:5]:
+                    name = str(t.get("name") or "").strip()
+                    kind = str(t.get("kind") or "runtime")
+                    brief = str(t.get("brief") or "").strip()
+                    lines.append(f"- #{i + 1} {name} [{kind}] {brief}".rstrip())
+            if touched:
+                lines.append("本轮触碰文件：")
+                lines += [f"- {p}" for p in touched[:10]]
 
         ev = self.task.get("evidence") or []
         if ev:

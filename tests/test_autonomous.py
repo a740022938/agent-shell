@@ -1121,6 +1121,22 @@ def main() -> int:
               and plan_ev["steps"][2]["state"] == "skip",
               plan_ev)
 
+        # 4.7b 执行概览：步数 / 工具耗时 / 失败步骤 / 触碰文件进摘要。
+        rt_rep.agent._trace = [
+            {"name": "write_file", "ok": True, "kind": "runtime",
+             "brief": "已写入", "paths": ["src/a.py"], "elapsed": 0.42, "ts": 0.0},
+            {"name": "run_shell", "ok": False, "kind": "tests",
+             "brief": "AssertionError: x", "paths": [], "elapsed": 1.2, "ts": 0.0},
+        ]
+        rep_ov = rt_rep._build_report()
+        check("概览记步数与耗时",
+              "执行概览：2 步，工具耗时 1.62s" in rep_ov, rep_ov)
+        check("概览列失败步骤（工具名 + 归类）",
+              "失败步骤" in rep_ov and "run_shell" in rep_ov and "tests" in rep_ov,
+              rep_ov)
+        check("概览列触碰文件",
+              "本轮触碰文件" in rep_ov and "src/a.py" in rep_ov, rep_ov)
+
         # 非终态（REWORK）：摘要不提前落，等进终态再汇总。
         rep2 = taskmod.new("未过收尾", "srep2")
         rep2["state"] = taskmod.REWORK
