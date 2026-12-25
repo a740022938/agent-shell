@@ -118,7 +118,9 @@ class LLMClient:
                 headers=headers,
                 method="POST",
             )
-            return urllib.request.urlopen(req, timeout=p["request_timeout"])
+            # 本机模型直连，绕过任何代理；云端端点仍走环境/系统代理。
+            from . import httpopener
+            return httpopener.open(url, req, p["request_timeout"])
 
         def explain(e, body: str) -> ModelError:
             hint = ""

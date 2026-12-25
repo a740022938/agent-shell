@@ -7,11 +7,11 @@
 """
 import json
 import sys
-import urllib.request
 
 sys.path.insert(0, r"D:\agent-shell")
 
 from core import config as cfgmod
+from core import httpopener
 from core.client import LLMClient
 
 PASS = FAIL = 0
@@ -49,13 +49,13 @@ SENT = {}
 
 
 def install():
-    def fake_urlopen(req, timeout=None):
+    def fake_open(url, req, timeout=None):
         SENT["body"] = json.loads(req.data.decode("utf-8"))
         return FakeResp([
             b'data: {"choices":[{"delta":{"content":"\xe5\xa5\xbd"}}]}\n',
             b"data: [DONE]\n",
         ])
-    urllib.request.urlopen = fake_urlopen
+    httpopener.open = fake_open
 
 
 def run(provider: str, cap: bool, thinking):

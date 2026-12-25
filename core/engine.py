@@ -77,7 +77,9 @@ def _probe(url: str, timeout: float) -> tuple[str, int, str]:
     """一次 GET，回答四选一：ok / loading / missing / down / error。"""
     try:
         req = urllib.request.Request(url, headers={"Accept": "application/json"})
-        with urllib.request.urlopen(req, timeout=timeout) as r:
+        # 本机端点直连绕代理，避免回环请求被外部代理劫持回 503。
+        from . import httpopener
+        with httpopener.open(url, req, timeout) as r:
             if r.status == 200:
                 return ("ok", 200, "")
             return ("error", r.status, f"{url} {r.status}")

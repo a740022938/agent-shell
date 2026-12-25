@@ -45,7 +45,8 @@ VISION_HINTS = ("vision", "-vl", "vl-", "4o", "omni", "llava", "minicpm-v", "gem
 def _get(url: str, key: str, timeout: float = 10) -> dict:
     req = urllib.request.Request(
         url, headers={"Authorization": f"Bearer {key or 'sk-local'}"})
-    with urllib.request.urlopen(req, timeout=timeout) as r:
+    from . import httpopener
+    with httpopener.open(url, req, timeout) as r:
         return json.loads(r.read().decode("utf-8", "replace"))
 
 
@@ -55,7 +56,8 @@ def _post(url: str, key: str, body: dict, timeout: float = 10) -> dict:
         headers={"Content-Type": "application/json",
                  "Authorization": f"Bearer {key or 'sk-local'}"},
         method="POST")
-    with urllib.request.urlopen(req, timeout=timeout) as r:
+    from . import httpopener
+    with httpopener.open(url, req, timeout) as r:
         return json.loads(r.read().decode("utf-8", "replace"))
 
 

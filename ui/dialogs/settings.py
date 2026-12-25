@@ -56,7 +56,9 @@ class _Probe(QThread):
         try:
             req = urllib.request.Request(
                 self._url, headers={"Authorization": f"Bearer {self._key}"})
-            with urllib.request.urlopen(req, timeout=10) as r:
+            # 本机端点直连绕代理；外部端点走默认代理。
+            from core import httpopener  # noqa: E402
+            with httpopener.open(self._url, req, 10) as r:
                 data = json.loads(r.read().decode("utf-8", "replace"))
             self.done.emit(True, [m.get("id", "?") for m in (data.get("data") or [])])
         except Exception as e:                              # noqa: BLE001

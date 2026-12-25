@@ -247,8 +247,9 @@ def probe_health(spec: dict, timeout: float = 2.5) -> str:
     label = str(h.get("label") or "服务").strip() or "服务"
     import urllib.error
     import urllib.request
+    from . import httpopener
     try:
-        with urllib.request.urlopen(url, timeout=timeout) as r:
+        with httpopener.open(url, urllib.request.Request(url), timeout) as r:
             good = 200 <= getattr(r, "status", 200) < 300
     except urllib.error.HTTPError as e:
         # 有应答就算活着：401/404 说明那个端口上确实有东西在听

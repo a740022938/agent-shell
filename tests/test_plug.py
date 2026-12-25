@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (  # noqa: E402
 
 app = QApplication([])
 
+from core import httpopener  # noqa: E402
 from core import mcpcfg  # noqa: E402
 from ui.dialogs.mcp_manage import PRESETS, McpDialog  # noqa: E402
 from ui.dialogs.settings import SettingsDialog  # noqa: E402
@@ -161,7 +162,7 @@ cfg7 = {"mcp": {"servers": {}}, "provider": "local", "ui": {}, "providers": {
               "api_key": "", "model": "qwen-test"}}}
 sd2 = SettingsDialog(cfg7, None)
 _real = sd2.test_btn.text()
-with mock.patch("urllib.request.urlopen", _slow_then_fail):
+with mock.patch("core.httpopener.open", _slow_then_fail):
     _warned.clear()
     t0 = _time.monotonic()
     sd2._test()                            # 这一下必须立刻返回
