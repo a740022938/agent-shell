@@ -12,6 +12,7 @@
 """
 from __future__ import annotations
 
+import io
 import os
 import shutil
 import sys
@@ -25,13 +26,17 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from PySide6.QtWidgets import QApplication                              # noqa: E402
+from PIL import Image                                                  # noqa: E402
 
-from core import events, tools                                          # noqa: E402
+from core import artifacts, attach, events, tools                        # noqa: E402
 from core.agent import Agent                                            # noqa: E402
 from ui.main_window import MainWindow                                   # noqa: E402
 from ui.widgets import chat_view as cv                                  # noqa: E402
 from ui.widgets.chat_view import ArtifactCard, ChatView                  # noqa: E402
 from ui.widgets.chat_view import _kind_badge, _size_text                 # noqa: E402
+
+# 附件库指临时目录，别往用户真 data\attachments 写孤儿图
+attach.DIR = tempfile.mkdtemp(prefix="artifact-attach-")
 
 PASS = FAIL = 0
 
@@ -154,9 +159,13 @@ def main() -> None:
     class Recorder:
         def __init__(self):
             self.calls = []
+            self.images = []
 
         def append_artifact(self, p, n, s, k=""):
             self.calls.append((p, n, s, k))
+
+        def append_images(self, ids):
+            self.images.append(list(ids or []))
 
     class FakeWin:
         def __init__(self):
@@ -180,6 +189,24 @@ def main() -> None:
     MainWindow._on_event(w, {"type": events.ARTIFACT, "path": "C:/b.txt"})
     ok(w.chat.calls == [("C:/b.txt", "", 0, "")], "缺字段也接得住（空名、0 字节，不炸）")
     ok(w.previewed == [("C:/b.txt", "", 0, "", True)], "预览那一头同样接得住空字段")
+
+    print("\n[5b] 回传图事件（出图/截图/抽帧）：聊天流出图 + 右栏让位预览")
+    buf = io.BytesIO()
+    Image.new("RGB", (80, 60), (10, 20, 30)).save(buf, format="PNG")
+    aid = attach.save_bytes(buf.getvalue(), ".png")
+    w.chat.images.clear()
+    w.previewed.clear()
+    MainWindow._on_event(w, {"type": events.IMAGE, "images": [aid]})
+    ok(w.chat.images == [[aid]], f"附件 id 交给聊天流出缩略，实际 {w.chat.images}")
+    ok(len(w.previewed) == 1 and w.previewed[0][0] == attach.local_path(aid)
+       and w.previewed[0][3] == "image" and w.previewed[0][4] is True,
+       f"第一张送右栏自动让位预览，实际 {w.previewed}")
+    # 全是失效 id：不出缩略、不硬送右栏
+    w.chat.images.clear()
+    w.previewed.clear()
+    MainWindow._on_event(w, {"type": events.IMAGE, "images": ["deadbeef01234567"]})
+    ok(w.chat.images == [["deadbeef01234567"]], "失效 id 照样转交聊天流（由它判空跳过）")
+    ok(w.previewed == [], "失效附件不硬送右栏预览")
 
     print("\n[6] 同一个文件只出一张卡")
     chat = ChatView()
@@ -228,21 +255,57 @@ def main() -> None:
         got = cv._kind_badge(nm)
         ok(got == want, f"{nm} → {got}（要 {want}）")
 
-    print("\n[9] 点一下真的去开文件（这里换掉 QDesktopServices 记账）")
-    opened = []
+    print("\n[9] 点一下真的去开文件（这里换掉系统唤起来记账）")
+    started, popped = [], []
+    real_startfile, real_popen = artifacts._startfile, artifacts._popen
 
-    class FakeDesktop:
-        @staticmethod
-        def openUrl(u):
-            opened.append(u.toLocalFile())
+    def fake_startfile(p):
+        started.append(p)
 
-    real = cv.QDesktopServices
-    cv.QDesktopServices = FakeDesktop
+    def fake_popen(argv):
+        popped.append(argv)
+
+        class _P:
+            pass
+
+        return _P()
+
+    artifacts._startfile = fake_startfile
+    artifacts._popen = fake_popen
     try:
         ArtifactCard(str(f), "报告.md", 10).open()
     finally:
-        cv.QDesktopServices = real
-    ok(opened and Path(opened[0]) == f, f"open 传了本地文件路径，实际 {opened}")
+        artifacts._startfile = real_startfile
+        artifacts._popen = real_popen
+    ok(started == [str(f)], f"startfile 传了本地文件路径，实际 {started}")
+    ok(not popped, "startfile 成功就不走 explorer 兜底")
+
+    print("\n[9b] open_file 内核：前置拦截 + 降级兜底 + 双失败记账")
+    ok(artifacts.open_file("")[0] is False, "空路径先拦下，不喊系统")
+    ok(artifacts.open_file("不存在.md")[0] is False, "文件不在盘上先拦下")
+
+    def boom(p):
+        raise OSError("spawn 炸了")
+
+    artifacts._startfile = boom
+    artifacts._popen = fake_popen
+    try:
+        ok(artifacts.open_file(str(f))[0] is True, "startfile 炸了退 explorer 兜住")
+        ok(popped and popped[0][0] == "explorer.exe", f"兜底走 explorer，实际 {popped}")
+    finally:
+        artifacts._startfile = real_startfile
+        artifacts._popen = real_popen
+
+    def boom_popen(argv):
+        raise OSError("explorer 也炸了")
+
+    artifacts._startfile = boom
+    artifacts._popen = boom_popen
+    try:
+        ok(artifacts.open_file(str(f))[0] is False, "两条通道都炸判失败")
+    finally:
+        artifacts._startfile = real_startfile
+        artifacts._popen = real_popen
 
     print("\n[10] 样式在（浅深两套都得有，否则深色模式露白底）")
     from ui import theme

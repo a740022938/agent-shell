@@ -10,14 +10,14 @@ from __future__ import annotations
 
 import time
 
-from PySide6.QtCore import Qt, QTimer, QUrl, Signal
-from PySide6.QtGui import QDesktopServices, QPixmap
+from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import (
     QComboBox, QDialog, QHBoxLayout, QLabel, QPushButton,
     QScrollArea, QSplitter, QVBoxLayout, QWidget,
 )
 
-from core import attach, events
+from core import artifacts, attach, events
 from core.autonomous import task as taskmod
 from ui import theme
 from ui.widgets.chat_view import (
@@ -98,7 +98,9 @@ class _ObsThumb(QLabel):
 
     def mousePressEvent(self, event):
         if self.path:
-            QDesktopServices.openUrl(QUrl.fromLocalFile(self.path))
+            ok, msg = artifacts.open_file(self.path)
+            if not ok:
+                self.setToolTip(msg)
             event.accept()
             return
         super().mousePressEvent(event)

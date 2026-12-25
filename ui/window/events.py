@@ -4,7 +4,7 @@
 不反向改内核状态。需要人工拍板的（危险操作、多选提问、目录放行）走模态弹窗，
 工作线程在那边等结果。
 """
-from core import config, events
+from core import artifacts, attach, config, events
 from core.autonomous import task as auto_task
 
 from ui.dialogs.approval import build as build_approval
@@ -127,6 +127,15 @@ class EventsMixin:
             self._preview_artifact(ev.get("path", ""), ev.get("name", ""),
                                    int(ev.get("size") or 0),
                                    ev.get("kind", ""), auto=True)
+        elif t == events.IMAGE:
+            # 工具回传图（出图 / 截图 / 抽帧）：聊天流出缩略，顺手在右栏放大。
+            self.chat.append_images(ev.get("images") or [])
+            for aid in (ev.get("images") or []):
+                path = attach.local_path(aid)
+                if path:
+                    self._preview_artifact(path, attach.name_of(aid),
+                                           attach.size_of(aid), "image", auto=True)
+                    break
         elif t == events.DONE:
             self.chat.close_message()
             self.chat.finish_questions()

@@ -250,9 +250,16 @@ class PreviewPanel(QWidget):
     # ---------- 三个动作 ----------
 
     def open_file(self) -> None:
-        """用系统默认程序打开。单独成方法，为的是能测——测试不该真拉起播放器。"""
-        if self.path:
-            QDesktopServices.openUrl(QUrl.fromLocalFile(self.path))
+        """用系统默认程序打开。单独成方法，为的是能测——测试不该真拉起播放器。
+
+        走 artifacts.open_file 的双通道路由；起不来就在预览区把原因亮出来，不静默。
+        """
+        if not self.path:
+            return
+        ok, msg = artifacts.open_file(self.path)
+        if not ok:
+            self.hint.setText(msg)
+            self.hint.show()
 
     def locate(self) -> None:
         """在资源管理器里选中它。

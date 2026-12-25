@@ -14,8 +14,10 @@
 """
 from __future__ import annotations
 
+import io
 import os
 import sys
+import tempfile
 from pathlib import Path
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -24,11 +26,16 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from PySide6.QtWidgets import QApplication                     # noqa: E402
+from PIL import Image                                          # noqa: E402
 
+from core import attach                                        # noqa: E402
 from core.agent import _ui_args, wire_message                  # noqa: E402
 from core.session import Session                               # noqa: E402
-from ui.widgets.chat_view import ChatView, BotRow              # noqa: E402
+from ui.widgets.chat_view import ChatView, BotRow, _BotThumb   # noqa: E402
 from ui.widgets.timeline import Timeline                       # noqa: E402
+
+# 附件库指到临时目录，别往用户真 data\attachments 里写孤儿图
+attach.DIR = tempfile.mkdtemp(prefix="restore-attach-")
 
 PASS = FAIL = 0
 
@@ -117,6 +124,30 @@ def main():
     ok(not rows[0].metrics.isHidden(), "计量行亮着")
     ok("deepseek-flash" in rows[0].metrics.text(), "计量行写对了模型")
     ok("1488" in rows[0].metrics.text(), "计量行带上了 token")
+
+    print("— 回传图（出图 / 截图 / 抽帧）：实时 + 历史回填 —")
+    buf = io.BytesIO()
+    Image.new("RGB", (80, 60), (120, 160, 200)).save(buf, format="PNG")
+    aid = attach.save_bytes(buf.getvalue(), ".png")
+    ok(bool(attach.local_path(aid)), "附件真落进临时附件库")
+    ok(attach.name_of(aid).endswith(".png"), "name_of 取得到文件名")
+    ok(attach.size_of(aid) > 0, "size_of 取得到字节数")
+
+    live = ChatView()
+    live.append_images([aid])
+    thumbs = [c for c in live.findChildren(_BotThumb)]
+    ok(len(thumbs) == 1, "实时回传图在回复流出一张缩略")
+    live.append_images([aid])
+    ok(len([c for c in live.findChildren(_BotThumb)]) == 1, "同一张图重复回传只出一次")
+    live.append_images(["deadbeef01234567"])
+    ok(len([c for c in live.findChildren(_BotThumb)]) == 1, "失效附件 id 不出空缩略")
+
+    hist = ChatView()
+    hist.render_history([
+        {"role": "user", "content": "画一张"},
+        {"role": "assistant", "content": "好了", "images": [aid]},
+    ])
+    ok(len([c for c in hist.findChildren(_BotThumb)]) == 1, "历史回填把 assistant 回传图画出来")
 
     print(f"\n历史还原测试 {PASS + FAIL}/{PASS + FAIL}，通过 {PASS}，失败 {FAIL}")
     return 0 if FAIL == 0 else 1

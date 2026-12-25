@@ -32,6 +32,7 @@ from PySide6.QtGui import QColor, QPainter, QPixmap              # noqa: E402
 from PySide6.QtTest import QTest                                 # noqa: E402
 from PySide6.QtWidgets import QApplication                       # noqa: E402
 
+from core import artifacts                                        # noqa: E402
 from ui.widgets.chat_view import ArtifactCard                    # noqa: E402
 from ui.widgets.preview import PreviewPanel                      # noqa: E402
 
@@ -271,6 +272,50 @@ ok(not pv3.hint.isHidden() and "不存在" in pv3.hint.text(),
    f"明说文件已不存在：{pv3.hint.text()!r}")
 ok(pv3.image.isHidden() and pv3.text.isHidden() and pv3.media.isHidden(),
    "失效件不占图 / 文本 / 播放位")
+
+print("\n[14] 预览「打开」走统一唤起，路径传对；双通道都炸就把原因亮在提示区")
+opened = []
+real_sf, real_pop = artifacts._startfile, artifacts._popen
+
+
+def fake_sf(p):
+    opened.append(p)
+
+
+def fake_pop(argv):
+    opened.append(argv)
+
+    class _P:
+        pass
+
+    return _P()
+
+
+artifacts._startfile = fake_sf
+artifacts._popen = fake_pop
+pv4 = PreviewPanel()
+pv4.show_artifact(str(md), "说明.md", md.stat().st_size, "")
+pv4.open_file()
+artifacts._startfile = real_sf
+artifacts._popen = real_pop
+ok(opened == [str(md)], f"预览打开把本地路径交给 startfile，实际 {opened}")
+
+
+def boom(p):
+    raise OSError("spawn 炸了")
+
+
+def boom_pop(argv):
+    raise OSError("explorer 也炸了")
+
+
+artifacts._startfile = boom
+artifacts._popen = boom_pop
+pv4.open_file()
+artifacts._startfile = real_sf
+artifacts._popen = real_pop
+ok(not pv4.hint.isHidden() and "起不来" in pv4.hint.text(),
+   f"唤起失败在提示区亮原因：{pv4.hint.text()!r}")
 
 print(f"\n{'=' * 46}\n通过 {PASS} / 失败 {FAIL}\n{'=' * 46}")
 sys.exit(1 if FAIL else 0)

@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (
     QSizePolicy, QSlider, QTextBrowser, QVBoxLayout, QWidget,
 )
 
-from core import artifacts
+from core import artifacts, attach
 from core.markdown import render
 from ui import theme
 from ui.widgets import tts
@@ -78,10 +78,50 @@ class _Thumb(QLabel):
 
     def mousePressEvent(self, event) -> None:
         if self.path:
-            QDesktopServices.openUrl(QUrl.fromLocalFile(self.path))
+            ok, msg = artifacts.open_file(self.path)
+            if not ok:
+                self.setToolTip(msg)
             event.accept()
             return
         super().mousePressEvent(event)
+
+
+class _BotThumb(QLabel):
+    """回复流里的回传小图（出图 / 截图 / 抽帧）。
+
+    跟产物卡同一交互：单击只往右栏送预览，双击才交系统看图；
+    附件 id 对应文件早被清掉就画个失效占位，不崩。
+    """
+
+    preview_requested = Signal(str, str, int, str)   # path, name, size, kind
+
+    def __init__(self, att_id: str, parent=None):
+        super().__init__(parent)
+        self.att_id = att_id
+        self.path = attach.local_path(att_id)
+        self.setObjectName("bubbleThumb")
+        self.setCursor(Qt.PointingHandCursor)
+        self.setToolTip("点开看原图" if self.path else "（文件已不在）")
+        pm = QPixmap(self.path) if self.path else QPixmap()
+        if not pm.isNull():
+            self.setPixmap(pm.scaled(230, 150, Qt.KeepAspectRatio,
+                                     Qt.SmoothTransformation))
+        else:
+            self.setText("图已丢失")
+            self.setObjectName("userText")
+
+    def mousePressEvent(self, event) -> None:
+        if self.path and event.button() == Qt.LeftButton:
+            self.preview_requested.emit(self.path, attach.name_of(self.att_id),
+                                       attach.size_of(self.att_id), "image")
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
+    def mouseDoubleClickEvent(self, event) -> None:
+        if self.path and event.button() == Qt.LeftButton:
+            artifacts.open_file(self.path)
+        super().mouseDoubleClickEvent(event)
 
 
 class UserBubble(QWidget):
@@ -458,6 +498,22 @@ class BotRow(QWidget):
         # 卡片本身有边框，3px 会挤成一条线；拉开一点，三张卡才像三样东西
         v.setSpacing(6)
 
+    def add_images(self, att_ids: list) -> None:
+        """回传图（出图 / 截图 / 抽帧）缩略贴在这条回复的正文下面。
+
+        跟产物卡同一挂法：走 add_footer，落在计量行上方，不压操作行。
+        缩略图的右栏预览信号往上透传到 ChatView。
+        """
+        for att_id in att_ids or []:
+            if not attach.local_path(att_id):
+                continue
+            thumb = _BotThumb(att_id)
+            thumb.preview_requested.connect(self._thumb_preview)
+            self.add_footer(thumb)
+
+    def _thumb_preview(self, path: str, name: str, size: int, kind: str) -> None:
+        self.preview_requested.emit(path, name, size, kind)
+
     def add_metrics(self, data: dict) -> None:
         self._metrics = dict(data or {})
         self._paint_metrics()
@@ -806,8 +862,13 @@ class ArtifactCard(QWidget):
     # ---------- 打开 ----------
 
     def open(self) -> None:
-        """用系统默认程序打开。单独成方法，为的是能测——测试不该真拉起记事本。"""
-        QDesktopServices.openUrl(QUrl.fromLocalFile(self.path))
+        """用系统默认程序打开。单独成方法，为的是能测——测试不该真拉起记事本。
+
+        走 artifacts.open_file 双通道路由；卡片上没有独立提示位，失败把原因写进 tooltip。
+        """
+        ok, msg = artifacts.open_file(self.path)
+        if not ok:
+            self.setToolTip(msg)
 
     def mousePressEvent(self, event) -> None:
         # 单击只往右栏送，不弹窗。音频卡也一样：整卡点开在右栏看名字/路径/另存，
@@ -870,6 +931,7 @@ class ChatView(QScrollArea):
         self._pending_reason = ""
         self._cards = {}                 # call_id → QuestionCard
         self._artifacts = set()          # 这一屏已经出过卡的文件，别重复
+        self._thumbs = set()             # 这一屏已经出过缩略的附件 id，别重复
 
         self._timer = QTimer(self)
         self._timer.setSingleShot(True)
@@ -1039,6 +1101,26 @@ class ChatView(QScrollArea):
             self._add(card)
         self.stick_bottom()
 
+    def append_images(self, att_ids: list) -> None:
+        """工具回传的附件图（出图 / 截图 / 抽帧）：贴进当前这条回复下面。
+
+        附件通道和落盘产物是两条路：产物走 __ART__ 标记 / ARTIFACT_ARGS 出 ArtifactCard，
+        这里走 [[attach:att://]] 出缩略。同一轮一张图只出一次；还没建回复壳就先建一条。
+        """
+        fresh = [a for a in (att_ids or []) if a and a not in self._thumbs
+                 and attach.local_path(a)]
+        if not fresh:
+            return
+        for a in fresh:
+            self._thumbs.add(a)
+        self._finish()
+        row = self._round_bot if self._round_bot is not None else None
+        if row is None:
+            self._ensure_bot()
+            row = self._bot
+        row.add_images(fresh)
+        self.stick_bottom()
+
     # ---------- 时间线与计量 ----------
 
     def append_step(self, name: str, args: dict, call_id: str) -> None:
@@ -1081,6 +1163,7 @@ class ChatView(QScrollArea):
         self._pending_reason = ""
         self._cards = {}
         self._artifacts = set()
+        self._thumbs = set()
         self._add(BotRow(WELCOME, theme.colors()))
         self._scroll_bottom(force=True)
 
@@ -1093,6 +1176,7 @@ class ChatView(QScrollArea):
         self._pending = ""
         self._pending_reason = ""
         self._cards = {}
+        self._thumbs = set()
 
         rows = [(m.get("role"), (m.get("content") or "").strip(),
                  list(m.get("images") or []), m.get("ui") or {})
@@ -1130,6 +1214,11 @@ class ChatView(QScrollArea):
                     row.add_footer(ArtifactCard(
                         p, a.get("name") or Path(p).name,
                         int(a.get("size") or 0), a.get("kind") or ""))
+                # 工具回传的附件图（出图 / 截图 / 抽帧）：回填缩略。文件早被清掉就跳过，
+                # 跟产物卡一个口径，不留点开是空的壳。
+                for aid in imgs:
+                    if attach.local_path(aid):
+                        row.add_images([aid])
                 # 推理原文没存（几千字，留在会话里纯占地方），只记了字数。
                 # 与其画一个点开是空的盒子，不如这里什么都不显示。
                 self._add(row)

@@ -173,17 +173,24 @@ def main() -> None:
     opened = []
     previews = []
 
-    class FakeDesktop:
-        @staticmethod
-        def openUrl(u):
-            opened.append(u.toLocalFile())
+    real_startfile, real_popen = artifacts._startfile, artifacts._popen
 
-    real = cv.QDesktopServices
-    cv.QDesktopServices = FakeDesktop
+    def fake_startfile(p):
+        opened.append(p)
+
+    def fake_popen(argv):
+        opened.append(argv)
+
+        class _P:
+            pass
+
+        return _P()
+
+    artifacts._startfile = fake_startfile
+    artifacts._popen = fake_popen
     try:
         from PySide6.QtGui import QMouseEvent
         from PySide6.QtCore import QEvent, QPointF, Qt
-        from PySide6.QtCore import QPoint
 
         def click(widget, dbl=False):
             t = QEvent.MouseButtonDblClick if dbl else QEvent.MouseButtonPress
@@ -204,7 +211,8 @@ def main() -> None:
         click(plain, dbl=True)
         ok(len(opened) == 2, "普通卡双击照样一步打开")
     finally:
-        cv.QDesktopServices = real
+        artifacts._startfile = real_startfile
+        artifacts._popen = real_popen
 
     print("\n[8] 视频卡：封面位 + 明白的指引")
     mp4 = make("成片.mp4", b"fake")

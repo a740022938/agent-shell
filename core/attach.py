@@ -119,6 +119,21 @@ def local_path(att_id: str) -> str:
     return str(p) if p else ""
 
 
+def name_of(att_id: str) -> str:
+    """附件文件名（界面卡标题用）；找不到返回空串。"""
+    p = path_of(att_id)
+    return p.name if p else ""
+
+
+def size_of(att_id: str) -> int:
+    """附件字节数；找不到返回 0。"""
+    p = path_of(att_id)
+    try:
+        return p.stat().st_size if p and p.is_file() else 0
+    except OSError:
+        return 0
+
+
 def _expand_part(part):
     if not isinstance(part, dict) or part.get("type") != "image_url":
         return part

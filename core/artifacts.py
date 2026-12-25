@@ -20,6 +20,9 @@
 这行**不回灌给模型**（`strip()` 负责剥），只是给界面看的。模型该知道的事
 回执正文里已经说过了（产物：xxx + 用时 + 退出码），它不需要看见一个协议标记。
 """
+import os
+import subprocess
+import sys
 from pathlib import Path
 
 MARK = "__ART__ "
@@ -168,3 +171,45 @@ def drop_dir(folder) -> int:
     n = sum(1 for p in d.rglob("*") if p.is_file())
     shutil.rmtree(d, ignore_errors=True)
     return n
+
+
+# ---------- 交给系统打开 ----------
+
+# 单独抽出来是为了测试能换掉——os.startfile 只有 Windows 有，换掉就不用真弹窗口
+_startfile = getattr(os, "startfile", None)
+_popen = subprocess.Popen
+
+
+def open_file(path) -> tuple[bool, str]:
+    """把文件交给系统默认程序打开。返回 (成功, 说明)。
+
+    两条通道兜底：优先 os.startfile（Win32 ShellExecute 直唤关联，不走 Qt 服务层，
+    在 pythonw 上下文里比 QDesktopServices 稳）；起不来再退 explorer / xdg-open / open
+    直接传路径。路径空、文件不在盘上先前置拦下，不瞎喊系统。交出去就撒手，不等它起没起来。
+    """
+    p = str(path or "").strip().strip('"').strip("'")
+    if not p:
+        return False, "没给文件路径"
+    if not os.path.isfile(p):
+        return False, f"找不到：{p}"
+
+    last = ""
+    try:
+        if _startfile is not None:
+            _startfile(p)
+            return True, "已交给系统打开"
+    except OSError as e:
+        last = f"{e.__class__.__name__}: {e}"
+
+    # startfile 不可用或起不来，退命令行通道（explorer 退出码恒为 1，不看 code）
+    try:
+        if os.name == "nt":
+            _popen(["explorer.exe", p])
+        elif sys.platform == "darwin":
+            _popen(["open", p])
+        else:
+            _popen(["xdg-open", p])
+        return True, "已交给系统打开"
+    except OSError as e:
+        reason = f"{last}; " if last else ""
+        return False, f"起不来：{reason}{e.__class__.__name__}: {e}"
