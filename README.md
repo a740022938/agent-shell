@@ -20,10 +20,14 @@
    venv\Scripts\python.exe -m pip install -r requirements.txt
    ```
 
-   > **基础解释器要自持**：`venv\pyvenv.cfg` 的 `home` 指向哪份 Python，整条链就靠那份活着——那份被删/被升级，venv 立刻报 `did not find executable at ...`。本机认的口径是把解释器复制到项目盘（`D:\_pybase\python313`，只带标准库、排除 `Lib\site-packages`），新建 venv 也用它发起：
+   > **基础解释器要自持**：`venv\pyvenv.cfg` 的 `home` 指向哪份 Python，整条链就靠那份活着——那份被删/被升级，venv 立刻报 `did not find executable at ...`。本机的口径是**每个 venv 自带一份**：解释器放在 `venv\_base\python313`（CPython 3.13.16，约 39MB，只带标准库、不含 `Lib\site-packages`），`pyvenv.cfg` 的 `home`/`executable`/`command` 都指它。这样整个 `venv\` 自带爹，删它、搬它、重装它都不牵连别人；`venv/` 本就在 `.gitignore` 里，不入库。
+   >
+   > 新建 venv 时用母本发起，再给自己塞一份：
    >
    > ```
    > D:\_pybase\python313\python.exe -m venv venv
+   > robocopy D:\_pybase\python313 venv\_base\python313 /E /XD __pycache__
+   > # 然后把 venv\pyvenv.cfg 里三行路径改成 venv\_base\python313
    > ```
 
 2. 启动模型服务（OpenAI 兼容接口，默认 `http://127.0.0.1:8686/v1`），模型名在「设置」里改成 server 里的实际名字。
