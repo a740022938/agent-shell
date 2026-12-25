@@ -893,6 +893,25 @@ def main() -> int:
               "error: cannot open line", _norm_brief("Error: cannot open /tmp/a.py line 12"))
         check("空指纹", _stuck_key([]) == "" and _stuck_key(None) == "")
 
+        # 4.2c agent.run 抛异常 → 兜底 FAILED 不抛穿；终止原因落摘要，发收口事件。
+        evs_fail = []
+
+        class _Boom(FakeAgent):
+            def run(self):
+                raise ConnectionError("远端断连")
+
+        rt_fail = Runtime(_Boom(), emit=lambda e: evs_fail.append(e), limits=limits_stuck)
+        rt_fail.start("断连任务", "sf")
+        rt_fail.advance()
+        rt_fail.confirm_acceptance([{"kind": "file", "path": "x.py"}])
+        rt_fail.advance()
+        check("异常兜底 FAILED", rt_fail.task["state"] == taskmod.FAILED, rt_fail.task["state"])
+        check("异常原因落摘要", "断连" in rt_fail.task["result"]["summary"],
+              rt_fail.task["result"]["summary"])
+        check("异常终态发收口事件",
+              any(e["type"] == events.TASK_DONE for e in evs_fail),
+              [e["type"] for e in evs_fail])
+
         # 4.3 终态不再推进
         before = rt2.task["state"]
         rt2.advance()

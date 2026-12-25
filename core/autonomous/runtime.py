@@ -252,7 +252,10 @@ class Runtime:
             elif state == taskmod.REWORK:
                 self._to(taskmod.RUNNING, note="回炉，继续修复")
         except Exception as e:                    # noqa: BLE001
-            self._to(taskmod.FAILED, note=f"运行异常：{e}")
+            brief = f"运行异常：{type(e).__name__}: {e}"
+            # 异常终止时产物 / 证据都空，摘要别留空白——把原因落账，恢复看账才知道挂在哪。
+            self.task.setdefault("result", {})["summary"] = brief[:200]
+            self._to(taskmod.FAILED, note=brief)
             self._done_event()
         return self.task
 
@@ -441,6 +444,8 @@ class Runtime:
 
     def _blocked(self, kind: str, reason: str) -> None:
         self._emit(events.GUARD, {"kind": kind, "remaining": 0, "note": reason})
+        # 护栏拦停同样把原因落摘要，终态回执 / 看账不至于只剩一句「已拦截」。
+        self.task.setdefault("result", {})["summary"] = reason[:200]
         self._to(taskmod.BLOCKED, note=reason)
         self._done_event()
 
@@ -582,6 +587,13 @@ class Runtime:
         if bad:
             lines.append("遗留未过项：")
             lines += [f"- {b}" for b in bad[:5]]
+
+        # 异常 / 拦停终态产物与证据都空，上面各段都不出；回带落账的终止原因，
+        # 不留一份空白摘要。DONE 路径 summary 是模型交付正文，已有产物 / 概览段，不在此重复。
+        if not lines:
+            summary = (self.task.get("result", {}) or {}).get("summary") or ""
+            if summary.strip():
+                lines.append(summary.strip())
         return "\n".join(lines)
 
     def _to(self, state: str, note: str = "") -> None:
