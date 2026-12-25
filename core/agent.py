@@ -10,6 +10,7 @@
 """
 import concurrent.futures
 import getpass
+import ipaddress
 import json
 import os
 import re
@@ -17,11 +18,12 @@ import socket
 import sys
 import threading
 import time
+import urllib.parse
 from pathlib import Path
 
-from . import (artifacts, attach, config, context, events, handoff, journal, memory,
-               nudge, ocr, pending, presets, projects, route, secret, smalltalk,
-               store, summary, toolnames, tools, verify, watchdog)
+from . import (artifacts, attach, config, context, discover, events, handoff,
+               journal, memory, nudge, ocr, pending, presets, projects, route,
+               secret, smalltalk, store, summary, toolnames, tools, verify, watchdog)
 from .client import LLMClient
 from .logging import log, log_exec
 from .session import Session
@@ -49,6 +51,21 @@ def _local_identity() -> dict:
         "os": "Windows" if sys.platform.startswith("win") else sys.platform,
         "engine": engine,
     }
+
+
+def _is_local_endpoint(base_url: str) -> bool:
+    """这个口是不是本机/局域网的：只有这类引擎才有 /props，云端没有，别白等超时。"""
+    try:
+        host = (urllib.parse.urlsplit(str(base_url or "")).hostname or "").lower()
+    except Exception:                                  # noqa: BLE001
+        return False
+    if host in ("localhost", "127.0.0.1", "::1", "0.0.0.0"):
+        return True
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    return ip.is_loopback or ip.is_private
 
 
 SYSTEM_TMPL = """你是一个运行在用户本机的桌面 Agent，靠工具真正把事做成，而不是描述怎么做。
@@ -470,6 +487,49 @@ class Agent:
         p = config.active(self.cfg)
         return f"{p['name']}/{p['model']}" if p.get("model") else p["name"]
 
+    def _reconcile_vision(self) -> None:
+        """能不能看图，以服务端自述为准，不以配置里那条账为准。
+
+        为什么非问不可：`model_caps` 是两本账——扫描写的是服务端真实 id（gguf
+        全路径），运行时查的是配置里那个名字（`qwen4` 这种别名）。别名那条多半
+        是旧账：上一档没带 mmproj 时记成"不能看图"，换回带视觉塔的档也不会自己
+        改。于是图贴进来只回一句「这个模型不能看图」，模型对着纯画面干瞪眼——
+        它明明带着眼睛。
+
+        反方向也要收：配置写 true、引擎这次没带视觉塔，塞图会被 llama.cpp 500
+        （见架构 #198），那条报错长得像网络问题，最费时间。
+
+        只认服务端明说的话：/props 里没报 `modalities` 就沿用配置，不猜。
+        """
+        p = config.active(self.cfg)
+        base = str(p.get("base_url") or "").rstrip("/")
+        if not base or not _is_local_endpoint(base):
+            return
+        # 引擎可能刚换过档：缓存里的旧账会让两个方向都错，先忘掉再问
+        discover.forget_props(base)
+        seen, src = discover.server_vision(base, p.get("api_key") or "", 2.0)
+        if seen is None:
+            return
+        cur = bool(self.caps.get("vision", False))
+        if seen == cur:
+            return
+        self.caps["vision"] = seen
+        # 写回当前模型名那条（别名也算一条账），下次开壳不用再问。
+        # 只并这一个键到磁盘上的配置里：内存里的 cfg 可能是测试拼的副本，
+        # 整份 dump 回去会把用户真配置盖掉。
+        name = self.cfg.get("provider") or "local"
+        model = p.get("model") or ""
+        if model:
+            config.set_model_caps(self.cfg, name, model, {"vision": seen})
+            if not config.remember_caps(name, model, {"vision": seen}):
+                log("看图能力没能写回磁盘配置，下次开壳还会再问一次")
+        log(f"看图能力按{src or '服务端'}校正：{cur} → {seen}")
+        self.emit({"type": events.STATUS,
+                   "text": ("服务端报了视觉塔，这轮按能看图走" if seen
+                            else "服务端没带视觉塔，这轮不塞图")
+                           + f"（配置里原本写的是{'能看图' if cur else '不能看图'}，"
+                             f"已按{src or '服务端自述'}校正）"})
+
     def use_session(self, session: Session) -> None:
         """切到一个会话。空会话先接上次学到的衡量比例，别从 1.0 重新试错。"""
         self.session = session
@@ -680,6 +740,9 @@ class Agent:
         # 这个模型会不会调工具，不看它心情，看配置里怎么标的
         self.caps = config.model_caps(self.cfg)
         self.has_tools = bool(self.caps.get("tools", True))
+        # 看图这一项例外：配置里那条账可能是别的档留下的，问一句服务端再定
+        # （别名和真 id 是两本账，见 _reconcile_vision）
+        self._reconcile_vision()
 
         max_steps = int(self.cfg.get("max_steps", 8))
         if not self.has_tools:

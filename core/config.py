@@ -442,6 +442,34 @@ def set_model_caps(cfg: dict, name: str, model: str, caps: dict) -> None:
             cur[k] = bool(caps[k])
 
 
+def remember_caps(name: str, model: str, caps: dict) -> bool:
+    """把一条实测结果只并进**磁盘上**的 config.json 的那一个格子。
+
+    为什么不直接 `save(cfg)`：内存里的 cfg 可能是一份拼出来的副本（测试、
+    脚本、另一个服务商的草稿），整份 dump 回去等于拿假配置盖掉用户的真配置。
+    这里读盘、只改 `providers.<name>.model_caps.<model>`，别的原样留着。
+    """
+    if not (name and model and isinstance(caps, dict)):
+        return False
+    disk = _read(CONFIG_FILE)
+    if not isinstance(disk, dict):
+        return False
+    p = ((disk.get("providers") or {}).get(name))
+    if not isinstance(p, dict):
+        return False
+    cur = p.setdefault("model_caps", {}).setdefault(model, dict(CAPS_DEFAULT))
+    for k in CAPS_DEFAULT:
+        if k in caps:
+            cur[k] = bool(caps[k])
+    try:
+        CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+        CONFIG_FILE.write_text(
+            json.dumps(disk, ensure_ascii=False, indent=2), encoding="utf-8")
+        return True
+    except Exception:                                  # noqa: BLE001
+        return False
+
+
 def data_dir(*parts: str) -> Path:
     p = DATA_DIR.joinpath(*parts)
     p.mkdir(parents=True, exist_ok=True)

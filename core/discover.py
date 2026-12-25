@@ -193,6 +193,19 @@ def server_props(base_url: str, api_key: str = "", timeout: float = 5) -> dict:
     return d
 
 
+def forget_props(base_url: str = "") -> None:
+    """丢掉 /props 的缓存。换档、重启引擎、重载视觉塔之后，旧账会骗人：
+
+    缓存里记着「没带视觉塔」，引擎其实已经挂上 mmproj 了，看图那一栏就永远
+    停在"不能"；反过来更要命——缓存说能看，引擎这次没带，塞图直接 500。
+    base_url 留空就全清。
+    """
+    if not base_url:
+        _props_cache.clear()
+        return
+    _props_cache.pop(str(base_url).rstrip("/"), None)
+
+
 def server_ctx(base_url: str, api_key: str = "",
                model: str = "", timeout: float = 5):
     """服务端自己报的窗口。返回 (tokens, 来源说明)；问不到返回 (None, "")。"""
