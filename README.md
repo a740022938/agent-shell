@@ -20,6 +20,12 @@
    venv\Scripts\python.exe -m pip install -r requirements.txt
    ```
 
+   > **基础解释器要自持**：`venv\pyvenv.cfg` 的 `home` 指向哪份 Python，整条链就靠那份活着——那份被删/被升级，venv 立刻报 `did not find executable at ...`。本机认的口径是把解释器复制到项目盘（`D:\_pybase\python313`，只带标准库、排除 `Lib\site-packages`），新建 venv 也用它发起：
+   >
+   > ```
+   > D:\_pybase\python313\python.exe -m venv venv
+   > ```
+
 2. 启动模型服务（OpenAI 兼容接口，默认 `http://127.0.0.1:8686/v1`），模型名在「设置」里改成 server 里的实际名字。
 3. 双击 `启动.bat`，或：
 
