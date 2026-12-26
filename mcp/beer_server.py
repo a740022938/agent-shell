@@ -1,7 +1,8 @@
-"""Beer：虚拟酿酒车间的 MCP 插头（只读版）。
+"""Beer：虚拟酿酒车间的 MCP 插头。
 
 把虚拟酒厂后端（FastAPI，默认 127.0.0.1:8000）的接口包成「人话工具」，
-壳里的 AI 用这些工具当酿酒员工——看锅、看该测什么、看什么时候能出厂。
+壳里的 AI 用这些工具当酿酒员工——看锅、看该测什么、看什么时候能出厂，
+也能为三闸口（投料/出罐/出库）提申请单，但批准权只在人手里。
 
 协议：stdio，每行一个 JSON-RPC 2.0 消息；日志走 stderr，stdout 只放协议消息。
 启动（config.json → mcp.servers.beer）：
@@ -10,9 +11,11 @@
 环境变量：
     BEER_API    后端地址，默认 http://127.0.0.1:8000
     BEER_TIMEOUT 单次请求秒数，默认 15
-    BEER_TOKEN  预留：强制登录打开后填登录令牌（v1 只读，暂时不用）
+    BEER_TOKEN  预留：已有令牌可直接填，省一次登录
+    BEER_AI_USER AI 账号名，默认 assistant（角色必须是 assistant）
+    BEER_AI_PASSWORD AI 账号口令；不配则只能看、提不了申请
 
-自检：python beer_server.py --selftest 会把每个工具按当前库跑一遍。
+自检：python beer_server.py --selftest 会把每个只读工具按当前库跑一遍。
 """
 import json
 import os
@@ -24,9 +27,14 @@ import urllib.request
 BASE = (os.environ.get("BEER_API") or "http://127.0.0.1:8000").rstrip("/")
 TIMEOUT = float(os.environ.get("BEER_TIMEOUT") or 15)
 TOKEN = os.environ.get("BEER_TOKEN") or ""
+AI_USER = os.environ.get("BEER_AI_USER") or "assistant"
+AI_PASSWORD = os.environ.get("BEER_AI_PASSWORD") or ""
 
 # 本机回环必须绕过系统代理，否则会被代理劫持成 503
 _OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+# 登录态：口令换令牌，进程内缓存；遇到 401 自动重登一次
+_SESSION = {"token": TOKEN}
 
 STATUS_HINT = {
     "created": "待投料",
@@ -38,15 +46,15 @@ class ApiError(RuntimeError):
     pass
 
 
-def api(path, method="GET", payload=None):
+def _request(path, method="GET", payload=None, token=None):
     url = BASE + path
     data = None
     headers = {"Accept": "application/json"}
     if payload is not None:
         data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         headers["Content-Type"] = "application/json"
-    if TOKEN:
-        headers["Authorization"] = "Bearer " + TOKEN
+    if token:
+        headers["Authorization"] = "Bearer " + token
     req = urllib.request.Request(url, data=data, headers=headers, method=method)
     try:
         with _OPENER.open(req, timeout=TIMEOUT) as resp:
@@ -68,6 +76,37 @@ def api(path, method="GET", payload=None):
     if not raw.strip():
         return {}
     return json.loads(raw)
+
+
+def api(path, method="GET", payload=None):
+    """只读/常规调用：带当前令牌，401 时用 AI 账号口令重登一次再试。"""
+    token = _SESSION.get("token") or ""
+    try:
+        return _request(path, method, payload, token)
+    except ApiError as error:
+        if "返回 401" not in str(error) or not AI_PASSWORD:
+            raise
+        token = login(force=True)
+        return _request(path, method, payload, token)
+
+
+def login(force=False):
+    """用酿酒助手账号换令牌；令牌只在进程内存里，不落盘。"""
+    if _SESSION.get("token") and not force:
+        return _SESSION["token"]
+    if not AI_PASSWORD:
+        raise ApiError(
+            "没配 AI 账号口令：请在插头环境变量里设 BEER_AI_USER / BEER_AI_PASSWORD"
+            "（账号角色必须是 assistant，才能提申请、不能直接改库）。"
+        )
+    body = _request(
+        "/api/auth/login", "POST", {"username": AI_USER, "password": AI_PASSWORD}
+    )
+    token = body.get("token") or ""
+    if not token:
+        raise ApiError("登录没拿到令牌，检查账号口令是否对。")
+    _SESSION["token"] = token
+    return token
 
 
 def num(value, digits=1, suffix=""):
@@ -336,6 +375,79 @@ def constants_summary():
     return "\n".join(lines)
 
 
+KIND_TEXT = {"consume": "投料", "packaging": "出罐", "ship": "出库"}
+
+
+def _describe_payload(row):
+    kind = row.get("kind")
+    payload = row.get("payload") or {}
+    if kind == "consume":
+        return "整单领料（按配方扣库存，无额外参数）"
+    if kind == "packaging":
+        return (
+            f"放出 {num(payload.get('tapped_volume_l'))} L、装出 "
+            f"{num(payload.get('packaged_volume_l'))} L、"
+            f"{payload.get('unit_count', '—')} 件"
+        )
+    if kind == "ship":
+        return f"出库 {payload.get('units', '—')} 件，渠道「{payload.get('channel', '—')}」"
+    return json.dumps(payload, ensure_ascii=False)[:80]
+
+
+def pending_actions(limit=20):
+    rows = api(f"/api/production/action-requests?status=pending&limit={int(limit)}")
+    if not rows:
+        return "现在没有等人点头的申请单。三闸口（投料/出罐/出库）都干净。"
+    lines = [f"有 {len(rows)} 张单子等你点头（我只能提，批不了）："]
+    for row in rows:
+        who = "AI" if row.get("requested_kind") == "ai" else "人"
+        line = (
+            f"· #{row.get('id')} 批次 #{row.get('batch_id')}「{row.get('kind_label')}」"
+            f"由{who}发起（{row.get('requested_by') or '匿名'}）：{_describe_payload(row)}"
+        )
+        if row.get("reason"):
+            line += f"；理由：{row['reason']}"
+        lines.append(line)
+    lines.append("这些都要在工程台「待确认」页点批准才会真执行。")
+    return "\n".join(lines)
+
+
+def request_action(args):
+    """提一张闸口申请单；真的改库要等人批准。"""
+    kind = (args.get("kind") or "").strip()
+    if kind not in KIND_TEXT:
+        raise ApiError("kind 只能是 consume（投料）/ packaging（出罐）/ ship（出库）")
+    batch_id = args.get("batch_id") or latest_batch_id()
+    payload = {}
+    if kind == "packaging":
+        for key in ("tapped_volume_l", "packaged_volume_l", "unit_count"):
+            if args.get(key) is None:
+                raise ApiError(f"出罐申请要写 {key}（放出多少升、装出多少升、几件）")
+        for key in ("tapped_volume_l", "packaged_volume_l", "unit_count"):
+            payload[key] = args[key]
+        for key in ("container_kind", "container_volume_l", "container_spec_id", "note"):
+            if args.get(key) is not None:
+                payload[key] = args[key]
+    elif kind == "ship":
+        if args.get("units") is None or not args.get("channel"):
+            raise ApiError("出库申请要写 units（几件）和 channel（卖给谁/哪个渠道）")
+        payload["units"] = args["units"]
+        payload["channel"] = args["channel"]
+        if args.get("note") is not None:
+            payload["note"] = args["note"]
+
+    login()  # 用 assistant 账号提，申请单上才留得下「谁提的」
+    body = {"kind": kind, "payload": payload}
+    if args.get("reason"):
+        body["reason"] = str(args["reason"])[:200]
+    row = api(f"/api/production/batches/{int(batch_id)}/action-requests", "POST", body)
+    return (
+        f"申请 #{row.get('id')} 已提交：批次 #{row.get('batch_id')}「{row.get('kind_label')}」，"
+        f"{_describe_payload(row)}。现在状态是「{row.get('status_label')}」，"
+        "等老板在工程台「待确认」页点头才会真的扣库存/发货；他要是驳回，就什么都不动。"
+    )
+
+
 TOOLS = [
     {
         "name": "plant_status",
@@ -405,6 +517,37 @@ TOOLS = [
         "description": "模型常数台账：哪些还是参考值、各管什么。要判断预测准不准先看这里。",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "pending_actions",
+        "description": "列出现在等着老板点头的闸口申请单（投料/出罐/出库）。你只能提申请，批准权在人手上。",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"limit": {"type": "integer", "description": "列几条，默认 20"}},
+        },
+    },
+    {
+        "name": "request_action",
+        "description": "为某一锅提一张闸口申请单（投料 consume / 出罐 packaging / 出库 ship）。提了就等人批准，不会立刻改库；被驳回什么都不会变。",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "kind": {
+                    "type": "string",
+                    "description": "consume=投料领料；packaging=出罐装罐；ship=成品出库",
+                },
+                "batch_id": {"type": "integer", "description": "批次号，不填用最新一锅"},
+                "reason": {"type": "string", "description": "为什么现在要过这道闸口，一句话"},
+                "tapped_volume_l": {"type": "number", "description": "出罐：罐里放出多少升"},
+                "packaged_volume_l": {"type": "number", "description": "出罐：实际装进桶/瓶多少升"},
+                "unit_count": {"type": "integer", "description": "出罐：几件"},
+                "container_kind": {"type": "string", "description": "出罐：keg 或 bottle"},
+                "container_volume_l": {"type": "number", "description": "出罐：单件容量升"},
+                "units": {"type": "integer", "description": "出库：几件"},
+                "channel": {"type": "string", "description": "出库：渠道（门店/批发/样品）"},
+                "note": {"type": "string", "description": "备注"},
+            },
+        },
+    },
 ]
 
 
@@ -430,6 +573,10 @@ def call_tool(name, args):
         return finished_goods()
     if name == "constants_summary":
         return constants_summary()
+    if name == "pending_actions":
+        return pending_actions(args.get("limit", 20))
+    if name == "request_action":
+        return request_action(args)
     raise KeyError(name)
 
 
@@ -502,6 +649,9 @@ def selftest():
             pass
     for tool in TOOLS:
         name = tool["name"]
+        if name == "request_action":
+            print(f"\n===== {name} =====\n（自检跳过：会在真库里生成待确认单）")
+            continue
         print(f"\n===== {name} =====")
         try:
             print(call_tool(name, {}))
