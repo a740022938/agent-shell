@@ -15,6 +15,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 ROOT = Path(__file__).resolve().parents[1]
 
 from core import execenv, logging as logmod  # noqa: E402
+from core import proxy  # noqa: E402
 
 OK = 0
 BAD = 0
@@ -116,17 +117,30 @@ finally:
         else:
             os.environ[k] = v
 
-print("— 代理变量保留（联网需要）—")
-restore3 = os.environ.get("HTTP_PROXY")
-os.environ["HTTP_PROXY"] = "http://127.0.0.1:1082"
+print("— 代理变量：死地址剥掉，活代理透传 —")
+# 打桩探测结果，避免测试机上本机 Clash 端口干扰口径
+real_detect = proxy.detect
+restore3 = {k: os.environ.get(k) for k in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY")}
 try:
+    # 探测不到活代理 → 环境里的死地址剥掉，子进程走直连
+    proxy.detect = lambda force=False: {}
+    os.environ["HTTP_PROXY"] = "http://127.0.0.1:59999"
     env = execenv.clean_env()
-    chk("HTTP_PROXY 保留", env.get("HTTP_PROXY") == "http://127.0.0.1:1082")
+    chk("死代理剥掉", "HTTP_PROXY" not in env)
+
+    # 探测到活代理 → 按探测结果透传
+    proxy.detect = lambda force=False: {"http": "http://127.0.0.1:8765",
+                                       "https": "http://127.0.0.1:8765"}
+    env = execenv.clean_env()
+    chk("活代理透传", env.get("HTTP_PROXY") == "http://127.0.0.1:8765"
+        and env.get("HTTPS_PROXY") == "http://127.0.0.1:8765")
 finally:
-    if restore3 is None:
-        os.environ.pop("HTTP_PROXY", None)
-    else:
-        os.environ["HTTP_PROXY"] = restore3
+    proxy.detect = real_detect
+    for k, v in restore3.items():
+        if v is None:
+            os.environ.pop(k, None)
+        else:
+            os.environ[k] = v
 
 print("— log_exec 结构化落日志 —")
 tmp = Path(tempfile.mkdtemp(prefix="execlog-"))

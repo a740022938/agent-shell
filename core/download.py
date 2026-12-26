@@ -42,12 +42,13 @@ def human(n: float) -> str:
 
 
 def _opener(allow_insecure: bool):
-    if not allow_insecure:
-        return urllib.request.build_opener()
-    ctx = ssl.create_default_context()
-    ctx.check_hostname = False
-    ctx.verify_mode = ssl.CERT_NONE
-    return urllib.request.build_opener(urllib.request.HTTPSHandler(context=ctx))
+    from . import proxy
+    ctx = None
+    if allow_insecure:
+        ctx = ssl.create_default_context()
+        ctx.check_hostname = False
+        ctx.verify_mode = ssl.CERT_NONE
+    return proxy.proxy_opener(ssl_context=ctx)
 
 
 def _check_url(url: str) -> None:

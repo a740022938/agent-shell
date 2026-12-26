@@ -158,13 +158,13 @@ def request(url: str, method: str = "GET", headers: dict | None = None,
 
     req = urllib.request.Request(full, data=body, method=m, headers=hdrs)
     t0 = time.time()
-    # 本机/回环端点直连绕代理；外部端点走默认代理（unverified context 只对外 https 生效）。
-    from . import httpopener
+    # 本机/回环端点直连绕代理；外部端点走探测到的可用代理（全不通则直连）。
+    from . import httpopener, proxy
     try:
         if httpopener.is_local_url(full):
             resp = httpopener.direct_opener().open(req, timeout=to)   # noqa: S310
         else:
-            resp = urllib.request.urlopen(req, timeout=to, context=ctx)  # noqa: S310
+            resp = proxy.proxy_opener(ssl_context=ctx).open(req, timeout=to)  # noqa: S310
         raw = resp.read(MAX_BODY + 1)
         out.update(status=getattr(resp, "status", 0), reason=str(getattr(resp, "reason", "")),
                    headers={str(k): str(v) for k, v in (resp.headers or {}).items()},

@@ -10,15 +10,18 @@
 
 本机端点（回环地址）和外部云端 API 是两条路，不该共用一个代理策略：
   - 本机 / 回环：必须直连，绕过任何代理（绕远 + 远端代理的回环视角必然落空）；
-  - 外部云端：维持默认，走环境/系统代理。
+  - 外部云端：走 `proxy` 探测到的可用代理；探测不到（平时没开代理）就直连，
+    不死信环境/系统代理里已经失效的地址。
 
-这里只做两件小事：判定一个 URL 是不是本机；按判定结果取一个不带代理的 opener。
+这里只做两件小事：判定一个 URL 是不是本机；按判定结果取对应 opener。
 纯标准库，不引入 httpx / requests。
 """
 from __future__ import annotations
 
 import urllib.parse
 import urllib.request
+
+from . import proxy
 
 # 回环与本机占位地址。口径与 engine.LOCAL_HOSTS 对齐，别两边各说一套。
 LOCAL_HOSTS = ("127.0.0.1", "localhost", "::1", "0.0.0.0", "127.0.0.0",
@@ -77,10 +80,10 @@ def open(url: str, req: urllib.request.Request, timeout: float):
     """按目标地址选 opener 发请求。
 
     - 本机/回环：直连 opener，绕过代理；
-    - 外部：默认 opener，遵循环境/系统代理。
+    - 外部：探测到的可用代理 opener；全不通则直连（不死信死代理）。
 
     返回响应对象；异常照常抛出，由调用方按各自口径解释（HTTPError / URLError）。
     """
     if is_local_url(url):
         return direct_opener().open(req, timeout=timeout)
-    return urllib.request.urlopen(req, timeout=timeout)
+    return proxy.proxy_opener().open(req, timeout=timeout)

@@ -29,10 +29,36 @@ _KEEP = {k.upper() for k in {
 _SECRET_MARKS = ("KEY", "TOKEN", "SECRET", "PASSWORD", "PASSWD",
                  "CREDENTIAL", "APIKEY", "AUTH")
 
+# 代理变量统一名（小写归一化）；子进程只透探活成功的代理，死地址剥掉。
+_PROXY_KEYS = ("http_proxy", "https_proxy", "all_proxy")
+
 
 def _is_secret(name: str) -> bool:
     up = name.upper()
     return any(mark in up for mark in _SECRET_MARKS)
+
+
+def _apply_proxies(out: dict) -> None:
+    """把探活成功的代理写进子进程环境；探不到就剥掉代理变量（直连）。
+
+    原环境里可能挂着已经失效的代理地址（换网后旧手机共享地址），子进程的
+    git / pip / 脚本不能跟着走死代理，先剥干净再按探测结果重写。
+    """
+    from . import proxy
+
+    for k in list(out):
+        if k.lower() in _PROXY_KEYS:
+            out.pop(k, None)
+
+    proxies = proxy.detect()
+    http_p = proxies.get("http") or proxies.get("https")
+    https_p = proxies.get("https") or proxies.get("http")
+    if http_p:
+        out["HTTP_PROXY"] = http_p
+    if https_p:
+        out["HTTPS_PROXY"] = https_p
+    if http_p:
+        out["ALL_PROXY"] = http_p
 
 
 def clean_env(extra: dict | None = None) -> dict:
@@ -44,6 +70,7 @@ def clean_env(extra: dict | None = None) -> dict:
     for k, v in os.environ.items():
         if k.upper() in _KEEP and not _is_secret(k):
             out[k] = v
+    _apply_proxies(out)
     if extra:
         for k, v in extra.items():
             if v is not None:
