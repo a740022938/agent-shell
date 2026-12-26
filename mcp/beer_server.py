@@ -375,6 +375,107 @@ def constants_summary():
     return "\n".join(lines)
 
 
+def _recipe_brief(row):
+    label = {
+        "published": "在用",
+        "draft": "草稿",
+        "archived": "已归档",
+        "legacy_unversioned": "历史未编号",
+    }.get(row.get("status"), row.get("status"))
+    return (
+        f"#{row.get('id')}《{row.get('name')}》版本 {row.get('version_label') or '—'}"
+        f"｜{label}｜{num(row.get('batch_volume_l'), 0)} L"
+    )
+
+
+def create_recipe(args):
+    """新建一支新酒的草稿（新酒族）。发布权不在你手上。"""
+    name = (args.get("name") or "").strip()
+    style = (args.get("style") or "").strip()
+    family = (args.get("family_key") or "").strip()
+    if not name or not style or not family:
+        raise ApiError("建配方要给 name（酒名）、style（风格）、family_key（族标识，小写字母/数字/短横线）")
+    body = {"name": name, "style": style, "family_key": family}
+    if args.get("batch_volume_l") is not None:
+        body["batch_volume_l"] = args["batch_volume_l"]
+    if args.get("template_recipe_id") is not None:
+        body["template_recipe_id"] = int(args["template_recipe_id"])
+    login()
+    row = api("/api/production/recipes", "POST", body)
+    return (
+        f"草稿建好了：{_recipe_brief(row)}。\n"
+        "现在它只是草稿，还没有进生产线；配料/糖化程序改了也只动这份草稿。"
+        "要让下一锅用它，得老板在工程台点「发布」。"
+        if row.get("status") == "draft"
+        else f"建好了：{_recipe_brief(row)}。"
+    )
+
+
+def clone_recipe(args):
+    """从一个已有版本克隆出下一版草稿——改在用配方的正道。"""
+    recipe_id = args.get("recipe_id")
+    if recipe_id is None:
+        raise ApiError("克隆要给 recipe_id（拿哪一版当底子）")
+    body = {}
+    if args.get("version_label"):
+        body["version_label"] = str(args["version_label"])
+    login()
+    row = api(f"/api/production/recipes/{int(recipe_id)}/clone", "POST", body)
+    return (
+        f"克隆出下一版草稿：{_recipe_brief(row)}。\n"
+        "在用的那一版没动过——改配料就改这份草稿，改完请老板发布。"
+    )
+
+
+def set_recipe_grains(args):
+    """替换一份草稿的麦芽单（整表覆盖）。"""
+    recipe_id = args.get("recipe_id")
+    grains = args.get("grains")
+    if recipe_id is None or not isinstance(grains, list) or not grains:
+        raise ApiError("要给 recipe_id 和 grains（[{name, weight_kg}] 整表，会覆盖原来全部）")
+    items = []
+    for grain in grains:
+        if not isinstance(grain, dict) or not grain.get("name") or grain.get("weight_kg") is None:
+            raise ApiError("每条麦芽要 {name: 麦芽名, weight_kg: 公斤}")
+        items.append({"name": str(grain["name"]), "weight_kg": float(grain["weight_kg"])})
+    login()
+    row = api(f"/api/production/recipes/{int(recipe_id)}/grains", "PUT", {"grains": items})
+    total = sum(grain.get("weight_kg") or 0 for grain in row.get("grains") or [])
+    return (
+        f"改好了：{_recipe_brief(row)}，麦芽 {len(items)} 行、合计 {num(total)} kg。\n"
+        "只动了这份草稿；已发布的版本是写死的，改不了。"
+    )
+
+
+def set_recipe_materials(args):
+    """替换一份草稿的酒花/酵母/辅料表（整表覆盖）。"""
+    recipe_id = args.get("recipe_id")
+    materials = args.get("materials")
+    if recipe_id is None or not isinstance(materials, list) or not materials:
+        raise ApiError(
+            "要给 recipe_id 和 materials（[{name, category, quantity, unit, stage}] 整表，会覆盖原来全部）"
+        )
+    items = []
+    for material in materials:
+        if not isinstance(material, dict) or not material.get("name"):
+            raise ApiError("每条物料至少要 name；category/quantity/unit/stage 尽量照抄原有口径")
+        item = {"name": str(material["name"])}
+        for key in ("category", "quantity", "unit", "stage"):
+            if material.get(key) is not None:
+                item[key] = material[key]
+        items.append(item)
+    login()
+    row = api(f"/api/production/recipes/{int(recipe_id)}/materials", "PUT", {"materials": items})
+    kinds = {}
+    for material in row.get("materials") or []:
+        kinds[material.get("category") or "其他"] = kinds.get(material.get("category") or "其他", 0) + 1
+    tail = "、".join(f"{k} {v} 条" for k, v in kinds.items()) or "空表"
+    return (
+        f"改好了：{_recipe_brief(row)}，物料 {len(items)} 行（{tail}）。\n"
+        "只动了这份草稿；要进生产线还得老板发布。"
+    )
+
+
 KIND_TEXT = {"consume": "投料", "packaging": "出罐", "ship": "出库"}
 
 
@@ -518,6 +619,85 @@ TOOLS = [
         "inputSchema": {"type": "object", "properties": {}},
     },
     {
+        "name": "create_recipe",
+        "description": "新建一支新酒的草稿（新酒族）。只能建草稿，进生产线要老板发布。可拿现有配方当模板借配料。",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "name": {"type": "string", "description": "酒名，2–60 字，不能重名"},
+                "style": {"type": "string", "description": "风格，如 American IPA / 德式小麦"},
+                "family_key": {
+                    "type": "string",
+                    "description": "族标识：小写字母、数字、短横线，如 american-ipa",
+                },
+                "batch_volume_l": {"type": "number", "description": "批次容量升，100–5000，默认沿用模板"},
+                "template_recipe_id": {"type": "integer", "description": "拿哪一版当模板（只借配料，不借身份）"},
+            },
+            "required": ["name", "style", "family_key"],
+        },
+    },
+    {
+        "name": "clone_recipe",
+        "description": "把某一版克隆成下一版草稿——想改在用配方的配料就走这条，原版不动。",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "recipe_id": {"type": "integer", "description": "拿哪一版当底子"},
+                "version_label": {"type": "string", "description": "新版本号，如 1.2；不填自动加一"},
+            },
+            "required": ["recipe_id"],
+        },
+    },
+    {
+        "name": "set_recipe_grains",
+        "description": "整表替换一份草稿的麦芽单。已发布的版本改不了（会被拦），只能先克隆新版本。",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "recipe_id": {"type": "integer", "description": "改哪份草稿"},
+                "grains": {
+                    "type": "array",
+                    "description": "整表覆盖：每项 {name: 麦芽名, weight_kg: 公斤}",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "name": {"type": "string"},
+                            "weight_kg": {"type": "number"},
+                        },
+                        "required": ["name", "weight_kg"],
+                    },
+                },
+            },
+            "required": ["recipe_id", "grains"],
+        },
+    },
+    {
+        "name": "set_recipe_materials",
+        "description": "整表替换一份草稿的酒花/酵母/辅料。已发布版本同样改不了，先克隆。",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "recipe_id": {"type": "integer", "description": "改哪份草稿"},
+                "materials": {
+                    "type": "array",
+                    "description": "整表覆盖：每项 {name, category, quantity, unit, stage}",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "name": {"type": "string"},
+                            "category": {"type": "string", "description": "hop / yeast / other 等，照原有口径"},
+                            "quantity": {"type": "number"},
+                            "unit": {"type": "string", "description": "g / kg / L 等"},
+                            "stage": {"type": "string", "description": "投料阶段，如 boil / whirlpool / fermenter"},
+                        },
+                        "required": ["name"],
+                    },
+                },
+            },
+            "required": ["recipe_id", "materials"],
+        },
+    },
+    {
         "name": "pending_actions",
         "description": "列出现在等着老板点头的闸口申请单（投料/出罐/出库）。你只能提申请，批准权在人手上。",
         "inputSchema": {
@@ -573,6 +753,14 @@ def call_tool(name, args):
         return finished_goods()
     if name == "constants_summary":
         return constants_summary()
+    if name == "create_recipe":
+        return create_recipe(args)
+    if name == "clone_recipe":
+        return clone_recipe(args)
+    if name == "set_recipe_grains":
+        return set_recipe_grains(args)
+    if name == "set_recipe_materials":
+        return set_recipe_materials(args)
     if name == "pending_actions":
         return pending_actions(args.get("limit", 20))
     if name == "request_action":
@@ -649,8 +837,8 @@ def selftest():
             pass
     for tool in TOOLS:
         name = tool["name"]
-        if name == "request_action":
-            print(f"\n===== {name} =====\n（自检跳过：会在真库里生成待确认单）")
+        if name in {"request_action", "create_recipe", "clone_recipe", "set_recipe_grains", "set_recipe_materials"}:
+            print(f"\n===== {name} =====\n（自检跳过：会在真库里生成草稿或申请单）")
             continue
         print(f"\n===== {name} =====")
         try:

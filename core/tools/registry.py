@@ -25,6 +25,8 @@ DISABLED: set = set()
 ACTIVE_GROUPS = None
 # 元工具永远下发：否则模型手上没有「把别的组挂上来」这个动作，全挂起就等于瞎了
 ALWAYS_GROUPS = {"meta"}
+# 厂房锁：这一轮点名的组真的调不到（enable_group 也揽不回来），给业务系统插头用。
+DENY_GROUPS: set = set()
 ACCESS = "standard"          # read / standard / full
 SETTINGS: dict = {}          # 工具自己的配置段（web 等），configure 时现取
 EXTRA_ROOTS: list = []       # 工作目录之外还允许碰的目录（下载夹等），configure 时现取
@@ -257,6 +259,11 @@ def call(name: str, args: dict) -> str:
     t = REGISTRY.get(name)
     if t is None:
         raise KeyError(f"未知工具：{name}")
+    if t.group in DENY_GROUPS:
+        raise PermissionError(
+            f"这一轮是酿酒车间场景，厂房类工具（{t.group}）收着：文件、命令行、代码都不开，"
+            "要看文件或改程序请老板单独开一轮。车间里的事走 beer 插头。"
+        )
     why = t.blocked_reason()
     if why:
         raise PermissionError(why)
@@ -286,9 +293,29 @@ def set_active(groups) -> None:
     """懒加载开关：只下发这些组的工具。传 None 恢复全量（老行为）。
 
     ALWAYS_GROUPS 会被并进来——元工具不在，模型就没法把挂起的组唤回来。
+    被「厂房锁」（set_deny）点名的组，连 ALWAYS_GROUPS 也算不进去。
     """
     global ACTIVE_GROUPS
-    ACTIVE_GROUPS = None if groups is None else (set(groups) | ALWAYS_GROUPS)
+    if groups is None:
+        ACTIVE_GROUPS = None
+        return
+    ACTIVE_GROUPS = (set(groups) | ALWAYS_GROUPS) - set(DENY_GROUPS)
+
+
+def set_deny(groups) -> None:
+    """厂房锁：这些组**这一轮**真的调不到，enable_group 也揽不回来。
+
+    给业务系统的「使用权不给拆房权」落地用：AI 在酿酒场景里只需要车间接口，
+    文件、命令行、代码这些组一旦在场，它就能绕过接口去改数据库或改程序本身，
+    应用层角色矩阵再严也没用。锁的是组，不是单个工具——漏一个工具就等于没锁。
+    """
+    global DENY_GROUPS
+    DENY_GROUPS = set(groups or ())
+
+
+def deny_groups() -> set:
+    return set(DENY_GROUPS)
+
 
 
 def active() -> set | None:
@@ -296,6 +323,8 @@ def active() -> set | None:
 
 
 def is_active(group: str) -> bool:
+    if group in DENY_GROUPS:
+        return False                     # 厂房锁优先：全量下发也扣掉
     if ACTIVE_GROUPS is None:
         return True
     return group in ACTIVE_GROUPS
@@ -306,11 +335,14 @@ def parked() -> dict:
 
     给 system prompt 里那句「挂起待激活」用——不说这一句，
     模型会以为手上没有这些能力，直接告诉用户「做不到」。
+    被厂房锁点名的组不算「挂起」：它是这轮不许开，写成挂起等于骗模型去 enable_group。
     """
     if ACTIVE_GROUPS is None:
         return {}
     out = {}
     for t in REGISTRY.values():
+        if t.group in DENY_GROUPS:
+            continue
         if t.blocked_reason() is None and not is_active(t.group):
             out.setdefault(t.group, []).append(t.name)
     return {k: sorted(v) for k, v in out.items()}

@@ -431,9 +431,13 @@ def _groups_for(cfg: dict, session) -> set:
     挂不上（抛异常）就是整轮没法动手，两害取其轻。
     """
     try:
-        groups = presets.pick(presets.ask_text(getattr(session, "messages", [])), cfg)[0]
+        text = presets.ask_text(getattr(session, "messages", []))
+        groups, names = presets.pick(text, cfg)
+        # 厂房锁：酿酒场景这一轮锁掉文件/命令/代码组，只留车间接口（人话工具）。
+        treg.set_deny(presets.lock_for(names))
         return groups                        # None = 配置里关了懒加载，全量下发
     except Exception:                              # noqa: BLE001
+        treg.set_deny(())
         return config.lazy_groups(cfg)
 
 
@@ -814,8 +818,10 @@ class Agent:
         # 占窗口一大截，本地 35B 每轮都要重新预填充——有一截就慢在这里。
         # 配置写 tools.lazy=false 回到全量下发的老样子；tool_full 直接全量放开。
         if not self.has_tools:
+            treg.set_deny(())
             treg.set_active(None)
         elif self.tool_full:
+            treg.set_deny(())
             treg.set_active(None)
         else:
             treg.set_active(_groups_for(self.cfg, self.session))
@@ -1199,6 +1205,7 @@ class Agent:
             treg.ASK_HANDLER = None         # 线程收工，别留悬挂的回调
             treg.PROGRESS = None
             treg.set_active(None)           # 懒加载只管这一轮，别带进下一次任务
+            treg.set_deny(())               # 厂房锁同理：出了这一轮就放
 
     # ---------- 内部 ----------
 
