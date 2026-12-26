@@ -853,6 +853,27 @@ class Agent:
                          "别把它们说成没接上、没装或缺失。")
             return "\n".join(lines)
 
+        def locked_text() -> str:
+            """厂房锁：这一轮明说了没有文件/命令/代码工具，省得它硬试。
+
+            实测不加这段，模型会凭习惯连调 list_dir 三次，撞三次 PermissionError
+            然后被看门狗硬停，一句正经话都没答上来。
+            """
+            denied = treg.deny_groups()
+            if not denied:
+                return ""
+            return "\n".join([
+                "",
+                "## 这一轮厂房上锁（重要）",
+                f"- 工具权限里 {', '.join(sorted(denied))} 这几组**这一轮是关着的**："
+                "文件、命令行、代码、文档、桌面、流程、定时任务一个都没有。",
+                "- 别去调它们，也别想用 enable_group 把它们揽回来——锁是场景级的，揽不动。"
+                "调了只会拿到 PermissionError，白烧步数。",
+                "- 车间里的事只用 beer 插头那套人话工具（看锅、看该测什么、看能不能出厂、"
+                "提申请单、建配方草稿）。手上确实没有的能力，直接说「这个得老板单独开一轮」，"
+                "**先把用户问的事用现有工具答完**，别卡在工具上。",
+            ])
+
         def open_text() -> str:
             """上一轮跑满停下的地方，接上。只挂提示词，不进历史——它是一次性前情。"""
             op = self._open
@@ -884,7 +905,7 @@ class Agent:
                 host=ident["host"], user=ident["user"], home=ident["home"],
                 os=ident["os"], engine=ident["engine"],
                 memory=mem_txt,
-                pending=pending_text() if self.has_tools else "")
+                pending=(pending_text() + locked_text()) if self.has_tools else "")
             # 本机没装这个引擎时，把引擎目录那两行从提示词里摘掉，不留空路径
             if not ident["engine"]:
                 text = "\n".join(

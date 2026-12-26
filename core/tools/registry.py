@@ -263,6 +263,8 @@ def call(name: str, args: dict) -> str:
         raise PermissionError(
             f"这一轮是酿酒车间场景，厂房类工具（{t.group}）收着：文件、命令行、代码都不开，"
             "要看文件或改程序请老板单独开一轮。车间里的事走 beer 插头。"
+            "**别换别的同类工具再试，也别 enable_group**——重试只会再拿一次这个错，"
+            "直接用手里有的工具把用户问的事答完。"
         )
     why = t.blocked_reason()
     if why:
