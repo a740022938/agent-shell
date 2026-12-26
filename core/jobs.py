@@ -42,6 +42,13 @@ SAME_RATIO = 0.002         # 变了的像素超过 0.2% 才算「画面变了」
 TEXT_KEEP = config.exec_cfg("text_keep", 600)   # 结果只留这么多字给界面看
 BG_TIMEOUT = config.exec_cfg("background_timeout", 3600)
 
+# 跑完的任务要「回灌」给模型：界面那条提示只给人看（不进上下文、不烧 token），
+# 模型下一轮并不知道它起了的活已经跑完，只能等人再问一句才去 job_tail。
+# 所以顺手记一份待播报，Agent 每轮开头取走、拼成一条短消息塞进本次请求。
+# 落盘是为了换轮次/重启后还认账；取走即删，模型只看一次，不重复喂。
+PENDING_FILE = (_STATE / "jobs_pending.json") if _STATE else (ROOT / "data" / "jobs_pending.json")
+PENDING_KEEP = 20          # 攒太多只留最近的，别把上下文撑爆
+
 _lock = threading.Lock()
 
 
@@ -61,6 +68,51 @@ def save_all(items: list[dict]) -> None:
     with _lock:
         FILE.parent.mkdir(parents=True, exist_ok=True)
         FILE.write_text(json.dumps(items, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+# --------------------------------------------------- 待播报：跑完的事给模型看
+
+def _read_pending() -> list[dict]:
+    if not PENDING_FILE.exists():
+        return []
+    try:
+        data = json.loads(PENDING_FILE.read_text(encoding="utf-8"))
+    except Exception:                                    # noqa: BLE001
+        return []
+    return data if isinstance(data, list) else []
+
+
+def push_pending(kind: str, title: str, text: str, jid: str = "") -> None:
+    """记一条「跑完了」，等模型下一轮取走。
+
+    只记三类：run（跑完了）/ fail（跑失败了）/ flow（流程跑完了）。
+    watch 不记——盯梢本身就是一条通知，再回灌一遍等于同一件事说两遍。
+    """
+    if kind not in ("run", "fail", "flow"):
+        return
+    item = {"ts": time.time(), "kind": kind, "id": str(jid or ""),
+            "title": str(title or ""), "text": str(text or "")}
+    with _lock:
+        items = _read_pending()
+        items.append(item)
+        try:
+            PENDING_FILE.parent.mkdir(parents=True, exist_ok=True)
+            PENDING_FILE.write_text(
+                json.dumps(items[-PENDING_KEEP:], ensure_ascii=False, indent=1),
+                encoding="utf-8")
+        except Exception:                                # noqa: BLE001
+            pass
+
+
+def take_pending() -> list[dict]:
+    """取走待播报并清空（模型只看一次，不重复喂）。"""
+    with _lock:
+        items = _read_pending()
+        try:
+            PENDING_FILE.unlink(missing_ok=True)
+        except Exception:                                # noqa: BLE001
+            pass
+    return items
 
 
 def tail(path, lines: int = 20, max_bytes: int = 65536) -> str:
@@ -524,7 +576,9 @@ class Scheduler:
     def stop(self) -> None:
         self._stop.set()
 
-    def _emit(self, kind: str, title: str, text: str) -> None:
+    def _emit(self, kind: str, title: str, text: str, jid: str = "") -> None:
+        # 先记待播报：界面那条提示只给人看，模型得靠这条才知道活干完了
+        push_pending(kind, title, text, jid)
         try:
             if self._cb:
                 self._cb(kind, title, text)
@@ -638,7 +692,7 @@ class Scheduler:
             j["enabled"] = False       # 定时的一次性任务留着，方便回看结果
         j["next_ts"] = next_time(when, now) if j.get("enabled") else 0
         logmod.log(f"定时流程「{name}」{'OK' if ok else 'FAIL'}")
-        self._emit("flow" if ok else "fail", title, out)
+        self._emit("flow" if ok else "fail", title, out, jid=str(j.get("id") or ""))
         return True
 
     def _run_cmd(self, j: dict, now: float) -> bool:
@@ -660,7 +714,8 @@ class Scheduler:
             j["next_ts"] = 0
             self._emit("fail", j.get("title") or "后台命令",
                        "这条命令在程序重启前就在跑，退出码和结尾输出没接住。\n"
-                       f"要看它到底跑完没有，翻日志：{j.get('log') or '（没记日志路径）'}")
+                       f"要看它到底跑完没有，翻日志：{j.get('log') or '（没记日志路径）'}",
+                       jid=jid)
             return True
         if j.get("state") in ("done", "failed"):
             return False
@@ -788,7 +843,7 @@ class Scheduler:
         # 跑一天下来几十条，还会让「同 id 再起一次」判成「已经在跑」。
         self._runs.pop(jid, None)
         logmod.log(f"后台命令「{title}」{'OK' if ok else 'FAIL'} code={code} {secs}s")
-        self._emit("run" if ok else "fail", title, text[:TEXT_KEEP])
+        self._emit("run" if ok else "fail", title, text[:TEXT_KEEP], jid=jid)
 
     def _probe(self, j: dict) -> tuple[bool, str]:
         """跑一次非画面探测。返回 (是否命中, 说明)；基线存在 _state 里。"""

@@ -121,6 +121,9 @@ class _Session:
         self.buf = []
         self.cond = threading.Condition()
         self.reader = None
+        # 上一条命令成功跑完时所在的目录。超时转后台要用它——不然命令一转过去
+        # 就落在工作目录，跟刚才 `cd` 进去的地方不是一回事。
+        self.last_cwd = ""
         self._start()
 
     # ---- 进程 / 线程 ----
@@ -235,9 +238,10 @@ class _Session:
                 tmp_script = self._send(command)
                 lines, meta = self._wait_mark(timeout)
             except TimeoutError:
+                # 不再「杀掉就完事」：这条命令多半是下载/安装/压片子，等了两分钟
+                # 进度已经在那了，直接杀掉等于让用户白等一场再从头来。转后台接着跑。
                 self.kill()
-                return (f"超时（{timeout:.0f}s），已把这个 shell 杀掉重启——"
-                        f"cd 和变量都丢了，重试前先确认当前目录")
+                return self._handoff(command, timeout)
             except RuntimeError as e:          # 进程中途没了
                 self.kill()
                 return f"shell 进程没了（{e}），下次调用会自动重开"
@@ -251,6 +255,8 @@ class _Session:
                     self.restart()
                 return (f"命令落到了未授权目录：{cwd}。已把终端拉回工作目录；"
                         f"只能在工作目录及已授权目录内操作，要放行别处请到 设置→额外目录。")
+            if cwd and cwd != "?":
+                self.last_cwd = cwd
             if len(out) > MAX_OUT:
                 out = out[:MAX_OUT] + "\n...（输出截断）"
             head = f"cwd={cwd}"
@@ -286,6 +292,48 @@ class _Session:
         self._write(f"& '{f}'", mark=True)
         return f
 
+    def _handoff(self, command: str, timeout: float) -> str:
+        """前台等超时：把同一条命令转到后台接着跑，别让这两分钟白等。
+
+        为什么是「重跑」而不是「续跑」：命令是这条常驻 pwsh 的子进程，杀 shell 时
+        它已经跟着死了，没有可交接的句柄。所以是从零重跑到后台——但至少活儿有人
+        接着看、结果会自己回来，界面也不必再卡一个超时。
+
+        多行命令落成 .ps1 再交给后台（和前台走同一条路），单行原样交。
+        """
+        text = command.rstrip()
+        cwd = self.last_cwd if (self.last_cwd and registry.is_inside(self.last_cwd)) else ""
+        # 一律落成 .ps1 再用 pwsh -File 跑：后台那条是 cmd.exe 起的（jobs 用 shell=True），
+        # 把 PowerShell 语法原样交给 cmd，`Start-Sleep` / `Get-ChildItem` 会一律被判成
+        # 「不是内部或外部命令」——真机验收就是这么翻的车。
+        run_cmd, note = text, ""
+        try:
+            tmp = config.DATA_DIR / "tmp"
+            tmp.mkdir(parents=True, exist_ok=True)
+            f = tmp / f"job-handoff-{os.getpid()}-{next(_seq)}.ps1"
+            f.write_text(text + "\n", encoding="utf-8-sig")
+            run_cmd = f'"{_shell_exe()}" -NoProfile -NonInteractive -File "{f}"'
+        except Exception as e:                             # noqa: BLE001
+            note = f"（落脚本没成，只能原样交给 cmd 试试：{e}）"
+
+        head = " ".join((text.splitlines() or [""])[0].split())[:24]
+        title = f"转后台·{head}" if head else "前台超时转后台"
+        try:
+            from ... import jobs
+            job = jobs.add("run", cmd=run_cmd, cwd=cwd,
+                           timeout=config.exec_cfg("background_timeout", 3600),
+                           title=title)
+        except Exception as e:                             # noqa: BLE001
+            return (f"超时（{timeout:.0f}s），已把这个 shell 杀掉重启——"
+                    f"cd 和变量都丢了，重试前先确认当前目录"
+                    f"（想转后台也没成：{type(e).__name__}: {e}）")
+        return (f"超时（{timeout:.0f}s）还没跑完，已经把它转到后台了（{job['id']}）{note}。\n"
+                f"后台是从零重跑的，刚才那 {timeout:.0f} 秒白等了；"
+                f"但它会一直跑到结束，不会再被掐。\n"
+                f"不用在这儿等：跑完结果会自己回来，也会有人告诉你。"
+                f"想知道到哪一步了用 job_tail {job['id']}。\n"
+                f"cd 和变量都丢了（换了新进程），它跑在 {cwd or '工作目录'}。")
+
     @staticmethod
     def _parse(meta):
         if not meta:
@@ -303,7 +351,8 @@ class _Session:
         if not d.exists():
             return
         cutoff = time.time() - 86400
-        for f in d.glob("shell-*.ps1"):
+        # job-handoff-*：前台超时转后台时留下的多行脚本，跑完也该清
+        for f in list(d.glob("shell-*.ps1")) + list(d.glob("job-handoff-*.ps1")):
             try:
                 if f.stat().st_mtime < cutoff:
                     f.unlink()
@@ -409,7 +458,9 @@ def _run_once(command: str, timeout: int) -> str:
     "run_shell",
     "执行一条 PowerShell 命令并返回输出。默认是一个常驻终端：cd、变量会留着，"
     "改完目录后面几条都跟着走；返回里会带回当前目录。"
-    "只在需要运行本地脚本或系统命令时用。",
+    "只在需要运行本地脚本或系统命令时用。"
+    "要跑超过两分钟才完的活（下大文件、装依赖、压视频），直接走 job_run 更合适；"
+    "万一在 run_shell 里超时了，这条命令会自动转到后台接着跑，不会白等。",
     {
         "type": "object",
         "properties": {

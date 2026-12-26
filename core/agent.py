@@ -22,13 +22,39 @@ import urllib.parse
 from pathlib import Path
 
 from . import (artifacts, attach, config, context, discover, events, handoff,
-               journal, memory, nudge, ocr, pending, presets, projects, route,
+               jobs, journal, memory, nudge, ocr, pending, presets, projects, route,
                secret, smalltalk, store, summary, toolnames, tools, verify, watchdog)
 from .client import LLMClient
 from .logging import log, log_exec
 from .session import Session
 from .tools import registry as treg
 from .tools import dispatch
+
+
+def jobs_brief(ev: list) -> str:
+    """把「后台任务跑完了」的待播报整理成给模型看的一小段话。
+
+    一条一行，只说结论和末尾一两行；细节让它自己 job_tail 去拉。
+    界面那条 ✅ 提示只给人看，模型靠这一段才知道活已经干完了——
+    否则它起了任务、跑完了，下一轮却不知道，只能等人再问一遍。
+    """
+    rows = []
+    items = [e for e in (ev or [])
+             if str(e.get("kind") or "") in ("run", "fail", "flow")][-5:]
+    for e in items:
+        kind = str(e.get("kind") or "")
+        mark = {"run": "跑完了", "fail": "跑失败了",
+                "flow": "流程跑完了"}.get(kind, "有结果")
+        body = " / ".join(
+            [ln.strip() for ln in str(e.get("text") or "").splitlines()
+             if ln.strip() and not ln.lstrip().startswith("$ ")][-2:])
+        rows.append(f"- {e.get('id') or ''}「{e.get('title') or ''}」"
+                    f"{mark}：{body[:300]}")
+    if not rows:
+        return ""
+    return ("【后台任务有结果了】以下是你之前丢到后台的活，已经有结论，不用再等：\n"
+            + "\n".join(rows)
+            + "\n要细节用 job_tail <id>；已结束的按结果往下走，别再等它。")
 
 
 def _local_identity() -> dict:
@@ -82,6 +108,9 @@ SYSTEM_TMPL = """你是一个运行在用户本机的桌面 Agent，靠工具真
    读目录、找文件、看文件内容、在文件里搜词，优先用结构化文件工具（list_dir / find_files /
    read_file / grep / count_lines）；run_shell 只在文件工具够不到时用（要跑脚本、管道、
    系统命令或组合输出）。能用文件工具一次取全的，别一条条 dir 翻 shell 输出。
+   要跑超过两分钟才完的活（下大文件、装依赖、压视频、跑长脚本），别在 run_shell 里硬等：
+   直接 job_run 丢后台，它立刻返回，跑完自己回来汇报，中途用 job_tail 问进度。
+   run_shell 万一超时也会自动转后台，但那两分钟白等了，还得从零重跑。
 3. 工具报错先读错误信息，然后**换一只手**，不是原样再敲一遍：位置进不去就换 shell 读、
    找不到文件就先 find_files 找、界面点不到就先截图看、命令不存在就换写法。
    同一组参数最多试两次，第三次还一样就停下把"卡在哪一句"说清楚，不要死循环。
@@ -923,6 +952,18 @@ class Agent:
         def wire(m: dict) -> dict:
             return wire_message(m, self.can_see)
 
+        _job_tide = [False]                 # 待播报只取一次：本轮第一步带走
+
+        def job_notes() -> str:
+            """后台任务跑完了，把结论说给模型听（界面那条只给人看）。"""
+            if _job_tide[0]:
+                return ""
+            _job_tide[0] = True
+            try:
+                return jobs_brief(jobs.take_pending())
+            except Exception:                            # noqa: BLE001
+                return ""
+
         def compose() -> list:
             """每次请求前重新拼一遍，顺手按预算裁掉太老的。
 
@@ -937,6 +978,12 @@ class Agent:
             self._sch = schemas_now()
             extra = len(json.dumps(self._sch, ensure_ascii=False))
             system_msg = system_now()
+            _jobs_note = job_notes()
+            if _jobs_note:
+                # 挂在主 system 末尾，和「阶段小结」同一位置：不新增第二条 system，
+                # 也不在结尾硬插一条 user（各家模板对“连续两条 user”处理不一致）。
+                # 取走即删，只在第一取到它的那一步生效。
+                system_msg["content"] += "\n\n" + _jobs_note
             msgs = [system_msg] + [wire(m) for m in history] + turn
             trimmed, dropped = context.fit(
                 msgs, cs["budget"], extra,

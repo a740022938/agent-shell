@@ -89,6 +89,46 @@ ok(sh.plain("") == "", "空串不炸")
 ok("\x1b" not in sh.run_shell("Get-ChildItem -Path . | Select-Object -First 3 Name"),
    "真跑一条 Get-ChildItem，回包里已经没有转义码")
 
+print("== 4.6 超时不再白等：自动转后台")
+import re         # noqa: E402
+import tempfile   # noqa: E402
+_tmp = tempfile.mkdtemp(prefix="shell-handoff-")
+os.environ["AGENT_LOG_DIR"] = _tmp          # jobs 账本改道，绝不碰真账
+from core import jobs as _jobs   # noqa: E402
+
+
+def _script_of(cmd):
+    """后台那条命令是 `pwsh -File "脚本.ps1"`，把脚本路径抠出来看内容。"""
+    m = re.search(r'-File "([^"]+)"', str(cmd or ""))
+    return m.group(1) if m else ""
+
+
+s = sh._session()
+r = s.run("Start-Sleep -Seconds 6; 'done'", timeout=2)
+ok("转到后台" in r, f"超时后自动转后台（首行：{r.splitlines()[0][:46]}）")
+ok("job_tail" in r, "回包里给了「查进度用 job_tail <id>」")
+live = [j for j in _jobs.load() if j.get("kind") == "run"]
+ok(len(live) == 1, f"账本里多出一条后台命令（{len(live)} 条）")
+ok("jobs" in str(live[0].get("log") if live else ""), "日志落在 jobs 目录下")
+# 真机翻过车：原样交给 cmd.exe，Start-Sleep 被判成「不是内部或外部命令」。
+# 所以必须落成 .ps1、用 pwsh -File 跑——这里就锁这一条。
+sc1 = _script_of(live[0].get("cmd") if live else "")
+ok(bool(sc1) and Path(sc1).exists(), f"交给后台的是 pwsh -File 脚本（{sc1}）")
+ok("Start-Sleep" in (Path(sc1).read_text(encoding="utf-8-sig") if sc1 and Path(sc1).exists() else ""),
+   "脚本里就是原来那条命令（PowerShell 语法没被 cmd 吃掉）")
+
+r2 = s.run("$a = 1\nStart-Sleep -Seconds 6\n$a", timeout=2)
+ok("转到后台" in r2, "多行命令超时也转后台")
+live = [j for j in _jobs.load() if j.get("kind") == "run"]
+ok(len(live) == 2, f"第二条也进账（{len(live)} 条）")
+sc2 = _script_of(live[1].get("cmd") if len(live) > 1 else "")
+ok(bool(sc2) and "$a = 1" in (Path(sc2).read_text(encoding="utf-8-sig")
+                              if sc2 and Path(sc2).exists() else ""),
+   "多行命令整段落进脚本")
+for j in list(_jobs.load()):
+    _jobs.remove(j.get("id"))
+ok(_jobs.load() == [], "测完把测试账清干净")
+
 print("== 5. 收摊")
 sh._shutdown()
 print(f"\nrun_shell 测试：{ok_n} 通过 / {bad_n} 失败")

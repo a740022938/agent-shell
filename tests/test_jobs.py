@@ -49,6 +49,7 @@ def main() -> int:
 
     tmp = Path(tempfile.mkdtemp(prefix="jobs-test-"))
     saved = jobs.FILE
+    saved_pending = jobs.PENDING_FILE
     jobs.FILE = tmp / "jobs.json"
 
     real_grab = jobs.grab_window
@@ -346,8 +347,32 @@ def main() -> int:
         check("老账目 describe 不炸且带名字", "老任务" in d, d)
         check("老账目缺省不重试", int(legacy.get("retries", 0)) == 0, legacy)
 
+        print("== 14. 跑完的活给模型留一份（待播报）==")
+        jobs.PENDING_FILE = tmp / "jobs_pending.json"
+        jobs.take_pending()                       # 先清干净
+        jobs.push_pending("run", "压 4K", "退出码 0\n完成", jid="j1")
+        jobs.push_pending("watch", "盯窗口", "变了", jid="j2")
+        got = jobs.take_pending()
+        check("watch 不进待播报", len(got) == 1, got)
+        check("run 的 id 与标题都在",
+              bool(got) and got[0]["id"] == "j1" and got[0]["title"] == "压 4K", got)
+        check("取走即清，不重复喂", jobs.take_pending() == [], "又拿回来了")
+
+        sch = jobs.Scheduler(None)
+        sch._emit("fail", "装 A", "错误 1603：致命错误", jid="j9")
+        sch._emit("watch", "盯记事本", "画面变了")
+        got = jobs.take_pending()
+        check("调度器 emit 时自动记一条", len(got) == 1 and got[0]["kind"] == "fail", got)
+        check("失败也带上了 id", bool(got) and got[0]["id"] == "j9", got)
+
+        # 父路径是个文件 → 目录建不出来，落盘必失败；这一刻不能把任务带下水
+        jobs.PENDING_FILE = tmp / "jobs.json" / "p.json"
+        jobs.push_pending("run", "写不进", "x", jid="j3")
+        check("落盘失败也不炸，取回是空表", jobs.take_pending() == [], "炸了")
+
     finally:
         jobs.FILE = saved
+        jobs.PENDING_FILE = saved_pending
         jobs.grab_window = real_grab
         for f in tmp.rglob("*"):
             if f.is_file():
