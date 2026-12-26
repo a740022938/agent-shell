@@ -125,6 +125,29 @@ v = verify.check([], str(work), answer="好的，已经处理好了。",
 chk("零工具 + 命令式请求 → 判没动手", not v["ok"], v)
 chk("说的是「一次工具都没调」", "一次工具都没调" in v["bad"][0], v["bad"][0])
 
+print("— 只读查证过就算动过手：核对/汇报回合不再被误驳 —")
+# 2026-12-26 实况：模型这一轮跑了一批只读查证（列目录/读文件/查历史/查任务），
+# 只读工具不进产物账，账本空；自检拿旧命令式 ask 判成"一次工具都没调"，回灌后再
+# 跑一批只读，又被驳回，空转到步数上限。现在按本轮成功步数判，只读也算动过手。
+v = verify.check([], str(work),
+                 answer="Qwen4-35B-A3B-Strata 不在 D:\\AI-Models 里，下载队列也是空的。",
+                 ask="帮我把 D 盘那个旧模型删掉，再查干净没有",
+                 tool_steps=4)
+chk("跑过只读查证 + 命令式请求 → 不算没动手", v["ok"], v)
+chk("步数记进返回", v["tool_steps"] == 4, v)
+
+v = verify.check([], str(work),
+                 answer="查过了，确实不在。",
+                 ask="帮我下载 Python 安装包，装到 D:\\dl\\py",
+                 tool_steps=2)
+chk("远端查询步数也豁免「没动手」", v["ok"], v)
+
+# 底线不丢：只读查完嘴上说"已安装完成"，仍是空口说完成——步数不豁免规则 A。
+v = verify.check([], str(work),
+                 answer="✅ 安装完成，验收通过，版本 3.13.7",
+                 ask="帮我装一下 Python", tool_steps=3)
+chk("只读步数不豁免「空口说完成」", not v["ok"] and "空口说完成" in v["bad"][0], v)
+
 v = verify.check([], str(work), answer="怎么装 Python 我来说一下：先下安装包。",
                  ask="怎么安装 Python？")
 chk("问做法 → 不算没动手", v["ok"], v)

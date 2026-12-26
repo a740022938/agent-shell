@@ -488,6 +488,9 @@ class Agent:
         # 收尾自检：这轮落了盘的东西 + 已经被叫回来补过几次
         self._artifacts = []
         self._verifies = 0
+        # 本轮成功调过的工具步数（只读查证/远端查询都算）：自检判"一次都没调"用它，
+        # 不看产物账——只读工具不进产物账，但不等于没动手。
+        self._tool_steps = 0
         # 本轮工具回传的附件图 id（read_file 看图 / 出图 / 截图）：实时推界面，
         # 收尾落进 assistant 消息 images，翻历史时还能还原图卡。
         self._turn_imgs: list[str] = []
@@ -696,6 +699,7 @@ class Agent:
                 "artifacts": self._artifacts,
                 "fails": self._fails,
                 "verifies": self._verifies,
+                "tool_steps": self._tool_steps,
                 **self._face_fields(),
                 # 只数真正发言的（user / assistant）：note 是系统留的证据，
                 # 什么时候落的都有可能，算进条数会让续跑对不上账。
@@ -727,6 +731,7 @@ class Agent:
                 "artifacts": self._artifacts,
                 "fails": self._fails,
                 "verifies": self._verifies,
+                "tool_steps": self._tool_steps,
                 **self._face_fields(),
                 "wrap": (getattr(self, "_said", "") or "")[:400],
                 "answered": len(msgs),
@@ -750,6 +755,7 @@ class Agent:
         self._artifacts = []                # 收尾自检要核的产物
         self._turn_imgs = []                # 本轮工具回传图，翻历史要还原
         self._verifies = 0
+        self._tool_steps = 0               # 本轮成功工具步数（自检判"没动手"用）
         self._trace = []                    # 工具结果分层留痕（状态/摘要/路径/时间）
         self._plan_steps = []               # 最近一次 update_plan 的步骤（留作断点临时结论）
         self._empty_retries = 0             # 空回已补几次（见 EMPTY_RETRY）
@@ -925,6 +931,7 @@ class Agent:
             self._fails = dict(pick.get("fails") or {})
             self._dog.seed(self._fails)         # 旧账折成"每个工具失败过几次"
             self._verifies = int(pick.get("verifies") or 0)
+            self._tool_steps = int(pick.get("tool_steps") or 0)
             self._trace = list(pick.get("trace") or [])
             if step0 >= max_steps:              # 上次卡在上限边上，给它两步收尾
                 max_steps = step0 + 2
@@ -1098,7 +1105,8 @@ class Agent:
                     # 它准备收尾。先核一遍这轮落盘的东西——不核上就不让它收工，
                     # 免得"写好了"只是它以为写好了（小模型最常见的假账）。
                     v = verify.check(self._artifacts, tools.WORK_DIR, answer=text,
-                                     ask=getattr(self, "_ask_text", ""))
+                                     ask=getattr(self, "_ask_text", ""),
+                                     tool_steps=self._tool_steps)
                     if not v["ok"] and self._verifies < verify.RETRY:
                         self._verifies += 1
                         log(f"收尾自检没过：{v['bad']}，叫它回来补"
@@ -1435,6 +1443,8 @@ class Agent:
             with self._guard:                # 产物账、界面卡都要一起改
                 self._fails.pop(self._call_key(name, args), None)   # 通了，账清掉
                 verify.note(self._artifacts, name, args)            # 记下产物，收尾时核
+                # 成功步数 +1（只读也算）；__new__ 造壳没走 __init__，先兜底
+                self._tool_steps = getattr(self, "_tool_steps", 0) + 1
                 self._emit_artifact(name, args)                     # 界面上出一张能点的卡
                 # 工具自己在回执里报的产物（配音/音乐/视频超分这些，文件名它自己定）。
                 # 标记行不能回灌给模型——那是给界面的，留在正文里只是噪音。

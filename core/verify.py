@@ -229,13 +229,17 @@ def _first_line(text: str, limit: int = 30) -> str:
     return "（空文件）"
 
 
-def check(artifacts: list, work_dir: str, answer: str = "", ask: str = "") -> dict:
+def check(artifacts: list, work_dir: str, answer: str = "", ask: str = "",
+          tool_steps: int = 0) -> dict:
     """核一遍这轮的产物。
 
     answer 是它准备交出去的那段回答。给了就看一眼：**什么都没做却说做完了**
     是最典型的假账（账本空的时候，只核账本等于放行）。
     ask 是用户这一轮的原话。给了还能看出更狠的一种：**人让它干活，它一次工具都没调**
     （连工具输出都没编，直接给结论）。
+    tool_steps 是本轮**成功调过**的工具步数：只读查证、远端查询都算"动过手"。
+    规则 B 按它判——本轮一步没成才叫"一次工具都没调"；只读查证过就不再误驳。
+    注意它**不豁免规则 A**：只读查完嘴上说"已安装完成"，仍是空口说完成。
 
     返回 {"ok": bool, "lines": [...], "bad": [...], "opaque": int, "brief": str}
         lines  每一项给人看的结论（含证据）
@@ -355,8 +359,11 @@ def check(artifacts: list, work_dir: str, answer: str = "", ask: str = "") -> di
                "（空口说完成）")
         lines.append("✗ " + msg)
         bad.append(msg)
-    # 更狠的一种：人让它动手，它一件都没动，照样给结论
-    elif not lines and not opaque and not memo and not desk and asked_to_act(ask):
+    # 更狠的一种：人让它动手，它一件都没动，照样给结论。
+    # 按本轮成功步数判：只读查证、远端查询都算动过手，不再因为"只读工具不进
+    # 产物账"就把核对/汇报回合误判成"一次工具都没调"。失败的调用不算步数。
+    elif (tool_steps <= 0 and not lines and not opaque and not memo and not desk
+          and asked_to_act(ask)):
         msg = ("这条是让你动手的活，可这一轮一次工具都没调"
                "（没下载、没安装、没跑过任何东西）")
         lines.append("✗ " + msg)
@@ -379,7 +386,8 @@ def check(artifacts: list, work_dir: str, answer: str = "", ask: str = "") -> di
             f"{desk} 步动了屏幕，效果没法机核"
 
     return {"ok": not bad, "lines": lines, "bad": bad,
-            "opaque": opaque, "memo": memo, "desk": desk, "brief": brief}
+            "opaque": opaque, "memo": memo, "desk": desk,
+            "tool_steps": tool_steps, "brief": brief}
 
 
 def note_text(v: dict, exhausted: bool = False) -> str:
