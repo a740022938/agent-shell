@@ -225,6 +225,33 @@ def discover(name: str, spec: dict, log_dir=None):
             pass
 
 
+def _port_of_file(path: str) -> str:
+    """从别人家的配置文件里读 `port`，读不到就返回空串。
+
+    health 里可以写占位：
+
+        "health": {"url": "http://127.0.0.1:{port}/api/ping",
+                   "port_of": "C:\\Users\\me\\FreeDL\\app\\config.json"}
+
+    对方改了端口，这盏灯自己跟过去，不用两边各存一份数字——2026-12-26 就是
+    两边各记一份、改了一边没改另一边，插头静默错位探不通。
+    """
+    if not path:
+        return ""
+    import json
+    import os
+    try:
+        with open(os.path.expanduser(path), encoding="utf-8-sig") as f:
+            p = json.load(f).get("port")
+    except Exception:                        # noqa: BLE001 读不到就当没配
+        return ""
+    if isinstance(p, int) and 0 < p < 65536:
+        return str(p)
+    if isinstance(p, str) and p.strip().isdigit():
+        return str(int(p.strip()))
+    return ""
+
+
 def probe_health(spec: dict, timeout: float = 2.5) -> str:
     """插头背后的那个东西在不在。
 
@@ -244,6 +271,11 @@ def probe_health(spec: dict, timeout: float = 2.5) -> str:
     url = str(h.get("url") or "").strip()
     if not url:
         return ""
+    if "{port}" in url:
+        got = _port_of_file(str(h.get("port_of") or ""))
+        if not got:
+            return ""
+        url = url.replace("{port}", got)
     label = str(h.get("label") or "服务").strip() or "服务"
     import urllib.error
     import urllib.request

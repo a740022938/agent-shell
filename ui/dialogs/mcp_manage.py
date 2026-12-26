@@ -11,6 +11,8 @@
 以前加一台得手改 config.json（命令、参数、工具权限三层嵌套），错一个引号
 整块失效。现在把同一份数据摆成界面：左边清单，右边详情，权限表点着改。
 """
+import os
+
 from PySide6.QtCore import Qt, QThread, Signal
 from PySide6.QtWidgets import (
     QAbstractItemView, QCheckBox, QComboBox, QDialog, QDialogButtonBox,
@@ -74,8 +76,11 @@ PRESETS = {
             "tool_modes": {"add_download": "write", "job_action": "write",
                            "open_folder": "write"},
             "timeout": 900,                   # add_download 带 wait 时会一直等到下完
-            # 插头本身永远连得上（它只转发），真正要看的是下载器进程在不在
-            "health": {"url": "http://127.0.0.1:8765/api/ping", "label": "下载器"},
+            # 插头本身永远连得上（它只转发），真正要看的是下载器进程在不在。
+            # 端口不写死：跟着 FreeDL 自己的 app/config.json 走，那边改端口这盏灯自己跟过去。
+            "health": {"url": "http://127.0.0.1:{port}/api/ping",
+                       "port_of": os.path.expanduser("~/FreeDL/app/config.json"),
+                       "label": "下载器"},
             "desc": "FreeDL 下载器：搜模型、解析链接、下载、看进度、停续取消、查历史，共 8 个工具",
         },
     },

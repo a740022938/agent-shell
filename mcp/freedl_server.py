@@ -38,7 +38,32 @@ import urllib.parse
 import urllib.request
 
 FREEDL = os.environ.get("FREEDL_HOME") or os.path.expanduser("~/FreeDL")
-PORT = int(os.environ.get("FREEDL_PORT", "8765"))
+
+
+def _port_of(home):
+    """端口跟在 FreeDL 自己身上，别在这边再存一份。
+
+    以前这里写死 8765，FreeDL 一改端口两边就静默错位——探活打到别的服务头上，
+    看着像「下载器没起」，其实是打错了门（2026-12-26 就是卡在这）。
+    顺序：FREEDL_PORT 环境变量 > FreeDL 的 app/config.json 里的 port > 8765。
+    """
+    env = (os.environ.get("FREEDL_PORT") or "").strip()
+    if env.isdigit():
+        return int(env)
+    try:
+        with open(os.path.join(home, "app", "config.json"),
+                  encoding="utf-8-sig") as f:
+            p = json.load(f).get("port")
+        if isinstance(p, int) and 0 < p < 65536:
+            return p
+        if isinstance(p, str) and p.strip().isdigit():
+            return int(p.strip())
+    except Exception:                        # noqa: BLE001 读不到就走兜底
+        pass
+    return 8765
+
+
+PORT = _port_of(FREEDL)
 BASE = "http://127.0.0.1:%d" % PORT
 LOG = os.path.join(tempfile.gettempdir(), "freedl-插头.log")
 
