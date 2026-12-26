@@ -113,6 +113,12 @@ def note(artifacts: list, name: str, args: dict) -> None:
         # 当成"这轮没调过工具"，白叫回来补一遍（真机上真误伤过一整轮）。
         artifacts.append({"tool": name, "opaque": True, "kind": "desk"})
         return
+    if name.startswith("mcp__"):
+        # 插头动作（mcp__<server>__<tool>）：活干在别人的系统里，本机盘上没有产物可核，
+        # 但必须记账——不然啤酒插头真建好了配方草稿，自检还判它"一次工具都没调"
+        # （2026-12-26 真机上被误伤过一整轮，回答还被打回重写了两遍）。
+        artifacts.append({"tool": name, "opaque": True, "kind": "plug"})
+        return
     if name not in VERIFIABLE:
         if name in ("run_shell", "run_python", "fs_batch", "zip_extract"):
             artifacts.append({"tool": name, "path": "", "opaque": True})
@@ -249,6 +255,7 @@ def check(artifacts: list, work_dir: str, answer: str = "", ask: str = "",
     lines, bad, opaque = [], [], 0
     memo = 0                    # 动了记忆但核不了的步数（tidy_memory）
     desk = 0                    # 桌面动作的步数（改了屏幕，核不了，但得记账）
+    plug = 0                    # 插头动作的步数（MCP 干的活落在外面，核不了，但得记账）
     # 同一个文件写了几次，按**最后一次**说（前面的都被后面覆盖了）
     last = {}
 
@@ -258,6 +265,8 @@ def check(artifacts: list, work_dir: str, answer: str = "", ask: str = "",
                 memo += 1
             elif a.get("kind") == "desk":
                 desk += 1
+            elif a.get("kind") == "plug":
+                plug += 1
             else:
                 opaque += 1
             continue
@@ -353,8 +362,10 @@ def check(artifacts: list, work_dir: str, answer: str = "", ask: str = "",
                 head = ""
             lines.append(f"✓ {f.name} 在（{size} 字节，首行「{_first_line(head)}」）")
 
-    # 账本空、却说做完了：这不是"没东西可核"，这是最典型的假账
-    if not lines and not opaque and not memo and not desk and claims_done(answer):
+    # 账本空、却说做完了：这不是"没东西可核"，这是最典型的假账。
+    # 插头动作（mcp__<server>__<tool>）算单独的 plug 账，见下面的 brief。
+    if (not lines and not opaque and not memo and not desk and not plug
+            and claims_done(answer)):
         msg = ("它说完成了，但这一轮没调过工具、也没有任何落盘动作"
                "（空口说完成）")
         lines.append("✗ " + msg)
@@ -363,18 +374,21 @@ def check(artifacts: list, work_dir: str, answer: str = "", ask: str = "",
     # 按本轮成功步数判：只读查证、远端查询都算动过手，不再因为"只读工具不进
     # 产物账"就把核对/汇报回合误判成"一次工具都没调"。失败的调用不算步数。
     elif (tool_steps <= 0 and not lines and not opaque and not memo and not desk
-          and asked_to_act(ask)):
+          and not plug and asked_to_act(ask)):
         msg = ("这条是让你动手的活，可这一轮一次工具都没调"
                "（没下载、没安装、没跑过任何东西）")
         lines.append("✗ " + msg)
         bad.append(msg)
 
-    if not lines and not opaque and not memo and not desk:
+    if not lines and not opaque and not memo and not desk and not plug:
         brief = "这轮没有落盘产物"
     elif bad:
         brief = f"{len(bad)} 项没核过"
     else:
         brief = "；".join(x.lstrip("✓ ") for x in lines[:3])
+    if plug:
+        brief += f"（另有 {plug} 步插头动作，效果没法机核）" if brief else \
+            f"{plug} 步插头动作，效果没法机核"
     if opaque:
         brief += f"（另有 {opaque} 步跑命令，效果没法机核）" if brief else \
             f"{opaque} 步跑命令，效果没法机核"
@@ -386,7 +400,7 @@ def check(artifacts: list, work_dir: str, answer: str = "", ask: str = "",
             f"{desk} 步动了屏幕，效果没法机核"
 
     return {"ok": not bad, "lines": lines, "bad": bad,
-            "opaque": opaque, "memo": memo, "desk": desk,
+            "opaque": opaque, "memo": memo, "desk": desk, "plug": plug,
             "tool_steps": tool_steps, "brief": brief}
 
 
@@ -406,6 +420,8 @@ def note_text(v: dict, exhausted: bool = False) -> str:
             s += f"（另有 {v['memo']} 步整理记忆，效果没法机核）"
         if v.get("desk"):
             s += f"（另有 {v['desk']} 步动了屏幕，效果没法机核）"
+        if v.get("plug"):
+            s += f"（另有 {v['plug']} 步插头动作，效果没法机核）"
         return s
     if v["opaque"]:
         return f"自检：这轮没走可核的落盘工具，{v['opaque']} 步命令的效果没法机核"
@@ -413,6 +429,8 @@ def note_text(v: dict, exhausted: bool = False) -> str:
         return f"自检：{v['memo']} 步整理记忆（合并/淘汰），结果没法机核"
     if v.get("desk"):
         return f"自检：这轮没落盘，{v['desk']} 步动了屏幕（点/打字/跑流程），结果没法机核"
+    if v.get("plug"):
+        return f"自检：这轮没落盘，{v['plug']} 步是插头动作（活干在外面），结果没法机核"
     return ""
 
 

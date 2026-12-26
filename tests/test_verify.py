@@ -290,6 +290,24 @@ chk("按字点同样记账（click_text 也算动手）", v["ok"] and v["desk"] 
 arts = []
 v = verify.check(arts, str(work), answer="已保存")
 chk("真一次没动手却宣称做完了，仍然判假账", not v["ok"], v)
+
+print("— 插头动作记成「动在外面、没法核」，不判空口说完成 —")
+# 2026-12-26 实况：酿酒车间里 AI 真的用 beer 插头建好了配方草稿 #5，
+# 但插头产物不落本机盘，账本全空，自检判成"空口说完成"，把回答打回重写了两遍。
+arts = []
+verify.note(arts, "mcp__beer__create_recipe", {"name": "美人鱼皮尔森"})
+v = verify.check(arts, str(work),
+                 answer="草稿建好了：《美人鱼皮尔森》1.0，500L，还没发布。",
+                 ask="帮我建一个 500L 的配方草稿，建完先别发布")
+chk("插头建配方不算空口说完成", v["ok"] and v["plug"] == 1, v)
+chk("插头动作的 brief 说清是插头", "插头动作" in v["brief"], v["brief"])
+chk("插头动作的留档话也不冒充核过", "插头动作" in verify.note_text(v), verify.note_text(v))
+
+arts = []
+verify.note(arts, "mcp__beer__list_batches", {})
+verify.note(arts, "mcp__beer__batch_detail", {"batch_id": 27})
+v = verify.check(arts, str(work), answer="厂里 5 支批次，27 号已灌装。", ask="看看酒厂现在怎么样")
+chk("只读插头也记账（步数分开数）", v["ok"] and v["plug"] == 2, v)
 memmod.PATH = real_mem
 
 print(f"\n收尾自检测试 {ok}/{ok + bad_n}" + ("：通过" if bad_n == 0 else "：有失败"))
