@@ -66,6 +66,7 @@ def main() -> int:
         "memory": "记住我以后都用 D 盘",
         "image": "帮我画一张猫咪头像",
         "system": "这台机器什么显卡",
+        "brewing": "看一眼酿酒车间这锅发酵到哪了",
     }
     for sc in presets.SCENES:
         g, names = presets.pick(samples[sc["key"]], cfg)
@@ -146,6 +147,19 @@ def main() -> int:
     g, names = presets.pick("帮我画一张猫咪头像当配图", cfg)
     chk("出图认出本地出图场景", "本地出图" in names, f"{names}")
     chk("出图挂上 image 组", "image" in (g or set()), f"{sorted(g or [])}")
+
+    print("— 酒味的话，beer 插头先挂手上 —")
+    # 这条不是省 token，是省一步：外挂组不在底座里，认不出来就得模型自己
+    # 想起来 enable_group，实测第一句常常先走一趟弯路。
+    for text in ("看看酿酒车间现在怎么样", "第 27 批发酵到哪了", "这锅该测什么"):
+        g, names = presets.pick(text, cfg)
+        chk(f"「{text[:8]}」挂上 mcp:beer", "mcp:beer" in (g or set()), f"{names} / {sorted(g or [])}")
+    g, names = presets.pick("看看酿酒车间现在怎么样", cfg)
+    chk("酒味的话点出酿酒场景", "虚拟酿酒车间" in names, f"{names}")
+    g, names = presets.pick("这轮按酿酒来", cfg)
+    chk("「按酿酒来」也能强制改档", "mcp:beer" in (g or set()), f"{names} / {sorted(g or [])}")
+    g, names = presets.pick("今天天气不错，嗯继续", cfg)
+    chk("没酒味的话不会硬挂 beer", "mcp:beer" not in (g or set()), f"{sorted(g or [])}")
 
     print("— 取哪句话：最近两句 —")
     msgs = [
