@@ -50,13 +50,14 @@ class Param:
     hint: str = ""
     options: tuple = ()         # ((value, label), ...)
     skip_zero: bool = False     # 值为 0 时不拼这一项（`--n-cpu-moe 0` 会把稠密模型带崩）
+    group: str = ""             # 参数页上的分组标题；换组就多一条分隔线
 
     def brief(self) -> dict:
         return {"key": self.key, "label": self.label or self.key,
                 "type": self.type, "arg": self.arg, "default": self.default,
                 "min": self.minimum, "max": self.maximum, "step": self.step,
                 "suffix": self.suffix, "hint": self.hint,
-                "skip_zero": self.skip_zero,
+                "skip_zero": self.skip_zero, "group": self.group,
                 "options": [{"value": v, "label": t} for v, t in self.options]}
 
     def is_open(self) -> bool:
@@ -112,6 +113,7 @@ def parse(raw, owner: str = "") -> tuple:
         if not isinstance(extra, list):
             raise ParamError(f"{owner}：{key} 的 also 必须是列表")
         default = it.get("default")
+        grp = str(it.get("group") or "")
         if typ == "int":
             default = int(_num(default if default is not None else 0, f"{owner}.{key}"))
         elif typ == "float":
@@ -130,12 +132,12 @@ def parse(raw, owner: str = "") -> tuple:
                              arg=str(it.get("arg") or "").strip(),
                              also=tuple(str(a) for a in extra), default=default,
                              suffix=str(it.get("suffix") or ""),
-                             hint=str(it.get("hint") or ""), options=opts))
+                             hint=str(it.get("hint") or ""), options=opts, group=grp))
             continue
         elif typ == "args":
             out.append(Param(key=key, label=str(it.get("label") or key), type=typ,
                              default=str(default or ""),
-                             hint=str(it.get("hint") or "")))
+                             hint=str(it.get("hint") or ""), group=grp))
             continue
         out.append(Param(
             key=key, label=str(it.get("label") or key), type=typ,
@@ -145,7 +147,7 @@ def parse(raw, owner: str = "") -> tuple:
             maximum=None if it.get("max") is None else _num(it["max"], f"{owner}.{key}"),
             step=None if it.get("step") is None else _num(it["step"], f"{owner}.{key}"),
             suffix=str(it.get("suffix") or ""), hint=str(it.get("hint") or ""),
-            skip_zero=bool(it.get("skip_zero"))))
+            skip_zero=bool(it.get("skip_zero")), group=grp))
     return tuple(out)
 
 

@@ -22,9 +22,7 @@
     "127.0.0.1",
     "--port",
     "8686",
-    "--jinja",
-    "-fit",
-    "off"
+    "--jinja"
   ],
   "params": [
     {
@@ -33,19 +31,58 @@
       "type": "model",
       "arg": "-m",
       "default": "",
-      "hint": "下拉里是核心自己扫到的模型（多分片只列第一片）——**留空就用扫到的第一个**。想换模型不用改清单，在这里选；要加别的盘，点右边的「＋ 目录」。"
+      "group": "模型与装载",
+      "hint": "下拉里是核心自己扫到的模型（多分片只列第一片）——还是官方 `-m`。想换不用改清单，在这里选；要加别的盘点右边「＋ 目录」。"
     },
     {
-      "key": "ctx",
-      "label": "上下文",
-      "type": "int",
-      "arg": "-c",
-      "default": 65536,
-      "min": 512,
-      "max": 262144,
-      "step": 512,
-      "suffix": "tokens",
-      "hint": "模型一次能记住多长。显存不够先降这个，别先动 GPU 层数。"
+      "key": "mmproj",
+      "label": "视觉塔",
+      "type": "text",
+      "arg": "--mmproj",
+      "default": "",
+      "group": "模型与装载",
+      "hint": "官方 `--mmproj`：看图要带这个文件。留空 = 纯文本；路径写错引擎起不来。"
+    },
+    {
+      "key": "alias",
+      "label": "对外名",
+      "type": "text",
+      "arg": "--alias",
+      "default": "",
+      "group": "模型与装载",
+      "hint": "官方 `-a/--alias`：`/v1/models` 里回给客户端的名字（可逗号多写几个）。留空 = 用文件名。"
+    },
+    {
+      "key": "override_tensor",
+      "label": "逐层改后端",
+      "type": "text",
+      "arg": "-ot",
+      "default": "",
+      "group": "模型与装载",
+      "hint": "官方 `-ot`：`<张量名>=<缓冲类型>,...`，比如本机兜底模型要 `per_layer_token_embd=CPU`（PLE/Engram 表走内存）。"
+    },
+    {
+      "key": "load_mode",
+      "label": "加载模式",
+      "type": "choice",
+      "arg": "-lm",
+      "default": "none",
+      "group": "模型与装载",
+      "options": [
+        {
+          "value": "auto",
+          "label": "auto（官方默认：能 mmap 就 mmap）"
+        },
+        {
+          "value": "none",
+          "label": "none（pinned 主机内存，本机实测最快）"
+        },
+        {
+          "value": "mmap",
+          "label": "mmap（mmap 版权重才用它）"
+        }
+      ],
+      "hint": "官方 `-lm/--load-mode`，官方默认 auto。mmap 版权重选 none 会卡在主机固定内存分配上——那就换 mmap。"
     },
     {
       "key": "ngl",
@@ -56,18 +93,17 @@
       "min": 0,
       "max": 999,
       "step": 1,
-      "hint": "全给显卡最省心。显存紧就往下调，0 = 全用 CPU。"
+      "group": "模型与装载",
+      "hint": "官方默认 auto（自己算能放几层）。全给显卡最省心；显存紧就往下调，0 = 全用 CPU。"
     },
     {
-      "key": "parallel",
-      "label": "并发槽位",
-      "type": "int",
-      "arg": "-np",
-      "default": 1,
-      "min": 1,
-      "max": 8,
-      "step": 1,
-      "hint": "官方 `-np`（默认 -1=自动）。一个壳一次只问一句，1 就够；多开会把上下文按槽位平分，等于每槽变短。"
+      "key": "cpu_moe",
+      "label": "专家全进 CPU",
+      "type": "bool",
+      "arg": "--cpu-moe",
+      "default": false,
+      "group": "模型与装载",
+      "hint": "官方 `-cmoe`：所有 MoE 专家权重都留内存。显存特别紧、只想让稠密部分上卡时用。"
     },
     {
       "key": "n_cpu_moe",
@@ -79,11 +115,25 @@
       "max": 64,
       "step": 1,
       "skip_zero": true,
-      "hint": "MoE 模型才有的项：几层专家留在内存里。默认 0（不拼这一项）——稠密模型带它会直接退出，MoE 模型要省显存再往上调。"
+      "group": "模型与装载",
+      "hint": "官方 `-ncmoe`：前几层专家留内存。默认 0（不拼这一项）——稠密模型带它会直接退出。"
+    },
+    {
+      "key": "n_cpu_ffn",
+      "label": "FFN 层甩 CPU",
+      "type": "int",
+      "arg": "--n-cpu-ffn",
+      "default": 0,
+      "min": 0,
+      "max": 64,
+      "step": 1,
+      "skip_zero": true,
+      "group": "模型与装载",
+      "hint": "官方 `-ncffn`：稠密模型的前 N 层 FFN 留内存（MoE 专家用上面那项）。"
     },
     {
       "key": "moe_cache",
-      "label": "专家缓存",
+      "label": "专家缓存（显存）",
       "type": "int",
       "arg": "--moe-cache-mib",
       "default": 0,
@@ -92,7 +142,79 @@
       "step": 512,
       "suffix": "MiB",
       "skip_zero": true,
-      "hint": "给常用专家留多少显存缓存。0 = 不缓存（小模型上反而更快），0 也不拼这一项。"
+      "group": "模型与装载",
+      "hint": "官方 `--moe-cache-mib`：给常用专家留多少显存缓存。0 = 不缓存（小模型上反而更快）。"
+    },
+    {
+      "key": "moe_cache_host",
+      "label": "专家缓存（内存）",
+      "type": "int",
+      "arg": "--moe-cache-host-mib",
+      "default": 0,
+      "min": 0,
+      "max": 65536,
+      "step": 512,
+      "suffix": "MiB",
+      "skip_zero": true,
+      "group": "模型与装载",
+      "hint": "官方 `--moe-cache-host-mib`：权重连内存都装不下时，在内存和文件之间再加一层缓存。"
+    },
+    {
+      "key": "check_tensors",
+      "label": "校验张量",
+      "type": "bool",
+      "arg": "--check-tensors",
+      "default": false,
+      "group": "模型与装载",
+      "hint": "官方 `--check-tensors`：加载时逐张量查非法值。只在怀疑权重坏了时开——会慢一大截。"
+    },
+    {
+      "key": "ctx",
+      "label": "上下文",
+      "type": "int",
+      "arg": "-c",
+      "default": 65536,
+      "min": 512,
+      "max": 1048576,
+      "step": 1024,
+      "group": "上下文与批处理",
+      "hint": "官方 `-c`，官方默认 0（取模型训练长度）。本机兜底模型 128k 实测占 10.9 GB，按显卡来。"
+    },
+    {
+      "key": "parallel",
+      "label": "并发槽位",
+      "type": "int",
+      "arg": "--parallel",
+      "default": 1,
+      "min": 1,
+      "max": 8,
+      "step": 1,
+      "group": "上下文与批处理",
+      "hint": "官方 `-np`，官方默认 -1（自动）。一个壳一次只问一句，1 就够；多开会把上下文按槽位平分。"
+    },
+    {
+      "key": "batch",
+      "label": "批大小",
+      "type": "int",
+      "arg": "-b",
+      "default": 2048,
+      "min": 32,
+      "max": 8192,
+      "step": 32,
+      "group": "上下文与批处理",
+      "hint": "官方 `-b`，官方默认 2048（对齐）。逻辑批，一次最多塞多少 token。"
+    },
+    {
+      "key": "ubatch",
+      "label": "微批大小",
+      "type": "int",
+      "arg": "-ub",
+      "default": 1024,
+      "min": 32,
+      "max": 4096,
+      "step": 32,
+      "group": "上下文与批处理",
+      "hint": "官方 `-ub`，**官方默认 512**；本机 1024 实测更快（3060 上再大就要显存）。"
     },
     {
       "key": "threads",
@@ -103,7 +225,8 @@
       "min": 1,
       "max": 64,
       "step": 1,
-      "hint": "跟物理核数走；超过物理核数反而更慢。"
+      "group": "上下文与批处理",
+      "hint": "官方 `-t`，官方默认 -1（自动）。跟物理核数走；超过物理核数反而更慢。"
     },
     {
       "key": "threads_batch",
@@ -115,51 +238,86 @@
       "max": 64,
       "step": 1,
       "skip_zero": true,
-      "hint": "官方 `--threads-batch`：prefill 阶段用几条线程。0 = 不拼（官方默认跟 -t 一致）。长文一次喂很多时才值得单独抬。"
+      "group": "上下文与批处理",
+      "hint": "官方 `-tb`：prefill 用几条线程。0 = 不拼（官方默认跟 -t 一致）。长文一次喂很多才值得单独抬。"
     },
     {
-      "key": "batch",
-      "label": "批大小",
+      "key": "keep",
+      "label": "截断保留",
       "type": "int",
-      "arg": "-b",
-      "default": 2048,
-      "min": 32,
-      "max": 8192,
-      "step": 32,
-      "hint": "一次喂多少 token。大了快，吃显存。"
-    },
-    {
-      "key": "ubatch",
-      "label": "物理批大小",
-      "type": "int",
-      "arg": "-ub",
-      "default": 1024,
-      "min": 32,
+      "arg": "--keep",
+      "default": 0,
+      "min": -1,
       "max": 4096,
-      "step": 32,
-      "hint": "真正进 GPU 的那一批，一般不超过批大小。"
+      "step": 64,
+      "skip_zero": true,
+      "group": "上下文与批处理",
+      "hint": "官方 `--keep`：超长时从开头那段提示里保住几个 token（0 = 不保，-1 = 全保）。开了上下文漂移（shift）才用得上。"
     },
     {
-      "key": "flash",
-      "label": "Flash Attn",
+      "key": "context_shift",
+      "label": "上下文漂移",
+      "type": "bool",
+      "arg": "--context-shift",
+      "default": false,
+      "group": "上下文与批处理",
+      "hint": "官方 `--context-shift`（默认关）：聊过窗口长度后把尾巴挪回前面接着聊。开了会悄悄丢开头，长会话慎用。"
+    },
+    {
+      "key": "ctx_checkpoints",
+      "label": "上下文快照数",
+      "type": "int",
+      "arg": "--ctx-checkpoints",
+      "default": 32,
+      "min": 0,
+      "max": 256,
+      "step": 1,
+      "group": "上下文与批处理",
+      "hint": "官方 `-ctxcp`，默认 32：每个槽位最多留几个上下文快照（回滚/复用用）。0 = 不留。"
+    },
+    {
+      "key": "checkpoint_min_step",
+      "label": "快照最小间隔",
+      "type": "int",
+      "arg": "--checkpoint-min-step",
+      "default": 8192,
+      "min": 0,
+      "max": 65536,
+      "step": 512,
+      "group": "上下文与批处理",
+      "hint": "官方 `-cms`，默认 8192 token：两次快照至少隔多远。"
+    },
+    {
+      "key": "cache_ram",
+      "label": "内存缓存上限",
+      "type": "int",
+      "arg": "--cache-ram",
+      "default": 8192,
+      "min": -1,
+      "max": 65536,
+      "step": 512,
+      "suffix": "MiB",
+      "group": "上下文与批处理",
+      "hint": "官方 `-cram`，默认 8192 MiB（-1 = 不限，0 = 关）：多槽位状态的二级缓存。"
+    },
+    {
+      "key": "fit",
+      "label": "自动挤显存",
       "type": "choice",
-      "arg": "-fa",
-      "default": "on",
+      "arg": "-fit",
+      "default": "off",
+      "group": "KV 缓存与显存",
       "options": [
         {
           "value": "on",
-          "label": "on（开，最省显存）"
-        },
-        {
-          "value": "auto",
-          "label": "auto（程序自己判断）"
+          "label": "on（官方默认：自己改未设项来塞进显存）"
         },
         {
           "value": "off",
-          "label": "off（关）"
+          "label": "off（本机固定值，不让它乱动）"
         }
       ],
-      "hint": "新版 llama.cpp 这一项要带值（on/off/auto），早期只写 -fa 会被当成开关——b13808 起必须带值。"
+      "hint": "官方 `-fit`（只有 on/off，默认 on）：会偷改你没设的参数去凑显存。本机参数都是实测定死的，所以关着；换了不熟的模型可以开。"
     },
     {
       "key": "kv_k",
@@ -181,7 +339,8 @@
           "label": "q4_0（最省，本机实测选它）"
         }
       ],
-      "hint": "官方 `-ctk` 只改 K；上下文越长省得越多。本机 3060 12G 上 128k 用 q4_0（q8_0 只剩 0.6 GB 余量）。"
+      "group": "KV 缓存与显存",
+      "hint": "官方 `-ctk`，**官方默认 f16**；本机 128k 实测 q4_0（q8_0 只剩 0.6 GB 余量）。K 更影响检索准确度，想只抬一档就抬它。"
     },
     {
       "key": "kv_v",
@@ -203,45 +362,157 @@
           "label": "q4_0（最省，本机实测选它）"
         }
       ],
-      "hint": "官方 `-ctv` 只改 V；一般和 K 同档。想 A/B 质量就只抬 K。"
+      "group": "KV 缓存与显存",
+      "hint": "官方 `-ctv`，官方默认 f16；一般和 K 同档，想 A/B 质量就只抬 K。"
     },
     {
-      "key": "load_mode",
-      "label": "加载模式",
+      "key": "flash",
+      "label": "Flash Attn",
       "type": "choice",
-      "arg": "--load-mode",
-      "default": "none",
+      "arg": "-fa",
+      "default": "on",
+      "group": "KV 缓存与显存",
       "options": [
         {
-          "value": "none",
-          "label": "none（pinned 主机内存，实测最快）"
+          "value": "on",
+          "label": "on（开，最省显存）"
         },
         {
-          "value": "mmap",
-          "label": "mmap（mmap 版权重才用它）"
+          "value": "auto",
+          "label": "auto（官方默认：自己判断）"
+        },
+        {
+          "value": "off",
+          "label": "off（关）"
         }
       ],
-      "hint": "mmap 版权重选 none 会卡在主机固定内存分配上——那就换 mmap。"
+      "hint": "官方 `-fa`，官方默认 auto，取值 on/off/auto。新版必须带值（早版只写 -fa 会被当开关）。"
     },
     {
-      "key": "cache_reuse",
-      "label": "前缀复用",
-      "type": "int",
-      "arg": "--cache-reuse",
-      "default": 0,
+      "key": "no_kv_offload",
+      "label": "KV 不进显卡",
+      "type": "bool",
+      "arg": "--no-kv-offload",
+      "default": false,
+      "group": "KV 缓存与显存",
+      "hint": "官方 `-kvo/--kv-offload`（默认开）。这里反过来写：打开 = `--no-kv-offload`，KV 全留内存。"
+    },
+    {
+      "key": "temp",
+      "label": "温度",
+      "type": "float",
+      "arg": "--temp",
+      "default": 0.8,
       "min": 0,
-      "max": 4096,
-      "step": 64,
-      "skip_zero": true,
-      "hint": "官方 `--cache-reuse N`：一段旧 KV 比 N 个 token 长就直接复用，长对话/反复带同一份长提示时能省掉大半 prefill。0 = 关（官方默认）。"
+      "max": 2,
+      "step": 0.05,
+      "group": "采样（服务端默认）",
+      "hint": "官方 `--temp`，官方默认 0.80。服务端默认值；请求里带了就以请求为准。0 = 死抠最可能的词。"
     },
     {
-      "key": "mmproj",
-      "label": "视觉塔",
+      "key": "top_k",
+      "label": "Top-K",
+      "type": "int",
+      "arg": "--top-k",
+      "default": 40,
+      "min": 0,
+      "max": 200,
+      "step": 1,
+      "group": "采样（服务端默认）",
+      "hint": "官方 `--top-k`，官方默认 40。0 = 关掉 top-k 过滤。"
+    },
+    {
+      "key": "top_p",
+      "label": "Top-P",
+      "type": "float",
+      "arg": "--top-p",
+      "default": 0.95,
+      "min": 0,
+      "max": 1,
+      "step": 0.01,
+      "group": "采样（服务端默认）",
+      "hint": "官方 `--top-p`，官方默认 0.95；1 = 不截。"
+    },
+    {
+      "key": "min_p",
+      "label": "Min-P",
+      "type": "float",
+      "arg": "--min-p",
+      "default": 0.05,
+      "min": 0,
+      "max": 1,
+      "step": 0.01,
+      "group": "采样（服务端默认）",
+      "hint": "官方 `--min-p`，官方默认 0.05。按最大概率的比例砍尾巴，比 top-p 更抗「越聊越乱」。"
+    },
+    {
+      "key": "repeat_penalty",
+      "label": "重复惩罚",
+      "type": "float",
+      "arg": "--repeat-penalty",
+      "default": 1.0,
+      "min": 0.9,
+      "max": 2,
+      "step": 0.05,
+      "group": "采样（服务端默认）",
+      "hint": "官方 `--repeat-penalty`，官方默认 1.00。压缩过的小模型说中文会「重新重新全新全新」式打转，抬到 1.1–1.15 能压住（本机兜底实测 1.15）。"
+    },
+    {
+      "key": "repeat_last_n",
+      "label": "重复看多少",
+      "type": "int",
+      "arg": "--repeat-last-n",
+      "default": 64,
+      "min": 0,
+      "max": 2048,
+      "step": 64,
+      "group": "采样（服务端默认）",
+      "hint": "官方 `--repeat-last-n`，默认 64：惩罚只看最近多少 token（0 = 关，-1 = 全部）。"
+    },
+    {
+      "key": "presence_penalty",
+      "label": "出现惩罚",
+      "type": "float",
+      "arg": "--presence-penalty",
+      "default": 0.0,
+      "min": -2,
+      "max": 2,
+      "step": 0.05,
+      "group": "采样（服务端默认）",
+      "hint": "官方 `--presence-penalty`，默认 0.00：说过的话题再提就扣分（重复话题多时抬一点）。"
+    },
+    {
+      "key": "frequency_penalty",
+      "label": "频率惩罚",
+      "type": "float",
+      "arg": "--frequency-penalty",
+      "default": 0.0,
+      "min": -2,
+      "max": 2,
+      "step": 0.05,
+      "group": "采样（服务端默认）",
+      "hint": "官方 `--frequency-penalty`，默认 0.00：按出现次数扣分。"
+    },
+    {
+      "key": "seed",
+      "label": "随机种子",
+      "type": "int",
+      "arg": "--seed",
+      "default": -1,
+      "min": -1,
+      "max": 2147483647,
+      "step": 1,
+      "group": "采样（服务端默认）",
+      "hint": "官方 `-s`，默认 -1（每次随机）。固定它同一句问话能复现同一个答案，排障时好用。"
+    },
+    {
+      "key": "samplers",
+      "label": "采样链",
       "type": "text",
-      "arg": "--mmproj",
+      "arg": "--samplers",
       "default": "",
-      "hint": "看图要带这个（mmproj 文件路径）。留空 = 纯文本；路径写错引擎起不来。"
+      "group": "采样（服务端默认）",
+      "hint": "官方 `--samplers`，官方默认 `penalties;dry;top_n_sigma;top_k;typ_p;top_p;min_p;xtc;temperature`。留空 = 用官方默认；想关掉某样就从这串里删（比如去掉 dry）。"
     },
     {
       "key": "image_min",
@@ -253,7 +524,8 @@
       "max": 4096,
       "step": 64,
       "skip_zero": true,
-      "hint": "官方 `--image-min-tokens`：看图模型每张图至少占几个 token。llama.cpp 自己警告「VL 模型低于 1024 时定位/小字会不准」，所以默认 1024。0 = 不拼这一项。"
+      "group": "视觉与多模态",
+      "hint": "官方 `--image-min-tokens`，**官方默认「读模型」**。llama.cpp 自己警告 VL 模型低于 1024 时定位/小字不准，所以本机写死 1024。"
     },
     {
       "key": "image_max",
@@ -265,7 +537,20 @@
       "max": 4096,
       "step": 64,
       "skip_zero": true,
-      "hint": "官方 `--image-max-tokens`：分辨率上限。0 = 不拼（这一版默认封顶 2116，模型本身支持 4096）。要看表格、小字就抬到 4096，代价是显存。"
+      "group": "视觉与多模态",
+      "hint": "官方 `--image-max-tokens`，官方默认「读模型」。0 = 不拼（这一版会封顶 2116，模型支持 4096）；要看表格小字抬上去，代价是显存。"
+    },
+    {
+      "key": "mtmd_batch_max_tokens",
+      "label": "图像批 token 上限",
+      "type": "int",
+      "arg": "--mtmd-batch-max-tokens",
+      "default": 1024,
+      "min": 128,
+      "max": 8192,
+      "step": 128,
+      "group": "视觉与多模态",
+      "hint": "官方 `--mtmd-batch-max-tokens`，默认 1024：一张图一次最多塞多少 token 进编码器。图特别大又慢时往下调。"
     },
     {
       "key": "thinking",
@@ -273,6 +558,7 @@
       "type": "choice",
       "arg": "--reasoning",
       "default": "off",
+      "group": "思考与模板",
       "options": [
         {
           "value": "off",
@@ -287,7 +573,7 @@
           "label": "on（每次都先想）"
         }
       ],
-      "hint": "开启后先输出思考过程再答，慢但推理类任务更稳。"
+      "hint": "官方 `-rea/--reasoning`。开了先输出思考段再答，慢但推理题更稳。"
     },
     {
       "key": "no_reasoning_preserve",
@@ -295,46 +581,103 @@
       "type": "bool",
       "arg": "--no-reasoning-preserve",
       "default": false,
-      "hint": "官方 `--no-reasoning-preserve`：多轮对话里不再把上一轮的思考段塞回去。思考模型聊久了越来越慢/越来越偏，就打开它。"
+      "group": "思考与模板",
+      "hint": "官方 `--reasoning-preserve`（默认开）；这里反过来写。打开 = 多轮里不再把上一轮思考段塞回去——思考模型聊久了越来越慢就开。"
     },
     {
-      "key": "temp",
-      "label": "温度",
-      "type": "float",
-      "arg": "--temp",
-      "default": 0.8,
-      "min": 0,
-      "max": 2,
-      "step": 0.05,
-      "hint": "官方 `--temp`（服务端默认采样温度，请求里带了就以请求为准）。0 = 死抠最可能的那个词，适合抽取/代码。"
-    },
-    {
-      "key": "top_k",
-      "label": "Top-K",
+      "key": "reasoning_budget",
+      "label": "思考预算",
       "type": "int",
-      "arg": "--top-k",
-      "default": 40,
-      "min": 0,
-      "max": 200,
-      "step": 1,
-      "hint": "官方 `--top-k`，官方默认 40。0 = 关掉 top-k 过滤。"
+      "arg": "--reasoning-budget",
+      "default": -1,
+      "min": -1,
+      "max": 8192,
+      "step": 64,
+      "group": "思考与模板",
+      "hint": "官方 `--reasoning-budget`，默认 -1（不限）。0 = 立刻收尾，N = 只给 N 个 token 想。"
     },
     {
-      "key": "repeat_penalty",
-      "label": "重复惩罚",
-      "type": "float",
-      "arg": "--repeat-penalty",
-      "default": 1,
-      "min": 0.9,
-      "max": 2,
-      "step": 0.05,
-      "hint": "官方 `--repeat-penalty`，1 = 不惩罚。压缩过的小模型说中文会「重新重新全新全新」式打转，抬到 1.1–1.15 能压住（本机兜底模型实测 1.15）。"
+      "key": "chat_template",
+      "label": "对话模板",
+      "type": "text",
+      "arg": "--chat-template",
+      "default": "",
+      "group": "思考与模板",
+      "hint": "官方 `--chat-template`：内联一段 Jinja 模板盖掉模型自带的。留空 = 用模型自带的（推荐）。"
+    },
+    {
+      "key": "chat_template_kwargs",
+      "label": "模板参数",
+      "type": "text",
+      "arg": "--chat-template-kwargs",
+      "default": "",
+      "group": "思考与模板",
+      "hint": "官方 `--chat-template-kwargs`：合法的 JSON 字符串，例如 {\"enable_thinking\":false}，喂给上面那个模板。"
+    },
+    {
+      "key": "cache_reuse",
+      "label": "前缀复用",
+      "type": "int",
+      "arg": "--cache-reuse",
+      "default": 0,
+      "min": 0,
+      "max": 4096,
+      "step": 64,
+      "skip_zero": true,
+      "group": "缓存与服务",
+      "hint": "官方 `--cache-reuse N`，默认 0（关）：一段旧 KV 比 N 个 token 长就直接复用，长对话/反复同一份长提示能省掉大半 prefill。"
+    },
+    {
+      "key": "no_cache_prompt",
+      "label": "不缓存提示",
+      "type": "bool",
+      "arg": "--no-cache-prompt",
+      "default": false,
+      "group": "缓存与服务",
+      "hint": "官方 `--cache-prompt`（默认开）；这里反过来写。打开 = 每次都重算提示（排查「明明一样的提示却答不一样」时用）。"
+    },
+    {
+      "key": "metrics",
+      "label": "性能指标接口",
+      "type": "bool",
+      "arg": "--metrics",
+      "default": false,
+      "group": "缓存与服务",
+      "hint": "官方 `--metrics`（默认关）：开 `/metrics` Prometheus 口子。壳自己读日志就够了，一般不开。"
+    },
+    {
+      "key": "timeout",
+      "label": "单请求超时",
+      "type": "int",
+      "arg": "--timeout",
+      "default": 3600,
+      "min": 0,
+      "max": 86400,
+      "step": 60,
+      "suffix": "秒",
+      "group": "缓存与服务",
+      "hint": "官方 `-to`，默认 3600 秒：一个请求最多算多久，超了服务端撤手。"
+    },
+    {
+      "key": "sleep_idle_seconds",
+      "label": "空闲休眠",
+      "type": "int",
+      "arg": "--sleep-idle-seconds",
+      "default": -1,
+      "min": -1,
+      "max": 86400,
+      "step": 60,
+      "suffix": "秒",
+      "group": "缓存与服务",
+      "hint": "官方 `--sleep-idle-seconds`，默认 -1（关）。设成 600 = 空转十分钟就把显存让出来（想跟 Strata 共用 12 GB 时有用，但下次要重新加载）。"
     },
     {
       "key": "extra",
       "label": "额外参数",
       "type": "args",
-      "hint": "按空格分开，引号里的当一个整体；不做 shell 展开（$ 之类原样传）。"
+      "default": "",
+      "group": "高级",
+      "hint": "上面没列到的官方 flag 直接写这儿（原样拼在最后，能压住前面同名项）。"
     }
   ],
   "presets": {},
@@ -349,5 +692,5 @@
   "cwd": "${ROOT}",
   "deps": [],
   "stop": "ctrl_c",
-  "note": "参数从作者机上的实测档迁过来（2026-12-30）。**2027-01-01 起两档自用预设已从清单移除（#52）**：它们绑死了某个具体权重名和绝对的 mmproj 路径，装到别人机器上只会显示「一个他没下过的模型」。要调档就用手上的模型现调、存成自己的。"
+  "note": "参数从作者机上的实测档迁过来（2026-12-30）。**2027-01-01 起两档自用预设已从清单移除（#52）**：它们绑死了某个具体权重名和绝对的 mmproj 路径，装到别人机器上只会显示「一个他没下过的模型」。**2027-01-03（#76/#77）**：参数面按官方 `llama-server` 的 flag 一条条对齐（53 项、带 group 分组），显存/上下文相关的默认值仍是本机 3060 12 GB 的实测值，跟官方不同的那几项在 hint 里写明官方默认是多少。"
 }

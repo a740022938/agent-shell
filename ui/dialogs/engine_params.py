@@ -74,7 +74,17 @@ class ParamsDialog(QDialog):
             "改完点「保存」，壳会先停旧的、再按新值起新的。", "muted", wrap=True))
 
         card = kit.Card()
+        seen_group = None
         for p in self.ps:
+            # 清单里带 group 的（llama 那套按官方 flag 分「模型与装载 / 上下文 / KV /
+            # 采样 / 视觉 / 思考与模板 / 服务 / 高级」）到换组时插一条标题 + 分隔线。
+            # 不带 group 的老清单看不出任何变化。
+            grp = getattr(p, "group", "") or ""
+            if grp and grp != seen_group:
+                if seen_group is not None:
+                    card.add_divider()
+                card.add(_lab(grp, "panelTitle"))
+                seen_group = grp
             w = self._field(p, (values or {}).get(p.key, p.default))
             if w is not None:
                 self._fields[p.key] = (p, w)

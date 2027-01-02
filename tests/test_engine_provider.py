@@ -188,7 +188,7 @@ check("连不上的口 → down（port 1 没人听）",
 # ---------- 5. registry 按 transport 选适配器 ----------
 
 reg = rg.load()
-check("现役三台引擎都在表里", reg.names() == ["comfyui", "llama-server", "sd-server"],
+check("现役四台引擎都在表里", reg.names() == ["comfyui", "llama-server", "sd-server", "strata"],
       str(reg.names()))
 
 llm = reg.provider("llama-server")
@@ -204,9 +204,9 @@ check("…但能力表里有 image_gen", sd.can("image_gen"))
 
 check("没登记的名字抛 KeyError（不返回 None）",
       raises(lambda: reg.provider("vllm"), KeyError, "vllm"))
-check("providers() 一次造一批", len(reg.providers()) == 3)
-check("providers(kind='llm') 只留大模型那台",
-      [x.id for x in reg.providers(kind="llm")] == ["llama-server"])
+check("providers() 一次造一批", len(reg.providers()) == 4)
+check("providers(kind='llm') 只留大模型那两台（llama + Strata）",
+      [x.id for x in reg.providers(kind="llm")] == ["llama-server", "strata"])
 
 # ---------- 6. manifest → 配置条目 ----------
 

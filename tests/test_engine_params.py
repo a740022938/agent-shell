@@ -111,7 +111,20 @@ reg = Registry().load(root=ROOT, models=ROOT / "models")
 chk("四份清单都读得进（2027-01-03 起多了内置的 strata）",
     reg.names() == ["comfyui", "llama-server", "sd-server", "strata"], reg.names())
 lm = reg.get("llama-server").manifest
-chk("llama 有 24 项可调（模型第一、官方 flag 那套全在）", len(lm.params) == 24, len(lm.params))
+chk("llama 有 52 项可调（模型第一、官方 flag 那套全在）", len(lm.params) == 52, len(lm.params))
+_groups = [p.group for p in lm.params]
+chk("参数页按官方分八组，组是连着的（不来回跳）",
+    [g for i, g in enumerate(_groups) if i == 0 or g != _groups[i - 1]]
+    == ["模型与装载", "上下文与批处理", "KV 缓存与显存", "采样（服务端默认）",
+        "视觉与多模态", "思考与模板", "缓存与服务", "高级"],
+    [g for i, g in enumerate(_groups) if i == 0 or g != _groups[i - 1]])
+chk("每一项都声明了分组", all(p.group for p in lm.params),
+    [p.key for p in lm.params if not p.group])
+chk("官方那几个「反向开关」走 no_ 前缀（bool 为真才拼 flag）",
+    [(p.key, p.arg) for p in lm.params
+     if p.key in ("no_reasoning_preserve", "no_kv_offload", "no_cache_prompt")]
+    == [("no_kv_offload", "--no-kv-offload"), ("no_reasoning_preserve", "--no-reasoning-preserve"),
+        ("no_cache_prompt", "--no-cache-prompt")])
 chk("首项就是模型，走 --model/-m 那一格",
     lm.params[0].key == "model" and lm.params[0].type == "model"
     and lm.params[0].arg == "-m", lm.params[0].brief())
