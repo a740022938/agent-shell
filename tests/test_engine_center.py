@@ -296,8 +296,9 @@ chk("没 params 的引擎也能开一页", blank.values() == {})
 print("\n— 整页 —")
 ec = EngineCenter({"models_dir": str(tmp / "models"), "launchers": []}, None,
                   on_switch=None, manager=mgr)
-chk("三份清单都在页上",
-    sorted(ec.cards) == ["comfyui", "llama-server", "sd-server"], sorted(ec.cards))
+chk("四份清单都在页上（2027-01-03 起多了内置的 strata）",
+    sorted(ec.cards) == ["comfyui", "llama-server", "sd-server", "strata"],
+    sorted(ec.cards))
 chk("每张卡都拿到了总览",
     all("installed" in c.brief and "params" in c.brief for c in ec.cards.values()))
 chk("四张指标卡", len(ec.stat_cards) == 4, len(ec.stat_cards))

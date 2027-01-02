@@ -232,20 +232,22 @@ try:
     p0["models"] = list(dict.fromkeys([p0["model"], "备选-1"]))   # 造第二个候选
     w._sync_bar()
     chk("顶栏有换模型入口", bool(w.topbar.model.text()), w.topbar.model.text())
+    # 2027-01-03：本机这一侧不再只有 local 一家（内置 strata 也走「本机」），
+    # 判据改成「是不是本机那一家」：本机显示 `<引擎> · 本地`，云端显示短模型名。
+    _eng = str(p0.get("engine") or "")
+    _local_side = w.cfg["provider"] == "local" or (_eng and _eng != "external")
+    _txt = w.topbar.model.text()
     chk("本地顶栏显示引擎名、云端显示短名（#46）",
-        (w.cfg["provider"] == "local"
-         and w.topbar.model.text() == "llama.cpp · 本地")
-        or config.short_model(w._active()["model"]).startswith(
-            w.topbar.model.text().split(" · ")[0]),
-        w.topbar.model.text())
+        (_local_side and _txt.endswith(" · 本地"))
+        or config.short_model(p0["model"]).startswith(_txt.split(" · ")[0]),
+        _txt)
     target = "备选-1"
     w._pick_model(target)
     p = w.cfg["providers"][w.cfg["provider"]]
     chk("切换后 cfg 里的 model 跟着变", p["model"] == target, p["model"])
     chk("切换会存盘", len(saved) == 1, len(saved))
-    chk("换完顶栏跟着变（本地仍是引擎名，云端换短名；状态栏不再重复写模型名）",
-        (w.cfg["provider"] == "local"
-         and w.topbar.model.text() == "llama.cpp · 本地")
+    chk("换完顶栏跟着变（本机仍是引擎名，云端换短名；状态栏不再重复写模型名）",
+        (_local_side and w.topbar.model.text().endswith(" · 本地"))
         or config.short_model(target).startswith(
             w.topbar.model.text().split(" · ")[0]), w.topbar.model.text())
     chk("切换后 agent 拿到新 cfg",

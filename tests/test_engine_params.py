@@ -108,8 +108,8 @@ chk("空串切出空表", pm.split_args("   ") == [])
 
 print("\n— 真清单 —")
 reg = Registry().load(root=ROOT, models=ROOT / "models")
-chk("三份清单都读得进",
-    reg.names() == ["comfyui", "llama-server", "sd-server"], reg.names())
+chk("四份清单都读得进（2027-01-03 起多了内置的 strata）",
+    reg.names() == ["comfyui", "llama-server", "sd-server", "strata"], reg.names())
 lm = reg.get("llama-server").manifest
 chk("llama 有 14 项可调（模型第一、两家预设那套全在）", len(lm.params) == 14, len(lm.params))
 chk("首项就是模型，走 --model/-m 那一格",

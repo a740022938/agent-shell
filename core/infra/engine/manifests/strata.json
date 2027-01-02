@@ -1,0 +1,226 @@
+{
+  "name": "strata",
+  "label": "Strata 引擎",
+  "kind": "llm",
+  "exe": "${ROOT}/engines/strata/bin/strata.cmd",
+  "args": [
+    "launch",
+    "--no-tui",
+    "--yes",
+    "--port",
+    "8080",
+    "--access",
+    "local",
+    "--no-api-key"
+  ],
+  "params": [
+    {
+      "key": "family",
+      "label": "模型家族",
+      "type": "choice",
+      "arg": "--family",
+      "default": "qwen4-35b-a3b",
+      "options": [
+        {
+          "value": "qwen4-35b-a3b",
+          "label": "qwen4-35b-a3b（Qwen4 35B-A3B）"
+        },
+        {
+          "value": "inkling-2-mini",
+          "label": "inkling-2-mini（自备 strata-inkling 引擎）"
+        }
+      ],
+      "hint": "官方 `--family`。档位与家族要配套：SQ-10 / SQ-15 只属于 inkling-2-mini，Compact / Balanced / Ultra 只属于 qwen4-35b-a3b。"
+    },
+    {
+      "key": "model",
+      "label": "档位",
+      "type": "choice",
+      "arg": "--model",
+      "default": "Compact",
+      "options": [
+        {
+          "value": "Compact",
+          "label": "Compact（v3 15.2 GB，本机实测 64–71 tok/s）"
+        },
+        {
+          "value": "Balanced",
+          "label": "Balanced（v3 24.9 GB，速度约一半）"
+        },
+        {
+          "value": "Ultra",
+          "label": "Ultra（v3 28.1 GB，12G 卡跑满会掉速）"
+        },
+        {
+          "value": "SQ-10",
+          "label": "SQ-10（Inkling-2-Mini 10 档）"
+        },
+        {
+          "value": "SQ-15",
+          "label": "SQ-15（Inkling-2-Mini 15 档）"
+        }
+      ],
+      "hint": "官方 `--model`。12G 的 3060 上只用 Compact 是唯一又快又够用的档，Balanced 只有一半速度。"
+    },
+    {
+      "key": "model_path",
+      "label": "指定模型文件",
+      "type": "text",
+      "arg": "--model-path",
+      "default": "",
+      "hint": "官方 `--model-path`：想用手上某一个具体文件（自己的微调、别的量化）时填它，留空就按家族 + 档位找你已装好的那份。"
+    },
+    {
+      "key": "context",
+      "label": "上下文",
+      "type": "int",
+      "arg": "--context",
+      "default": 32768,
+      "min": 0,
+      "max": 262144,
+      "step": 1024,
+      "suffix": "tokens",
+      "skip_zero": true,
+      "hint": "官方 `--context`，也认 32k / 64k / 128k / 256k 写法（这里给数字）。0 = 不拼这一项，用预设自己的默认。显存紧先降这个。"
+    },
+    {
+      "key": "mtp",
+      "label": "草稿层 MTP",
+      "type": "choice",
+      "arg": "--mtp",
+      "default": "on",
+      "options": [
+        {
+          "value": "on",
+          "label": "on（默认，快）"
+        },
+        {
+          "value": "off",
+          "label": "off（省约 1 GB 显存，更慢）"
+        }
+      ],
+      "hint": "官方 `--mtp`。Inkling 没有 MTP 草稿层，它走 DFlash 2，别给 inkling 带这一项。"
+    },
+    {
+      "key": "drafting",
+      "label": "草稿策略",
+      "type": "choice",
+      "arg": "--drafting",
+      "default": "auto",
+      "options": [
+        {
+          "value": "auto",
+          "label": "auto（引擎按卡自己判断，推荐）"
+        },
+        {
+          "value": "mtp",
+          "label": "mtp（只用 MTP）"
+        },
+        {
+          "value": "dflash2",
+          "label": "dflash2（只有 Qwen3.8-Flash-Next 有，首次要多下一个草稿包）"
+        },
+        {
+          "value": "off",
+          "label": "off（不用草稿）"
+        }
+      ],
+      "hint": "官方 `--drafting`。auto 之外的三档只在排障或压显存时才用。"
+    },
+    {
+      "key": "parallel",
+      "label": "并发请求",
+      "type": "int",
+      "arg": "--parallel",
+      "default": 0,
+      "min": 0,
+      "max": 64,
+      "step": 1,
+      "skip_zero": true,
+      "hint": "官方 `--parallel`（1–64）。0 = 不拼这一项，按卡自动配；一个人用就别加，占显存。"
+    },
+    {
+      "key": "vision",
+      "label": "读图",
+      "type": "choice",
+      "arg": "--vision",
+      "default": "off",
+      "options": [
+        {
+          "value": "off",
+          "label": "off（不读图，最省）"
+        },
+        {
+          "value": "on",
+          "label": "on（模型与引擎都支持时开）"
+        },
+        {
+          "value": "gpu",
+          "label": "gpu（视觉塔放显卡）"
+        },
+        {
+          "value": "cpu",
+          "label": "cpu（视觉塔放内存）"
+        }
+      ],
+      "hint": "官方 `--vision`。12G 卡上开着读图会挤掉一层模型，平时关掉。"
+    },
+    {
+      "key": "tune",
+      "label": "调优",
+      "type": "choice",
+      "arg": "--tune",
+      "default": "skip",
+      "options": [
+        {
+          "value": "skip",
+          "label": "skip（不测，直接起）"
+        },
+        {
+          "value": "quick",
+          "label": "quick（快测一遍）"
+        },
+        {
+          "value": "thorough",
+          "label": "thorough（细测，起得慢）"
+        }
+      ],
+      "hint": "官方 `--tune`。同一个模型同一套选项在这台机上测过一次，下次直接复用结果。"
+    },
+    {
+      "key": "retune",
+      "label": "强制重测",
+      "type": "bool",
+      "arg": "--retune",
+      "default": false,
+      "hint": "官方 `--retune`：忽略存过的测速结果，重新量一遍。换了显卡驱动或版本才值得勾。"
+    },
+    {
+      "key": "data_dir",
+      "label": "模型目录",
+      "type": "text",
+      "arg": "--data-dir",
+      "default": "D:\\Halm\\models\\strata",
+      "hint": "官方 `--data-dir`：之后新下的模型落这里。默认指到壳自己的 models\\strata，想改回 C:\\AI-Models\\strata\\data 就填那个路径。存量模型是用目录联接挂进来的，不占 D 盘空间。"
+    },
+    {
+      "key": "extra",
+      "label": "额外参数",
+      "type": "args",
+      "hint": "官方原样透传，例如 `--set spec=3 --gpu 0`。按空格分开，引号里的当一个整体。"
+    }
+  ],
+  "presets": {},
+  "port": 8080,
+  "transport": "openai-compat",
+  "capabilities": [
+    "chat",
+    "reason",
+    "vision"
+  ],
+  "health": "/v1/models",
+  "cwd": "${ROOT}",
+  "deps": [],
+  "stop": "ctrl_c",
+  "note": "参数逐条对官方 `strata launch` 的 flags（docs/TERMINAL_LAUNCH.md 的 Flags 表，2027-01-03 对齐）：family / model / model-path / context / mtp / drafting / parallel / vision / tune / retune / data-dir，外加 args 透传。只露「值得手调」的这几项，显存预算、草稿选择、多卡切分、后端一律留给引擎按这台机器自动判断——做成开关只会变假开关。引擎本体用目录联接挂在 engines\\strata（指向 Strata 自己的 terminal\\current），它自更新照旧生效；模型用目录联接挂在 models\\strata，新下载才真落到 D 盘。"
+}
