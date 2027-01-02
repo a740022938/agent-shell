@@ -407,6 +407,64 @@ class PhoneServer:
                 "cold": int(launchers.cold_seconds(hit)),
                 "canClose": bool(launchers.recorded_pids(self.cfg, hit["path"]))}
 
+    # ── 引擎与模型（#67）──────────────────────────────────────
+    #
+    # 手机端的「引擎」原来只有一张启动器清单：能起能关，但看不出显存还剩多少、
+    # 现在到底在算哪个模型、这台机器上还有哪些能换成。这一页把三件事摊开，
+    # 全部**现读**、不缓存、不编数：
+    #   · 显卡：nvidia-smi 一行读数；没卡/没驱动就回 None，前端写「查不到」，
+    #     不写 0 —— 0 和「问不到」在界面上必须分得开。
+    #   · 引擎：仍是 launchers_view()，同一份口径，这里不另算一遍。
+    #   · 模型：配置里这家服务商的清单 + 当前那个；切换走既有的
+    #     POST /api/switch-model，不在手机端造第二条改配置的路。
+
+    def gpu_view(self) -> dict | None:
+        """显卡与显存。查不到就回 None。"""
+        import os as _os
+        import subprocess
+        cmd = ["nvidia-smi",
+               "--query-gpu=name,memory.used,memory.total,utilization.gpu,temperature.gpu",
+               "--format=csv,noheader,nounits"]
+        flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if _os.name == "nt" else 0
+        try:
+            r = subprocess.run(cmd, capture_output=True, text=True, timeout=4,
+                               creationflags=flags)
+        except (OSError, subprocess.SubprocessError):
+            return None
+        lines = (r.stdout or "").strip().splitlines()
+        if not lines:
+            return None
+        parts = [p.strip() for p in lines[0].split(",")]
+
+        def num(i):
+            try:
+                return int(float(parts[i]))
+            except (IndexError, ValueError):
+                return 0
+
+        used, total = num(1), num(2)
+        return {"name": parts[0] if parts else "",
+                "used_mb": used, "total_mb": total,
+                "free_mb": max(total - used, 0),
+                "percent": int(round(used * 100 / total)) if total else 0,
+                "load": num(3), "temp": num(4)}
+
+    def engine_view(self) -> dict:
+        """这一页要的全部：显卡 + 引擎 + 现在用的模型那一家。"""
+        cur = self.remote.current()
+        return {"gpu": self.gpu_view(),
+                "engines": self.launchers_view(),
+                "provider": cur.get("provider") or "",
+                "label": cur.get("label") or cur.get("provider") or "",
+                "model": cur.get("model") or "",
+                "base_url": cur.get("base_url") or "",
+                "models": list(cur.get("models") or []),
+                "providers": [{"name": p.get("name") or "",
+                               "label": p.get("label") or p.get("name") or "",
+                               "model": p.get("model") or "",
+                               "active": bool(p.get("active"))}
+                              for p in (cur.get("providers") or [])]}
+
 
 class _Handler(BaseHTTPRequestHandler):
     server: ThreadingHTTPServer
@@ -641,6 +699,10 @@ class _Handler(BaseHTTPRequestHandler):
             self._json({"q": q, "hits": hits, "index": on})
         elif path == "/api/launchers":
             self._json({"launchers": self._phone().launchers_view()})
+        elif path == "/api/engine":
+            # 引擎与模型整页（#67）：显卡读数 + 引擎清单 + 现在这家服务商的模型表。
+            # 清单仍与 /api/launchers 同源，只是这一趟一次给全，省一次往返。
+            self._json(self._phone().engine_view())
         elif path == "/api/auto":
             snap = self._phone().remote.auto_snapshot()
             snap["current"] = self._phone()._wrap_auto(snap.get("current"))

@@ -182,7 +182,7 @@ def main():
             check(f"app.js 含角色钩子 {mark}", mark in appjs, mark)
         for mark in ('id="engList"', 'id="engFetch"', "这台电脑的引擎"):
             check(f"首页有引擎那节 {mark}", mark in idx, mark)
-        for mark in ("launcherDo", '"/api/launcher/" + what', "fetchEngines"):
+        for mark in ("launcherDo", '"/api/launcher/" + what', "loadEnginePage"):
             check(f"app.js 含引擎钩子 {mark}", mark in appjs, mark)
 
         # ── 5. 切会话时角色跟着回 ─────────────────────────────

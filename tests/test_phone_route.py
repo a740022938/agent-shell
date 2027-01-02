@@ -93,7 +93,7 @@ check("#66 路由不写死颜色（骨架只认 var）",
 check("#66 任务页：进页才拉 + 看着才定时刷",
       'view === "tasks"' in js and "startTaskTick()" in js and "stopTaskTick()" in js)
 check("#66 产物页：进页才拉", 'view === "products"' in js and "loadArts()" in js)
-check("#66 引擎页：进页才探一次", 'view === "me-engine"' in js and "fetchEngines(true)" in js)
+check("#66 引擎页：进页才探一次", 'view === "me-engine"' in js and "loadEnginePage(true)" in js)  # #67 改名：这一趟连显卡与模型一起读
 check("#66 会话页：进来先对一次快照", 'view === "sessions"' in js and "scheduleRefresh()" in js)
 check("#66 起的页仍按 hash 落（书签/外链可用）", "paintRoute(ROUTE_VIEW[start]" in js)
 

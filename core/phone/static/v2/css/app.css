@@ -418,6 +418,47 @@ body {
 }
 .li .arw { flex: 0 0 auto; color: var(--c-muted); font-size: 15px; }
 
+/* 列表行当「选项」用（引擎页的模型清单）：选中那行标住、能点的那行给个短标记 */
+.li.on { background: var(--c-ghost); }
+.li.on .arw { color: var(--c-accent); }
+.li .tag {
+  flex: 0 0 auto;
+  font-size: var(--fs-label);
+  color: var(--c-muted);
+  border: 1px solid var(--c-border);
+  border-radius: 999px;
+  padding: 1px 8px;
+}
+
+/* 显卡读数：一行字 + 一根已用比例条（不画余量柱，两根柱子最会骗人） */
+.gpu-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--sp-sm);
+  margin-bottom: var(--sp-xs);
+}
+.gpu-head b { font-weight: 500; }
+.gpu-head i {
+  font-style: normal;
+  font-weight: 600;
+  color: var(--c-accent);
+}
+.gpu-head i.hot { color: var(--c-err); }
+.gpu-bar {
+  height: 6px;
+  border-radius: 999px;
+  background: var(--c-ghost);
+  overflow: hidden;
+  margin-bottom: var(--sp-xs);
+}
+.gpu-bar span {
+  display: block;
+  height: 100%;
+  background: var(--c-accent);
+}
+.gpu-bar span.hot { background: var(--c-err); }
+
 /* 对话页顶上那条：左边去会话列表，右边开新会话 */
 .viewbar {
   display: flex;

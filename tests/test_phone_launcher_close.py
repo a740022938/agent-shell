@@ -281,7 +281,7 @@ def main():
         for mark in ('launcherDo("close"', '"/api/launcher/" + what', "it.canClose",
                      "shut.disabled = !it.canClose"):
             check(f"app.js 含关闭钩子 {mark}", mark in appjs, mark)
-        for mark in ("ENG_TEXT", "loading:", "Number(it.cold)", "await fetchEngines(true)"):
+        for mark in ("ENG_TEXT", "loading:", "Number(it.cold)", "await loadEnginePage(true)"):
             check(f"app.js 含「起没起好」{mark}", mark in appjs, mark)
         check("点下去立刻改字并置灰", 'what === "fire" ? "起…" : "关…"' in appjs
               and "btn.disabled = true" in appjs)

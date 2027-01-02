@@ -272,11 +272,11 @@ ok('"/api/launcher/" + what' in app_js, "起与停分别走 /api/launcher/fire�
 ok("it.canClose" in app_js, "不是从这边起的那条，关闭不亮也不假装能关")
 ok("ENG_TEXT" in app_js and "跑的是别的档" in app_js,
    "状态名跟 core/launchers.py 的 _STATE_TEXT 同一套中文")
-ok('view === "me-engine"' in app_js and "fetchEngines(true)" in app_js,
+ok('view === "me-engine"' in app_js and "loadEnginePage(true)" in app_js,
    "进「引擎」二级页才探一次，不跟着每次 state 刷（#66 搬家后仍是这口径，探活单条 1.5s）")
 ok("it.cold" in app_js, "冷启大约多少秒先写给人，点完不至于以为卡死")
 ok('btn.textContent = what === "fire"' in app_js, "点下去立刻改字（起…/关…）")
-ok("await fetchEngines(true)" in app_js, "起完/关完都按服务端真实状态重画一遍")
+ok("await loadEnginePage(true)" in app_js, "起完/关完都按服务端真实状态重画一遍")
 for cls in (".eng", ".eng-h", ".edot", ".edot.ok", ".edot.loading",
             ".edot.error", ".edot.other", ".eng-t", ".eng-s", ".eng-d", ".eng-a"):
     ok(cls in css, f"app.css 有 {cls}")

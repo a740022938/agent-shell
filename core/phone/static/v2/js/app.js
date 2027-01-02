@@ -190,9 +190,9 @@
     else stopTaskTick();
     // 产物页不自动刷：文件是落盘就有、不会自己长出来，每次下来都重拉一遍反而费流量。
     if (view === "products") loadArts();
-    // 引擎卡在二级页：进页才探一次。探活是每条 1.5s 的同步超时，
-    // 跟着每次 /api/state 刷会把换胶囊这个动作也拖慢。
-    if (view === "me-engine") fetchEngines(true);
+    // 引擎页在二级页：进页才探一次（清单探活每条 1.5s 同步超时，跟着 /api/state
+    // 刷会把换胶囊这个动作也拖慢）。#67 起顺手把显卡与模型一起读齐。
+    if (view === "me-engine") loadEnginePage(true);
     // 会话页进来先对一次快照（列表就在 /api/state 里，不另打一趟）
     if (view === "sessions") scheduleRefresh();
   }
@@ -941,24 +941,6 @@
     rows.forEach(function (r) { box.appendChild(engRow(r)); });
   }
 
-  async function fetchEngines(silent) {
-    const btn = $("engFetch");
-    if (btn && !silent) { btn.disabled = true; btn.textContent = "读着呢…"; }
-    try {
-      const r = await API.get("/api/launchers");
-      const list = (r && r.launchers) || [];
-      paintEngines(list);
-      if (!silent) {
-        const n = list.filter(function (x) { return x.state === "ok"; }).length;
-        toast(list.length ? "在线 " + n + " / " + list.length + " 条" : "还没登记引擎");
-      }
-    } catch (e) {
-      toast((e && e.message) || "读不到清单");
-      if (btn && !silent) { btn.disabled = false; btn.textContent = "看状态"; }
-    }
-    if (btn && !silent) { btn.disabled = false; btn.textContent = "看状态"; }
-  }
-
   // 起引擎是「真在本机执行一个程序」：点过就置灰，回执回来再按新状态重画，
   // 免得手抖连点两下起两份。
   async function launcherDo(what, it, btn) {
@@ -973,12 +955,167 @@
       toast((e && e.message) || "没成");
     }
     // 不管成没成，都按服务端真实状态重画一遍：这一条可能已经起了 / 已经关了
-    await fetchEngines(true);
+    // （起了/关了引擎，显存读数也跟着变，所以整页一起刷，不只刷清单）
+    await loadEnginePage(true);
   }
 
   function bindEngines() {
     const btn = $("engFetch");
-    if (btn) btn.addEventListener("click", function () { fetchEngines(false); });
+    if (btn) btn.addEventListener("click", function () { loadEnginePage(false); });
+    const pr = $("engProbe");
+    if (pr) pr.addEventListener("click", function () { engProbeModels(pr); });
+  }
+
+  // ── 显卡 / 模型（#67）──────────────────────────────────────
+  //
+  // 这一页原来只有启动器清单。补两块，都是「现读」：
+  //   · 显卡：GET /api/engine 里的 gpu（电脑那侧跑 nvidia-smi）；
+  //     问不到就回 null，这里写「问不到」，**不写 0** —— 0 和「不知道」必须分开。
+  //   · 模型：配置里这家服务商的清单 + 当前那个；点一条走 /api/switch-model，
+  //     与胶囊条那颗「模型」同一后端口径，不另造一条改配置的路。
+  let engProbed = null;        // 探过服务端之后那份线上清单（不进配置、不落盘）
+
+  function gb(mb) { return (Number(mb || 0) / 1024).toFixed(1) + " GB"; }
+
+  function paintGpu(g) {
+    const box = $("gpuBox");
+    if (!box) return;
+    box.innerHTML = "";
+    if (!g) {
+      const n = el("div", "card-s");
+      n.textContent = "这台问不到显存（没独显、没装显卡驱动，或 nvidia-smi 不在 PATH 里）";
+      box.appendChild(n);
+      return;
+    }
+    const head = el("div", "gpu-head");
+    head.appendChild(el("b", "", g.name || "显卡"));
+    head.appendChild(el("i", g.percent >= 92 ? "hot" : "", g.percent + "%"));
+    box.appendChild(head);
+    const bar = el("div", "gpu-bar");
+    const fill = el("span", g.percent >= 92 ? "hot" : "");
+    // 只把「已用占总量」的比例画出来，不加估算、不画余量柱——两根柱子最容易骗人
+    fill.style.width = Math.max(0, Math.min(100, Number(g.percent) || 0)) + "%";
+    bar.appendChild(fill);
+    box.appendChild(bar);
+    const line = el("div", "card-s");
+    line.textContent = "已用 " + gb(g.used_mb) + " / " + gb(g.total_mb)
+      + " · 空着 " + gb(g.free_mb)
+      + (g.temp ? " · " + g.temp + "°C" : "")
+      + " · 卡在忙 " + (Number(g.load) || 0) + "%";
+    box.appendChild(line);
+  }
+
+  function engModelRow(name, sub, on, pick, extra) {
+    const row = el("div", "li" + (on ? " on" : ""));
+    const tx = el("div", "tx");
+    tx.appendChild(el("b", "", name));
+    if (sub) tx.appendChild(el("em", "", sub));
+    row.appendChild(tx);
+    if (extra) row.appendChild(el("span", "tag", extra));
+    row.appendChild(el("span", "arw", on ? "在用" : "换"));
+    if (pick && !on) {
+      row.classList.add("tap");
+      row.addEventListener("click", pick);
+    }
+    return row;
+  }
+
+  function paintEngModels(cur) {
+    const box = $("engModelBox");
+    if (!box) return;
+    box.innerHTML = "";
+    const c = cur || {};
+    const head = el("div", "list-h");
+    head.textContent = (c.label || c.provider || "这家") + " · 现在用 "
+      + (c.model || "没配");
+    box.appendChild(head);
+    const list = el("div", "list");
+    const names = [];
+    (c.models || []).forEach(function (m) {
+      if (m && names.indexOf(m) < 0) names.push(m);
+    });
+    // 探过一次之后，线上有、本地没配的那些也列出来——它们同样能切，只是
+    // 切完这一句才知道连不连得上，所以标一个「线上有」而不是藏起来。
+    if (engProbed) {
+      engProbed.forEach(function (m) { if (m && names.indexOf(m) < 0) names.push(m); });
+    }
+    if (!names.length) {
+      box.appendChild(el("div", "card-s", "这家还没登记任何模型名；先探一下服务端"));
+      return;
+    }
+    names.forEach(function (m) {
+      const local = (c.models || []).indexOf(m) >= 0;
+      const row = engModelRow(m, local ? "" : "线上有、本地清单里没配",
+                              m === c.model, function () { engSwitchModel(m); },
+                              m === c.model ? "" : "");
+      list.appendChild(row);
+    });
+    box.appendChild(list);
+    if (engProbed) {
+      const n = el("div", "card-s");
+      n.textContent = "刚探过：线上 " + engProbed.length + " 个（只换这份列表，不回写配置）";
+      box.appendChild(n);
+    }
+  }
+
+  async function engSwitchModel(name) {
+    try {
+      await API.post("/api/switch-model", { model: name });
+      toast("模型 · " + name + "（下一句起）");
+    } catch (e) {
+      // 跑着的时候后端会挡（409），把它原话给出去，不说成「没切成」了事
+      toast((e && e.message) || "没切成");
+    }
+    await loadEnginePage(true);
+  }
+
+  async function engProbeModels(btn) {
+    if (btn) { btn.disabled = true; btn.textContent = "问着呢…"; }
+    try {
+      const r = await API.post("/api/models/probe", {});
+      const names = (r && r.names) || [];
+      if (!names.length) throw new Error("问不到清单：服务没起、地址少了 /v1、Key 不对");
+      engProbed = names;
+      toast("探到 " + names.length + " 个模型");
+    } catch (e) {
+      toast((e && e.message) || "问不到清单");
+    }
+    if (btn) { btn.disabled = false; btn.textContent = "探一下服务端"; }
+    await loadEnginePage(true);
+  }
+
+  // 一次把这一页的三块都读齐：引擎清单仍走 /api/launchers（老口径、老测试认它），
+  // 显卡与模型走 /api/engine。两趟都在局域网内，几十毫秒，不必合成一个请求。
+  async function loadEnginePage(silent) {
+    const btn = $("engFetch");
+    if (btn && !silent) { btn.disabled = true; btn.textContent = "读着呢…"; }
+    let g = null;
+    let n = 0;
+    let total = 0;
+    try {
+      const r = await API.get("/api/engine");
+      g = (r && r.gpu) || null;
+      total = ((r && r.engines) || []).length;
+      paintGpu(g);
+      paintEngModels(r || {});
+    } catch (e) {
+      paintGpu(null);
+      paintEngModels(null);
+    }
+    try {
+      const la = await API.get("/api/launchers");
+      const list = (la && la.launchers) || [];
+      paintEngines(list);
+      n = list.filter(function (x) { return x.state === "ok"; }).length;
+      if (!list.length) total = 0;
+    } catch (e) {
+      toast((e && e.message) || "读不到引擎清单");
+    }
+    if (!silent) {
+      toast((g ? "显存 " + g.percent + "%" : "问不到显存")
+            + " · 引擎在线 " + n + " / " + total);
+    }
+    if (btn && !silent) { btn.disabled = false; btn.textContent = "看状态"; }
   }
 
   function bindStrip() {

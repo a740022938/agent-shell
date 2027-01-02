@@ -160,13 +160,25 @@
         <button class="back" data-back="1" aria-label="返回">‹</button>
         <h1>这台电脑的引擎</h1>
       </div>
-      <!-- 引擎：躺床上想起来 3060 那台没起，不用爬起来开电脑。
-           只列配置里登记过的那几条；「关闭」只对「从这边起的」亮着。 -->
+      <!-- 引擎与模型（#67）：原来这里只有一张启动器清单——能起能关，却看不出
+           显存还剩多少、此刻在算哪个模型、这台还有哪些能换。三张卡分开写，
+           各自现读：显卡（nvidia-smi）、引擎（同一份 launchers_view）、模型
+           （配置里这家服务商的清单，点一条就是切）。 -->
+      <div class="card">
+        <div class="card-t">显卡</div>
+        <div id="gpuBox"><div class="card-s">点下面「看状态」读一眼</div></div>
+      </div>
       <div class="card">
         <div class="card-t">这台电脑的引擎</div>
         <div class="eng-box" id="engList"><div class="card-s">点下面「看状态」读一眼</div></div>
         <button class="send wide ghost" id="engFetch" type="button">看状态</button>
         <div class="card-s">只能起 / 关在手机这边起的那些；桌面上手动开着的这边关不了，也不会假装能关。要改端点回电脑上改。</div>
+      </div>
+      <div class="card">
+        <div class="card-t">模型</div>
+        <div id="engModelBox"><div class="card-s">读着呢…</div></div>
+        <button class="send wide ghost" id="engProbe" type="button">探一下服务端</button>
+        <div class="card-s">点一条就是换成后面每一句要算的那个；跑着的时候换不了，等它说完再点。</div>
       </div>
     </section>
 
