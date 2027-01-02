@@ -165,6 +165,25 @@ def main():
     finally:
         ps.stop()
 
+    # #78：换档改的是引擎自己的 params.json——不再有 var\strata\tier.txt 那份第二真相
+    import tempfile
+    from core.phone.server import _apply_engine_tier
+    tmp = Path(tempfile.mkdtemp(prefix="engtier-"))
+    try:
+        want = tmp / "engines" / "strata" / "params.json"
+        want.parent.mkdir(parents=True)
+        want.write_text('{"context": 16384, "mtp": "off"}', encoding="utf-8")
+        where = _apply_engine_tier(tmp, "inkling-2-mini", "SQ-10")
+        saved = json.loads(where.read_text(encoding="utf-8"))
+        check("换档写进 engines/strata/params.json", where == want, str(where))
+        check("家族与档位落盘，已经存过的其它参数不被抹掉",
+              saved.get("family") == "inkling-2-mini" and saved.get("model") == "SQ-10"
+              and saved.get("context") == 16384 and saved.get("mtp") == "off", str(saved))
+        check("不再生成 var/strata/tier.txt 那份第二真相",
+              not (tmp / "var").exists(), str(tmp / "var"))
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
     print()
     ok = sum(1 for c in checks if c)
     print(f"{ok}/{len(checks)} 通过")

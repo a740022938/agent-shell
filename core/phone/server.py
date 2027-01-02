@@ -84,6 +84,24 @@ COOKIE_SECONDS_NEVER = 315360000   # 「不过期」= 10 年，够长又不至�
 _COOKIE_HOURS_MAX = 24 * 365 * 10  # 上界同样是 10 年，配大了按 10 年算
 
 
+def _apply_engine_tier(root, family: str, tier: str) -> Path:
+    """把档位写进引擎自己的 `params.json`（#78），返回那份文件的路径。
+
+    以前写的是 `var\\strata\\tier.txt`，让启动器的 bat 去读——那是**第二份真相**：
+    参数页里调 `--context/--mtp/--vision` 全改了，实际起的还是 bat 里写死的那套。
+    现在启动器收成薄壳（`python -m core.infra.engine.run strata`），命令行只认
+    「清单 + engines/strata/params.json」，换档就该改同一份。
+    """
+    from core.infra.engine.manager import EngineManager
+
+    mgr = EngineManager(root=Path(root) / "engines")   # root 传的是引擎目录本身，不是壳根
+    vals = mgr.load_params("strata")
+    vals["family"] = str(family)
+    vals["model"] = str(tier)
+    mgr.save_params("strata", vals)
+    return mgr.params_path("strata")
+
+
 def cookie_hours(phone_cfg: dict) -> int:
     """手机链接有效期，单位小时。`0` = 不过期，坏值一律回 12。
 
@@ -483,14 +501,16 @@ class PhoneServer:
         """
         try:
             root = Path(hit["path"]).resolve().parent.parent
-            flag = root / "var" / "strata" / "tier.txt"
             ok, msg = launchers.close(self.cfg, hit["path"], probe=hit.get("probe", ""))
             config.save(self.cfg)
             if not ok:
                 log(f"[engine-tier] 关不掉旧档：{msg}")
                 return
-            flag.parent.mkdir(parents=True, exist_ok=True)
-            flag.write_text(f"{fam}|{tier}\n", encoding="ascii")
+            try:
+                _apply_engine_tier(root, fam, tier)
+            except Exception as exc:     # silent-ok: 写不进档位就起不了新档，日志里得说清是哪一步
+                log(f"[engine-tier] 写档位失败：{exc}")
+                return
             ok, msg, pids = launchers.fire_tracked(self.cfg, hit["path"])
             if ok:
                 config.save(self.cfg)
