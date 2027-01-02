@@ -23,8 +23,6 @@
     "--port",
     "8686",
     "--jinja",
-    "-np",
-    "1",
     "-fit",
     "off"
   ],
@@ -61,6 +59,17 @@
       "hint": "全给显卡最省心。显存紧就往下调，0 = 全用 CPU。"
     },
     {
+      "key": "parallel",
+      "label": "并发槽位",
+      "type": "int",
+      "arg": "-np",
+      "default": 1,
+      "min": 1,
+      "max": 8,
+      "step": 1,
+      "hint": "官方 `-np`（默认 -1=自动）。一个壳一次只问一句，1 就够；多开会把上下文按槽位平分，等于每槽变短。"
+    },
+    {
       "key": "n_cpu_moe",
       "label": "专家层甩 CPU",
       "type": "int",
@@ -95,6 +104,18 @@
       "max": 64,
       "step": 1,
       "hint": "跟物理核数走；超过物理核数反而更慢。"
+    },
+    {
+      "key": "threads_batch",
+      "label": "批处理线程",
+      "type": "int",
+      "arg": "--threads-batch",
+      "default": 0,
+      "min": 0,
+      "max": 64,
+      "step": 1,
+      "skip_zero": true,
+      "hint": "官方 `--threads-batch`：prefill 阶段用几条线程。0 = 不拼（官方默认跟 -t 一致）。长文一次喂很多时才值得单独抬。"
     },
     {
       "key": "batch",
@@ -141,13 +162,10 @@
       "hint": "新版 llama.cpp 这一项要带值（on/off/auto），早期只写 -fa 会被当成开关——b13808 起必须带值。"
     },
     {
-      "key": "kv",
-      "label": "KV 缓存",
+      "key": "kv_k",
+      "label": "KV 缓存 · K",
       "type": "choice",
       "arg": "-ctk",
-      "also": [
-        "-ctv"
-      ],
       "default": "q4_0",
       "options": [
         {
@@ -163,7 +181,29 @@
           "label": "q4_0（最省，本机实测选它）"
         }
       ],
-      "hint": "上下文越长，这一项省得越多。本机 3060 12G 上实测 q4_0。"
+      "hint": "官方 `-ctk` 只改 K；上下文越长省得越多。本机 3060 12G 上 128k 用 q4_0（q8_0 只剩 0.6 GB 余量）。"
+    },
+    {
+      "key": "kv_v",
+      "label": "KV 缓存 · V",
+      "type": "choice",
+      "arg": "-ctv",
+      "default": "q4_0",
+      "options": [
+        {
+          "value": "f16",
+          "label": "f16（最准，最吃显存）"
+        },
+        {
+          "value": "q8_0",
+          "label": "q8_0（省一半）"
+        },
+        {
+          "value": "q4_0",
+          "label": "q4_0（最省，本机实测选它）"
+        }
+      ],
+      "hint": "官方 `-ctv` 只改 V；一般和 K 同档。想 A/B 质量就只抬 K。"
     },
     {
       "key": "load_mode",
@@ -184,12 +224,48 @@
       "hint": "mmap 版权重选 none 会卡在主机固定内存分配上——那就换 mmap。"
     },
     {
+      "key": "cache_reuse",
+      "label": "前缀复用",
+      "type": "int",
+      "arg": "--cache-reuse",
+      "default": 0,
+      "min": 0,
+      "max": 4096,
+      "step": 64,
+      "skip_zero": true,
+      "hint": "官方 `--cache-reuse N`：一段旧 KV 比 N 个 token 长就直接复用，长对话/反复带同一份长提示时能省掉大半 prefill。0 = 关（官方默认）。"
+    },
+    {
       "key": "mmproj",
       "label": "视觉塔",
       "type": "text",
       "arg": "--mmproj",
       "default": "",
       "hint": "看图要带这个（mmproj 文件路径）。留空 = 纯文本；路径写错引擎起不来。"
+    },
+    {
+      "key": "image_min",
+      "label": "图像最少 token",
+      "type": "int",
+      "arg": "--image-min-tokens",
+      "default": 1024,
+      "min": 0,
+      "max": 4096,
+      "step": 64,
+      "skip_zero": true,
+      "hint": "官方 `--image-min-tokens`：看图模型每张图至少占几个 token。llama.cpp 自己警告「VL 模型低于 1024 时定位/小字会不准」，所以默认 1024。0 = 不拼这一项。"
+    },
+    {
+      "key": "image_max",
+      "label": "图像最多 token",
+      "type": "int",
+      "arg": "--image-max-tokens",
+      "default": 0,
+      "min": 0,
+      "max": 4096,
+      "step": 64,
+      "skip_zero": true,
+      "hint": "官方 `--image-max-tokens`：分辨率上限。0 = 不拼（这一版默认封顶 2116，模型本身支持 4096）。要看表格、小字就抬到 4096，代价是显存。"
     },
     {
       "key": "thinking",
@@ -212,6 +288,47 @@
         }
       ],
       "hint": "开启后先输出思考过程再答，慢但推理类任务更稳。"
+    },
+    {
+      "key": "no_reasoning_preserve",
+      "label": "不保留思考历史",
+      "type": "bool",
+      "arg": "--no-reasoning-preserve",
+      "default": false,
+      "hint": "官方 `--no-reasoning-preserve`：多轮对话里不再把上一轮的思考段塞回去。思考模型聊久了越来越慢/越来越偏，就打开它。"
+    },
+    {
+      "key": "temp",
+      "label": "温度",
+      "type": "float",
+      "arg": "--temp",
+      "default": 0.8,
+      "min": 0,
+      "max": 2,
+      "step": 0.05,
+      "hint": "官方 `--temp`（服务端默认采样温度，请求里带了就以请求为准）。0 = 死抠最可能的那个词，适合抽取/代码。"
+    },
+    {
+      "key": "top_k",
+      "label": "Top-K",
+      "type": "int",
+      "arg": "--top-k",
+      "default": 40,
+      "min": 0,
+      "max": 200,
+      "step": 1,
+      "hint": "官方 `--top-k`，官方默认 40。0 = 关掉 top-k 过滤。"
+    },
+    {
+      "key": "repeat_penalty",
+      "label": "重复惩罚",
+      "type": "float",
+      "arg": "--repeat-penalty",
+      "default": 1,
+      "min": 0.9,
+      "max": 2,
+      "step": 0.05,
+      "hint": "官方 `--repeat-penalty`，1 = 不惩罚。压缩过的小模型说中文会「重新重新全新全新」式打转，抬到 1.1–1.15 能压住（本机兜底模型实测 1.15）。"
     },
     {
       "key": "extra",
