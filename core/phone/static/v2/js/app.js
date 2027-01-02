@@ -132,25 +132,69 @@
     if (bar) bar.hidden = !workText;
   }
 
-  // ── Tab 切换 ───────────────────────────────────────────────
-  function showTab(name) {
+  // ── 路由：hash 是唯一真源（#66）────────────────────────────
+  // 原来整页是「单页 + tab 切换」，没有地址。一旦加二级页，没有 hash 就意味
+  // Android 的返回键 / 侧滑会把整个页面退出，从二级页根本退不回来——所以先
+  // 补路由，再谈页面。一级页 4 个 tab 不动，二级页一条路一个 view。
+  const ROUTE_VIEW = {
+    "chat": "chat", "chat/sessions": "sessions",
+    "tasks": "tasks", "products": "products",
+    "me": "me",
+    "me/host": "me-host", "me/engine": "me-engine",
+    "me/appearance": "me-appearance", "me/read": "me-read",
+    "me/about": "me-about",
+  };
+  // 二级页归哪个 tab 高亮（进二级页时底栏收起了，这个映射留着给返回时用）
+  const VIEW_TAB = {
+    chat: "chat", sessions: "chat", tasks: "tasks", products: "products",
+    me: "me", "me-host": "me", "me-engine": "me",
+    "me-appearance": "me", "me-read": "me", "me-about": "me",
+  };
+
+  function routePath() {
+    return String(location.hash || "").replace(/^#\/?/, "").replace(/\/+$/, "");
+  }
+
+  // 进二级页用 push（返回键能退回来）；切一级 tab 用 replace（bottom tab 不留历史堆）。
+  function go(path) {
+    const p = String(path || "chat").replace(/^\/+/, "");
+    if (routePath() === p) { paintRoute(p); return; }
+    const isSub = p.indexOf("/") >= 0;
+    if (!isSub && history.replaceState) {
+      history.replaceState(null, "", "#/" + p);
+      paintRoute(p);
+    } else {
+      location.hash = "#/" + p;
+    }
+  }
+
+  function showTab(name, sub) { go(sub ? name + "/" + sub : name); }
+
+  function paintRoute(path) {
+    const view = ROUTE_VIEW[path] || "chat";
+    const tab = VIEW_TAB[view] || "chat";
+    const isSub = path.indexOf("/") >= 0;
     document.querySelectorAll(".view").forEach(function (v) {
-      v.hidden = v.dataset.view !== name;
+      v.hidden = v.dataset.view !== view;
     });
     document.querySelectorAll(".tab").forEach(function (t) {
-      t.classList.toggle("on", t.dataset.tab === name);
+      t.classList.toggle("on", t.dataset.tab === tab);
     });
-    if (jumpBtn) jumpBtn.hidden = (name !== "chat") || stick;
-    if (name === "chat") scrollEnd(false);
+    // 二级页收起底栏（手机惯例），返回靠左上角「‹」和手机返回键。
+    document.body.dataset.sub = isSub ? "1" : "0";
+    if (jumpBtn) jumpBtn.hidden = (view !== "chat") || stick;
+    if (view === "chat") scrollEnd(false);
     // 任务页只在看着的时候刷：切过去拉一次，看着的时候每 5 秒再拉一次，
     // 切走就停（别让一个看不见的页一直打请求）。
-    if (name === "tasks") { loadTasks(); startTaskTick(); }
+    if (view === "tasks") { loadTasks(); startTaskTick(); }
     else stopTaskTick();
     // 产物页不自动刷：文件是落盘就有、不会自己长出来，每次下来都重拉一遍反而费流量。
-    if (name === "products") loadArts();
-    // 引擎卡在「我的」页：进页才探一次。探活是每条 1.5s 的同步超时，
+    if (view === "products") loadArts();
+    // 引擎卡在二级页：进页才探一次。探活是每条 1.5s 的同步超时，
     // 跟着每次 /api/state 刷会把换胶囊这个动作也拖慢。
-    if (name === "me") fetchEngines(true);
+    if (view === "me-engine") fetchEngines(true);
+    // 会话页进来先对一次快照（列表就在 /api/state 里，不另打一趟）
+    if (view === "sessions") scheduleRefresh();
   }
 
   // ── 任务页：把 /api/auto 的快照摊成三段 ────────────────────
@@ -2331,9 +2375,11 @@
     bindViewport();
     bindStrip();
     bindScroll();
-    // 起始页：#tasks / #products / #me 直接落那一页（手机存书签、或者从别处点过来）
-    const want = String(location.hash || "").replace(/^#/, "");
-    showTab(want === "tasks" || want === "products" || want === "me" ? want : "chat");
+    // 起始页：#/tasks、#/me/engine 这类直接落那一页（存书签、从别处点过来）；
+    // 没有 hash 就落对话，并把地址补上，免得之后返回键没得退。
+    const start = routePath() || "chat";
+    if (!location.hash && history.replaceState) history.replaceState(null, "", "#/" + start);
+    paintRoute(ROUTE_VIEW[start] ? start : "chat");
 
     MQ.addEventListener("change", function () {
       if (themePref() === "auto") applyTheme("auto", false);
@@ -2347,7 +2393,25 @@
     });
 
     document.querySelectorAll(".tab").forEach(function (t) {
-      t.addEventListener("click", function () { showTab(t.dataset.tab); });
+      t.addEventListener("click", function () { go(t.dataset.tab); });
+    });
+
+    // 地址变了就重画：手机返回键 / 侧滑 / 直接改地址都走这一条（#66）。
+    window.addEventListener("hashchange", function () { paintRoute(routePath() || "chat"); });
+
+    // 列表里每一行、二级页返回、对话页「新对话」，一律在这里收口，
+    // 不给每个页面各写一遍点击（写漏一处就有一行点不动）。
+    document.addEventListener("click", function (e) {
+      const hit = e.target.closest ? e.target.closest("[data-go],[data-back],[data-new]") : null;
+      if (!hit) return;
+      if (hit.dataset.back) {
+        // 有得退就退（从二级页回一级页），没得退就落回本 tab 首页
+        if (history.length > 1) history.back();
+        else go(VIEW_TAB[ROUTE_VIEW[routePath()] || "chat"] || "chat");
+        return;
+      }
+      if (hit.dataset.new) { go("chat"); newSession(); return; }
+      if (hit.dataset.go) go(hit.dataset.go);
     });
 
     if (sendBtn) sendBtn.addEventListener("click", send);

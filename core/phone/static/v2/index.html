@@ -46,6 +46,12 @@
 
   <main class="stage">
     <section class="view" data-view="chat">
+      <!-- 会话入口（#66）：会话列表从「我的」搬回对话这一栏，跟微信把聊天记录
+           放在聊天里同一个道理；这里只留一颗小字入口，不占对话的纵向空间。 -->
+      <div class="viewbar">
+        <button class="go" data-go="chat/sessions">会话 ›</button>
+        <button class="go" data-new="1">新对话</button>
+      </div>
       <div class="feed" id="feed">
         <div class="empty">
           <p class="empty-t">还没聊过</p>
@@ -86,6 +92,90 @@
     </section>
 
     <section class="view" data-view="me" hidden>
+      <!-- 一级页 = 微信「发现」式分组列表（#66）。每行一个入口，右下角 ›；
+           点进去才是原来那些卡。这样一屏能扫完，不用滚三屏找东西。
+           卡片本身一条没删，只是搬进下面的二级页，id 全部照旧。 -->
+      <div class="list-h">这台电脑</div>
+      <div class="list">
+        <button class="li" data-go="me/host">
+          <span class="ico" aria-hidden="true">🖥</span>
+          <span class="tx"><b>这台电脑</b><em>在线状态 · 内存 / 显卡 · 当前 provider</em></span>
+          <span class="arw" aria-hidden="true">›</span>
+        </button>
+        <button class="li" data-go="me/engine">
+          <span class="ico" aria-hidden="true">⚙</span>
+          <span class="tx"><b>这台电脑的引擎</b><em>起 / 关登记过的启动器，看探活</em></span>
+          <span class="arw" aria-hidden="true">›</span>
+        </button>
+      </div>
+
+      <div class="list-h">偏好</div>
+      <div class="list">
+        <button class="li" data-go="me/appearance">
+          <span class="ico" aria-hidden="true">◐</span>
+          <span class="tx"><b>外观</b><em>跟随系统 / 暗色 / 浅色</em></span>
+          <span class="arw" aria-hidden="true">›</span>
+        </button>
+        <button class="li" data-go="me/read">
+          <span class="ico" aria-hidden="true">🔊</span>
+          <span class="tx"><b>朗读</b><em>念法来源 · 语速 · 自动朗读</em></span>
+          <span class="arw" aria-hidden="true">›</span>
+        </button>
+      </div>
+
+      <div class="list-h">会话</div>
+      <div class="list">
+        <button class="li" data-go="chat/sessions">
+          <span class="ico" aria-hidden="true">💬</span>
+          <span class="tx"><b>所有会话</b><em>切换 / 搜索 / 新开 / 删除</em></span>
+          <span class="arw" aria-hidden="true">›</span>
+        </button>
+      </div>
+
+      <div class="list-h">关于</div>
+      <div class="list">
+        <button class="li" data-go="me/about">
+          <span class="ico" aria-hidden="true">ℹ</span>
+          <span class="tx"><b>关于这台壳</b><em>版本 · 手机端说明</em></span>
+          <span class="arw" aria-hidden="true">›</span>
+        </button>
+      </div>
+    </section>
+
+    <!-- ===== 二级页：这台电脑 ===== -->
+    <section class="view" data-view="me-host" hidden>
+      <div class="subtop">
+        <button class="back" data-back="1" aria-label="返回">‹</button>
+        <h1>这台电脑</h1>
+      </div>
+      <div class="card">
+        <div class="card-t">这台电脑</div>
+        <div class="card-s" id="hostNote">还没读到</div>
+      </div>
+    </section>
+
+    <!-- ===== 二级页：引擎（卡原样搬过来）===== -->
+    <section class="view" data-view="me-engine" hidden>
+      <div class="subtop">
+        <button class="back" data-back="1" aria-label="返回">‹</button>
+        <h1>这台电脑的引擎</h1>
+      </div>
+      <!-- 引擎：躺床上想起来 3060 那台没起，不用爬起来开电脑。
+           只列配置里登记过的那几条；「关闭」只对「从这边起的」亮着。 -->
+      <div class="card">
+        <div class="card-t">这台电脑的引擎</div>
+        <div class="eng-box" id="engList"><div class="card-s">点下面「看状态」读一眼</div></div>
+        <button class="send wide ghost" id="engFetch" type="button">看状态</button>
+        <div class="card-s">只能起 / 关在手机这边起的那些；桌面上手动开着的这边关不了，也不会假装能关。要改端点回电脑上改。</div>
+      </div>
+    </section>
+
+    <!-- ===== 二级页：外观 ===== -->
+    <section class="view" data-view="me-appearance" hidden>
+      <div class="subtop">
+        <button class="back" data-back="1" aria-label="返回">‹</button>
+        <h1>外观</h1>
+      </div>
       <div class="card">
         <div class="card-t">外观</div>
         <div class="seg" id="themeSeg">
@@ -95,17 +185,13 @@
         </div>
         <div class="card-s" id="themeNote">正跟随系统</div>
       </div>
-      <div class="card">
-        <div class="card-t">这台电脑</div>
-        <div class="card-s" id="hostNote">还没读到</div>
-      </div>
-      <!-- 引擎：躺床上想起来 3060 那台没起，不用爬起来开电脑。
-           只列配置里登记过的那几条；「关闭」只对「从这边起的」亮着。 -->
-      <div class="card">
-        <div class="card-t">这台电脑的引擎</div>
-        <div class="eng-box" id="engList"><div class="card-s">点下面「看状态」读一眼</div></div>
-        <button class="send wide ghost" id="engFetch" type="button">看状态</button>
-        <div class="card-s">只能起 / 关在手机这边起的那些；桌面上手动开着的这边关不了，也不会假装能关。要改端点回电脑上改。</div>
+    </section>
+
+    <!-- ===== 二级页：朗读 ===== -->
+    <section class="view" data-view="me-read" hidden>
+      <div class="subtop">
+        <button class="back" data-back="1" aria-label="返回">‹</button>
+        <h1>朗读</h1>
       </div>
       <!-- 朗读（#26）：语速 / 念法来源 / 自动朗读三件。来源不是随便起的名字——
            本机合成是这台电脑离线念，手机系统是手机自己念，两路的音色和等待感不一样。 -->
@@ -125,6 +211,15 @@
         <button class="send wide ghost" id="readAuto" type="button">自动朗读：关</button>
         <div class="card-s">本机合成是这台电脑离线念：音质稳，几十字要等一两秒；手机系统是手机自己念：开口快、能连着读。语速两路都跟着走；自动朗读只念文字回复，不念工具流水，翻历史时不自动念</div>
       </div>
+    </section>
+
+    <!-- ===== 二级页：会话 ===== -->
+    <section class="view" data-view="sessions" hidden>
+      <div class="subtop">
+        <button class="back" data-back="1" aria-label="返回">‹</button>
+        <h1>会话</h1>
+        <span class="tiny" id="sessCount"></span>
+      </div>
       <div class="card">
         <div class="card-t">会话</div>
         <input class="sess-q" id="sessSearch" type="search" placeholder="找一条：标题里有什么字"
@@ -133,9 +228,21 @@
         <button class="send wide ghost" id="newSess">新开一个</button>
         <div class="card-s">点一条就切过去，对话页跟着换；正在跑的时候切不了，等它说完。按今天 / 昨天 / 更早分组，先给最近一屏，找不着就搜字或点「看更多」</div>
       </div>
+    </section>
+
+    <!-- ===== 二级页：关于 ===== -->
+    <section class="view" data-view="me-about" hidden>
+      <div class="subtop">
+        <button class="back" data-back="1" aria-label="返回">‹</button>
+        <h1>关于这台壳</h1>
+      </div>
       <div class="card">
         <div class="card-t">版本</div>
-        <div class="card-s">手机端 v2 · S9-8（引擎 + 删会话 + 朗读）· <code>/</code> 与 <code>/v2</code> 同一张页</div>
+        <div class="card-s">手机端 v2 · S9-9（分组列表 + 二级页）· <code>/</code> 与 <code>/v2</code> 同一张页</div>
+      </div>
+      <div class="card">
+        <div class="card-t">怎么走这一页</div>
+        <div class="card-s">一级页是分组，点一行进二级页；返回按左上角「‹」或手机返回键，都能退回来</div>
       </div>
     </section>
   </main>

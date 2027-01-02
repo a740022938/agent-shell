@@ -176,10 +176,10 @@ ok('id="taskList"' in page and 'id="taskEmpty"' in page, "任务页有列表容�
 ok('"/api/auto"' in app_js, "任务页读 /api/auto")
 ok("T_STATE" in app_js and '"awaiting"' in app_js, "状态名做了中文对照")
 ok("agoText" in app_js, "任务卡显示相对时间")
-ok('name === "tasks"' in app_js and "loadTasks()" in app_js, "切到任务页才拉")
+ok('view === "tasks"' in app_js and "loadTasks()" in app_js, "切到任务页才拉（#66 起按 route 的 view 判）")
 ok("startTaskTick" in app_js and "stopTaskTick" in app_js, "看着才定时刷、切走就停")
 ok('id="artList"' in page and 'id="artEmpty"' in page, "产物页有列表容器与空态")
-ok("loadArts" in app_js and 'name === "products"' in app_js, "切到产物页才拉")
+ok("loadArts" in app_js and 'view === "products"' in app_js, "切到产物页才拉（#66 起按 route 的 view 判）")
 ok("isImgArt" in app_js and "A_IMG_RE" in app_js, "图与文件分开渲染")
 ok("ui.arts" in app_js, "历史产物从 ui.arts 里取")
 ok("cur.artifacts" in app_js, "在跑任务的产物排最前")
@@ -272,8 +272,8 @@ ok('"/api/launcher/" + what' in app_js, "起与停分别走 /api/launcher/fire�
 ok("it.canClose" in app_js, "不是从这边起的那条，关闭不亮也不假装能关")
 ok("ENG_TEXT" in app_js and "跑的是别的档" in app_js,
    "状态名跟 core/launchers.py 的 _STATE_TEXT 同一套中文")
-ok('name === "me"' in app_js and "fetchEngines(true)" in app_js,
-   "进「我的」页才探一次，不跟着每次 state 刷（探活单条 1.5s）")
+ok('view === "me-engine"' in app_js and "fetchEngines(true)" in app_js,
+   "进「引擎」二级页才探一次，不跟着每次 state 刷（#66 搬家后仍是这口径，探活单条 1.5s）")
 ok("it.cold" in app_js, "冷启大约多少秒先写给人，点完不至于以为卡死")
 ok('btn.textContent = what === "fire"' in app_js, "点下去立刻改字（起…/关…）")
 ok("await fetchEngines(true)" in app_js, "起完/关完都按服务端真实状态重画一遍")
