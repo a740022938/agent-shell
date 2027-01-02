@@ -1100,11 +1100,17 @@
     return row;
   }
 
+  // 最后一次读到的引擎页状态：`换模型` 那一刻要靠它判断「这家是不是内置引擎」。
+  // 内置引擎一个进程一档，请求里的 model 名它根本不认——不到这层就分不出
+  // 「改了名」和「真换了档」，只能靠回读的服务端状态。
+  let engCurObj = null;
+
   function paintEngModels(cur) {
     const box = $("engModelBox");
     if (!box) return;
     box.innerHTML = "";
     const c = cur || {};
+    engCurObj = c;
     const head = el("div", "list-h");
     head.textContent = (c.label || c.provider || "这家") + " · 现在用 "
       + (shortName(c.model) || "没配");
@@ -1139,12 +1145,36 @@
   }
 
   async function engSwitchModel(name) {
+    const e = engCurObj || {};
+    // 内置引擎（Strata 一类）：换模型 = 关掉 → 按新档重起。要 40 秒起步，
+    // 所以服务端只回「开始换了」，真正的结果是回读 switching/model 确认的。
+    if (e.engine) {
+      const eng = (e.engines || []).find(function (x) { return x.provider === e.provider; });
+      try {
+        const r = await API.post("/api/engine/tier",
+          { model: name, path: eng ? eng.path : "" });
+        toast((r && r.message) || "换档中…");
+      } catch (err) {
+        toast((err && err.message) || "没换成");
+        await loadEnginePage(true);
+        return;
+      }
+      // 每 4 秒回读一次，最多 2 分钟：等 switching 落回去（起成功或放弃）
+      for (let i = 0; i < 30; i++) {
+        await new Promise(function (ok) { setTimeout(ok, 4000); });
+        await loadEnginePage(true);
+        if (engCurObj && engCurObj.switching !== true) break;
+      }
+      const done = engCurObj && engCurObj.model === name;
+      toast(done ? "已经是 " + shortName(name) : "没换过来，看下面那条引擎的状态");
+      return;
+    }
     try {
       await API.post("/api/switch-model", { model: name });
       toast("模型 · " + shortName(name) + "（下一句起）");
-    } catch (e) {
+    } catch (e2) {
       // 跑着的时候后端会挡（409），把它原话给出去，不说成「没切成」了事
-      toast((e && e.message) || "没切成");
+      toast((e2 && e2.message) || "没切成");
     }
     await loadEnginePage(true);
   }

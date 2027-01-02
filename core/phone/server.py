@@ -64,6 +64,22 @@ CHUNK = 256 * 1024              # 文件下发分块大小（一次读这么多�
 # 以前写死 12 小时：用户把链接存成书签、第二天再点就是「链接未授权或已失效」，
 # 还得回电脑上重新扫码。时长该由人定，不该由代码替他挑。
 COOKIE_HOURS_DEFAULT = 12       # 没配过就 12 小时（旧行为，不惊动任何人）
+
+# 内置引擎「一进程一档」的换档表：线上模型 id → 官方 launch 的 --family/--model。
+#
+# 为什么需要这张表：Strata 这类引擎一个进程只加载一个档，请求里的 model 名它
+# **直接忽略**（实测点名 qwen4-35b-a3b-balanced，回包仍写 compact）。所以手机上
+# 「换模型」不能只改配置里的字符串——那会变成「界面写 Balanced、实际跑 Compact」。
+# 真换档只有一条路：关掉引擎、按新档重起。表里每一条都用
+# `strata launch --plan --family X --model Y` 验过、且四个档本机 model 全 present。
+_ENGINE_TIERS: dict[str, dict[str, tuple[str, str]]] = {
+    "strata": {
+        "qwen4-35b-a3b-compact": ("qwen4-35b-a3b", "Compact"),
+        "qwen4-35b-a3b-balanced": ("qwen4-35b-a3b", "Balanced"),
+        "inkling-2-mini-sq-10": ("inkling-2-mini", "SQ-10"),
+        "inkling-2-mini-sq-15": ("inkling-2-mini", "SQ-15"),
+    },
+}
 COOKIE_SECONDS_NEVER = 315360000   # 「不过期」= 10 年，够长又不至于真成永久后门
 _COOKIE_HOURS_MAX = 24 * 365 * 10  # 上界同样是 10 年，配大了按 10 年算
 
@@ -128,6 +144,9 @@ class PhoneServer:
         self._sessions = SessionAuth(
             ttl=cookie_max_age(self.cookie_hours),
             store=Path(config.DATA_DIR) / "phone" / "tickets.json")
+        # 内置引擎换档的闸门：一个进程一档，换档要关掉再起，40～90 秒起步。
+        # 放在这儿而不是前端，是因为重启期间再来一次就会踩到半起半停的引擎。
+        self._switching = False
 
     def set_cookie_hours(self, hours) -> int:
         """改手机链接有效期，返回实际生效的小时数（`0`=不过期，坏值回 12）。
@@ -414,6 +433,90 @@ class PhoneServer:
                 "cold": int(launchers.cold_seconds(hit)),
                 "canClose": bool(launchers.recorded_pids(self.cfg, hit["path"]))}
 
+    # ── 内置引擎换档（手机上真换模型）──────────────────────────
+    #
+    # 回来的 `switching` 表示「已经在换档的路上」，不是「换好了」：起引擎要
+    # 40～90 秒，压在手机那次请求上必然超时。前端拿到 true 就隔几秒回读一次
+    # `/api/engine`，看 `switching` 变回 false、`model` 变成新档才算成。
+
+    def _engine_launcher(self, engine: str) -> dict | None:
+        """找这条引擎的启动器：清单里 provider 对得上的那一条。"""
+        for it in launchers.entries(self.cfg):
+            if str(it.get("provider") or "") == engine:
+                return it
+        return None
+
+    def engine_switch_tier(self, model: str, path: str = "") -> dict:
+        """内置引擎换模型 = 换档重启。表里没登记的一律拒，不猜。"""
+        act = config.active(self.cfg)
+        engine = str(act.get("engine") or "")
+        table = _ENGINE_TIERS.get(engine) or {}
+        if not table:
+            raise ValueError("这家不是内置引擎，换模型走普通切换")
+        model = str(model or "").strip()
+        if model not in table:
+            raise ValueError("这个模型不在这台机器的换档表里")
+        if model == str(act.get("model") or ""):
+            return {"switching": False, "model": model, "message": "本来就用的这一档"}
+        if self.remote.busy:
+            raise RuntimeError("这一轮还没跑完，等它说完再换档")
+        if self._switching:
+            raise RuntimeError("正在换档，等它起来")
+        hit = self._launcher_hit(path) if path else self._engine_launcher(engine)
+        if not hit:
+            raise ValueError("这台电脑上没登记这条引擎的启动器")
+        fam, tier = table[model]
+        self._switching = True
+        threading.Thread(target=self._switch_tier_worker,
+                         args=(hit, str(act.get("name") or ""), model, fam, tier),
+                         daemon=True).start()
+        return {"switching": True, "model": model,
+                "message": f"换档中：{tier}，约 40 秒"}
+
+    def _switch_tier_worker(self, hit: dict, prov: str, model: str,
+                            fam: str, tier: str) -> None:
+        """关 → 写档位 → 起 → 等它回话 → 再把配置里的模型名改成新档。
+
+        顺序不能反：**先起成功、再改配置**。反过来的话引擎没起来，界面和顶栏
+        却已经写着新档，等于撒谎——这正是以前「点了 Balanced 实际跑 Compact」
+        的老毛病换了个方向。
+        """
+        try:
+            root = Path(hit["path"]).resolve().parent.parent
+            flag = root / "var" / "strata" / "tier.txt"
+            ok, msg = launchers.close(self.cfg, hit["path"], probe=hit.get("probe", ""))
+            config.save(self.cfg)
+            if not ok:
+                log(f"[engine-tier] 关不掉旧档：{msg}")
+                return
+            flag.parent.mkdir(parents=True, exist_ok=True)
+            flag.write_text(f"{fam}|{tier}\n", encoding="ascii")
+            ok, msg, pids = launchers.fire_tracked(self.cfg, hit["path"])
+            if ok:
+                config.save(self.cfg)
+            else:
+                log(f"[engine-tier] 起不来：{msg}")
+                return
+            # 冷启动：Compact 约 30 秒、Balanced/SQ 更长，给足 4 分钟
+            for _ in range(80):
+                kind, text = launchers.probe(hit.get("probe", ""), hit.get("expect", ""))
+                if kind == "ok":
+                    p = (self.cfg.setdefault("providers", {})
+                         .setdefault(prov, {}))
+                    p["model"] = model
+                    models = [m for m in (p.get("models") or []) if m]
+                    if model not in models:
+                        models.insert(0, model)
+                    p["models"] = models[:40]
+                    config.apply_model_ctx(self.cfg, prov, model)
+                    config.save(self.cfg)
+                    log(f"[engine-tier] 已切到 {model}（{tier}）")
+                    return
+                threading.Event().wait(3.0)
+            log(f"[engine-tier] 等不到 {tier} 回话，配置没改")
+        finally:
+            self._switching = False
+
     # ── 引擎与模型（#67）──────────────────────────────────────
     #
     # 手机端的「引擎」原来只有一张启动器清单：能起能关，但看不出显存还剩多少、
@@ -524,6 +627,10 @@ class PhoneServer:
                 "provider": cur.get("provider") or "",
                 "label": cur.get("label") or cur.get("provider") or "",
                 "model": cur.get("model") or "",
+                # 这一家是不是内置引擎（一个进程一档）：前端据此决定「换模型」
+                # 走普通切换，还是走「关→换档→起」。空串=云端或外部服务。
+                "engine": str(config.active(self.cfg).get("engine") or ""),
+                "switching": bool(self._switching),
                 "base_url": cur.get("base_url") or "",
                 "models": list(cur.get("models") or []),
                 "providers": [{"name": p.get("name") or "",
@@ -1110,6 +1217,18 @@ class _Handler(BaseHTTPRequestHandler):
                 self._json({"ok": False, "error": str(e)}, 409)
             return
 
+        if path == "/api/engine/tier":
+            # 内置引擎换模型：关 → 换档 → 起（后台跑，立刻回话）。真正的
+            # 「换好了」由前端回读 /api/engine 里 switching=false + model 新档确认。
+            try:
+                self._json({"ok": True, **self._phone().engine_switch_tier(
+                    str(body.get("model", "")), str(body.get("path", "")))})
+            except ValueError as e:
+                self._json({"ok": False, "error": str(e)}, 400)
+            except RuntimeError as e:
+                self._json({"ok": False, "error": str(e)}, 409)
+            return
+
         if path == "/api/models/probe":
             try:
                 self._json({"ok": True, **remote.probe_models(
@@ -1121,7 +1240,6 @@ class _Handler(BaseHTTPRequestHandler):
             except RuntimeError as e:
                 self._json({"ok": False, "error": str(e)}, 409)
             return
-
         if path == "/api/thinking":
             # 一颗胶囊传一档：off / auto / on / low / medium / high（见 core/think.py）。
             # 认不出来的值一律落「自动」——不猜用户想要哪档。
