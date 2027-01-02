@@ -429,25 +429,26 @@ class PhoneServer:
         try:
             r = subprocess.run(cmd, capture_output=True, text=True, timeout=4,
                                creationflags=flags)
-        except (OSError, subprocess.SubprocessError):
+        except (OSError, subprocess.SubprocessError):  # silent-ok: 没装 nvidia-smi / 没驱动时按「问不到」回 null，界面照实写查不到
             return None
         lines = (r.stdout or "").strip().splitlines()
         if not lines:
             return None
         parts = [p.strip() for p in lines[0].split(",")]
-
-        def num(i):
-            try:
-                return int(float(parts[i]))
-            except (IndexError, ValueError):
-                return 0
-
-        used, total = num(1), num(2)
+        # 认不出这行（驱动换了字段顺序、输出被截断）就整块当「问不到」，
+        # **不按 0 补齐**：0 MB 已用 和 「没读到」在界面上必须是两件事。
+        try:
+            used, total = int(float(parts[1])), int(float(parts[2]))
+            load, temp = int(float(parts[3])), int(float(parts[4]))
+        except (IndexError, ValueError):
+            return None       # silent-ok: 解析不动就回 null，让界面写「问不到显存」，不编数
+        if total <= 0:
+            return None
         return {"name": parts[0] if parts else "",
                 "used_mb": used, "total_mb": total,
                 "free_mb": max(total - used, 0),
                 "percent": int(round(used * 100 / total)) if total else 0,
-                "load": num(3), "temp": num(4)}
+                "load": load, "temp": temp}
 
     def engine_view(self) -> dict:
         """这一页要的全部：显卡 + 引擎 + 现在用的模型那一家。"""
