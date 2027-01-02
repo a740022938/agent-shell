@@ -41,6 +41,7 @@ from pathlib import Path
 
 from core import artifacts, attach, convert, launchers, personas, think, tools, tts as tts_engine
 from core.infra import config, events, store
+from core.infra.engine import tiers
 from core.infra.logging import log
 from core.phone import netutil
 from core.phone.remote import RemoteAgent
@@ -65,21 +66,8 @@ CHUNK = 256 * 1024              # 文件下发分块大小（一次读这么多�
 # 还得回电脑上重新扫码。时长该由人定，不该由代码替他挑。
 COOKIE_HOURS_DEFAULT = 12       # 没配过就 12 小时（旧行为，不惊动任何人）
 
-# 内置引擎「一进程一档」的换档表：线上模型 id → 官方 launch 的 --family/--model。
-#
-# 为什么需要这张表：Strata 这类引擎一个进程只加载一个档，请求里的 model 名它
-# **直接忽略**（实测点名 qwen4-35b-a3b-balanced，回包仍写 compact）。所以手机上
-# 「换模型」不能只改配置里的字符串——那会变成「界面写 Balanced、实际跑 Compact」。
-# 真换档只有一条路：关掉引擎、按新档重起。表里每一条都用
-# `strata launch --plan --family X --model Y` 验过、且四个档本机 model 全 present。
-_ENGINE_TIERS: dict[str, dict[str, tuple[str, str]]] = {
-    "strata": {
-        "qwen4-35b-a3b-compact": ("qwen4-35b-a3b", "Compact"),
-        "qwen4-35b-a3b-balanced": ("qwen4-35b-a3b", "Balanced"),
-        "inkling-2-mini-sq-10": ("inkling-2-mini", "SQ-10"),
-        "inkling-2-mini-sq-15": ("inkling-2-mini", "SQ-15"),
-    },
-}
+# 内置引擎「一进程一档」的换档表住在 `core.infra.engine.tiers`（#78）：参数页存盘、
+# 手机换档、引擎真起来后的配置对账，三处共用那一份，别在这里再抄一张。
 COOKIE_SECONDS_NEVER = 315360000   # 「不过期」= 10 年，够长又不至于真成永久后门
 _COOKIE_HOURS_MAX = 24 * 365 * 10  # 上界同样是 10 年，配大了按 10 年算
 
@@ -468,7 +456,7 @@ class PhoneServer:
         """内置引擎换模型 = 换档重启。表里没登记的一律拒，不猜。"""
         act = config.active(self.cfg)
         engine = str(act.get("engine") or "")
-        table = _ENGINE_TIERS.get(engine) or {}
+        table = tiers.TIER_MAP.get(engine) or {}
         if not table:
             raise ValueError("这家不是内置引擎，换模型走普通切换")
         model = str(model or "").strip()
@@ -521,16 +509,10 @@ class PhoneServer:
             for _ in range(80):
                 kind, text = launchers.probe(hit.get("probe", ""), hit.get("expect", ""))
                 if kind == "ok":
-                    p = (self.cfg.setdefault("providers", {})
-                         .setdefault(prov, {}))
-                    p["model"] = model
-                    models = [m for m in (p.get("models") or []) if m]
-                    if model not in models:
-                        models.insert(0, model)
-                    p["models"] = models[:40]
-                    config.apply_model_ctx(self.cfg, prov, model)
-                    config.save(self.cfg)
-                    log(f"[engine-tier] 已切到 {model}（{tier}）")
+                    # 名字 + 上下文窗口按同一份表对齐（tiers 那一步，参数页与手机共用）
+                    got = tiers.sync_provider(self.cfg, prov, fam, tier)
+                    log(f"[engine-tier] 已切到 {model}（{tier}）"
+                        + (f"；配置 model={got}" if got else "；配置本来就写着这一档"))
                     return
                 threading.Event().wait(3.0)
             log(f"[engine-tier] 等不到 {tier} 回话，配置没改")

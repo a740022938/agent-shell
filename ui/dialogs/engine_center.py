@@ -33,6 +33,7 @@ from core.infra.engine import overview as ov
 from core.infra.engine import modelpack as mp
 from core.infra.engine import ready as rdy
 from core.infra.engine import release as rl
+from core.infra.engine import tiers
 from ui.widgets import kit
 from ui.widgets.engine_card import EngineCard, hms
 from ui.widgets.launch_bar import LauncherBar
@@ -682,11 +683,31 @@ class EngineCenter(QDialog):
             if self._states.get(name) != (st, detail):
                 self._states[name] = (st, detail)
                 changed = True
+            if st == "ok" and was != "ok" and tiers.has_tiers(name):
+                # 旁路起起来的（参数页改了档、外人手动拉起的 bat）也要对账：
+                # 真起在哪一档，配置里的模型名就写哪一档（#78）
+                self._sync_tier_name(name)
             card = self.cards.get(name)
             if card is not None:
                 card.set_state(st, detail, self._uptime(name))
         if changed:
             self._paint_stats(self._items)
+
+    def _sync_tier_name(self, name: str) -> None:
+        """引擎真起来了：把配置里的模型名对齐到 `params.json` 里那一档（#78）。"""
+        e = self.reg.get(name)
+        if e is None:
+            return
+        try:
+            fam, tier = tiers.of_params(self.mgr.load_params(name), e.manifest)
+            got = tiers.sync_provider_file(name, fam, tier)
+        except Exception as exc:      # silent-ok: 对账失败不该把引擎页整页带崩，日志里说一声
+            from core.infra.logging import log
+            log(f"[engine-center] 模型名对账失败 {name}: {exc}")
+            return
+        if got:
+            self.cfg = config.load()
+            self._say(f"「{name}」已起来（{tier}），配置里的模型名对上「{got}」。")
 
     def _say_gone(self, name: str) -> None:
         """起过又掉了：把上游自己最后说的那句顶上去，别只说「未运行」。"""
@@ -764,10 +785,34 @@ class EngineCenter(QDialog):
             self._rebuild()
             return
         vals = page.values()
+        was = dict(self.mgr.load_params(name))
         self.mgr.save_params(name, vals)
+        # 换档口子（#78）：参数页也能改 family/档位。引擎正在跑的时候还没换过去，
+        # 此处不能先改配置（那又是「界面先撒谎」）——留给 `_on_probed` 真起来时对账；
+        # 引擎没在跑就当场把配置里的模型名和上下文窗口对上，下次启动即是新档。
+        tail = ""
+        changed_tier = (str(was.get(tiers.FAMILY_KEY) or ""), str(was.get(tiers.TIER_KEY) or "")) \
+            != (str(vals.get(tiers.FAMILY_KEY) or ""), str(vals.get(tiers.TIER_KEY) or ""))
+        if tiers.has_tiers(name) and changed_tier:
+            if self._states.get(name, ("down", ""))[0] == "ok":
+                tail = ("档位也改了：现在跑的仍是老档，点「停止」再「启动」；"
+                        "起来之后模型名会自己对上。")
+            else:
+                fam, tier = tiers.of_params(vals, mf)
+                if not tiers.model_id(name, fam, tier):
+                    # 清单里能选、但线上这一档叫什么没登记：不猜，也不改配置，直说
+                    tail = (f"「{fam} / {tier}」这一档没登记线上名，配置里的模型名没动"
+                            "（手机上那四档是验过的组合）。")
+                else:
+                    got = tiers.sync_provider_file(name, fam, tier)
+                    if got:
+                        tail = f"档位改了，配置里的模型名已对上「{got}」。"
         self._rebuild()
-        self._say(f"「{name}」的参数存下了。"
-                  f"{'这几项要重启引擎才生效——点「停止」再「启动」。' if self._states.get(name, ('down',''))[0] == 'ok' else '下次启动就按新参数跑。'}")
+        if tail:
+            self._say(f"「{name}」的参数存下了。{tail}")
+        else:
+            self._say(f"「{name}」的参数存下了。"
+                      f"{'这几项要重启引擎才生效——点「停止」再「启动」。' if self._states.get(name, ('down',''))[0] == 'ok' else '下次启动就按新参数跑。'}")
 
     def _env_install(self, name: str) -> None:
         """卡上「安装环境」（S7m-2c-13）：Python 引擎那一颗按钮。"""
