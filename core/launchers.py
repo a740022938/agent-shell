@@ -87,6 +87,9 @@ def entries(cfg: dict) -> list[dict]:
             # （本机 8686 只该跑一个本地模型），靠它分「是我这档」还是「跑的是别的档」。
             "expect": str(it.get("expect") or "").strip(),
             "provider": str(it.get("provider") or "").strip(),
+            # cold：这条自己的冷启预留秒数（0/空 = 按老规矩猜）。4B 的小模型三四秒
+            # 就上来，写死「约 20 秒」反倒让人以为卡死了（2027-01-02）。
+            "cold": it.get("cold") or 0,
         })
     return out
 
@@ -326,8 +329,15 @@ COLD_DEFAULT = 20.0                   # 其它档（IQ2_XS 实测 2~8.5 秒）
 
 
 def cold_seconds(item: dict) -> float:
-    """这一条的冷启动预留：按它认的模型名给，认不出给个通用值。"""
-    want = str((item or {}).get("expect") or "").upper()
+    """这一条的冷启动预留：它自己写了就用它的，没写就按它认的模型名猜。"""
+    item = item or {}
+    try:
+        mine = float(item.get("cold") or 0)
+    except (TypeError, ValueError):       # silent-ok: 填了乱码就当没填，按老规矩猜
+        mine = 0.0
+    if mine > 0:
+        return mine
+    want = str(item.get("expect") or "").upper()
     return COLD_SLOW if "Q4_K_M" in want else COLD_DEFAULT
 
 

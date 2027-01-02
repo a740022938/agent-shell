@@ -31,6 +31,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import os
 import secrets
 import sys
 import threading
@@ -358,7 +359,13 @@ class PhoneServer:
             kind, text = launchers.settle(it, kind, text)
             out.append({**it, "state": kind, "detail": text,
                         "cold": int(launchers.cold_seconds(it)),
-                        "canClose": bool(launchers.recorded_pids(self.cfg, it["path"]))})
+                        # 「关闭」亮不亮，口径跟 core/launchers.close() 一致：
+                        # 记账里有 pid 当然能关；账上没有、但端口确实有人听着，也能按
+                        # 端口关（close() 的兜底就是这么写的）。llama-server 常常是
+                        # 桌面上手动开的，账上没有它，可它明明就在跑——不认这一条，
+                        # 手机上的「关闭」会永远是灰的。
+                        "canClose": bool(launchers.recorded_pids(self.cfg, it["path"]))
+                        or (kind == "ok" and bool(launchers.probe_port(it["probe"])))})
         return out
 
     def _launcher_hit(self, path: str) -> dict:
@@ -450,10 +457,69 @@ class PhoneServer:
                 "percent": int(round(used * 100 / total)) if total else 0,
                 "load": load, "temp": temp}
 
+    @staticmethod
+    def _os_text() -> str:
+        """报个能对上号的系统名。
+
+        `platform.platform()` 在 Windows 11 上一律说 "Windows-10"（NT 主版本还是
+        10），用户看到「Windows-10」会以为读错了机器——按内部版本号 ≥22000 判 11。
+        """
+        if os.name == "nt":
+            v = sys.getwindowsversion()
+            return f"Windows {11 if v.build >= 22000 else v.major} · 内部版本 {v.build}"
+        import platform
+        return platform.platform(terse=True)
+
+    def host_view(self) -> dict:
+        """这台电脑长什么样（#68）：手机「这台电脑」页以前只有一行 provider·model，
+        点进去几乎空白，而一级页那行还写着「在线状态 · 内存 / 显卡 · 当前 provider」。
+
+        全部现读，采不到的字段给 None（前端照实写「读不到」，不补 0）：
+          name/os/cpu/mem/disk/uptime/version/work_dir/python。
+        """
+        import platform
+        import socket
+        import time
+        out = {"name": "", "os": "", "cpu_model": "", "cpu_cores": 0,
+               "mem_total": 0, "mem_used": 0, "mem_percent": 0,
+               "disk_total": 0, "disk_free": 0, "uptime": 0, "boot_at": 0,
+               "version": config.APP_VERSION if hasattr(config, "APP_VERSION") else "",
+               "work_dir": str((self.cfg or {}).get("work_dir") or ""),
+               "python": platform.python_version()}
+        try:
+            out["name"] = socket.gethostname()
+        except OSError:                   # silent-ok: 主机名读不到就空着，界面写「这台电脑」
+            pass
+        try:
+            out["os"] = self._os_text()
+        except (OSError, ValueError):     # silent-ok: 系统串读不到不影响其余字段
+            out["os"] = ""
+        try:
+            import psutil
+            vm = psutil.virtual_memory()
+            out["cpu_cores"] = psutil.cpu_count(logical=True) or 0
+            out["cpu_model"] = platform.processor() or ""
+            out["mem_total"] = int(vm.total)
+            out["mem_used"] = int(vm.total - vm.available)
+            out["mem_percent"] = int(vm.percent)
+            out["boot_at"] = int(psutil.boot_time())
+            out["uptime"] = max(int(time.time() - psutil.boot_time()), 0)
+            # 磁盘只看工作目录所在那个盘：别把 C/D/E 全列出来，手机上一屏放不下
+            root = str((self.cfg or {}).get("work_dir") or "D:\\")
+            drive = root[:3] if len(root) >= 3 and root[1] == ":" else "D:\\"
+            du = psutil.disk_usage(drive)
+            out["disk_total"] = int(du.total)
+            out["disk_free"] = int(du.free)
+            out["disk_drive"] = drive
+        except (ImportError, OSError, ValueError):  # silent-ok: 没有 psutil / 盘读不到就少几行，页面其余照常
+            pass
+        return out
+
     def engine_view(self) -> dict:
         """这一页要的全部：显卡 + 引擎 + 现在用的模型那一家。"""
         cur = self.remote.current()
         return {"gpu": self.gpu_view(),
+                "host": self.host_view(),
                 "engines": self.launchers_view(),
                 "provider": cur.get("provider") or "",
                 "label": cur.get("label") or cur.get("provider") or "",

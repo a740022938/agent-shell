@@ -39,7 +39,13 @@ for key in ("deepseek", "openai", "ollama", "local", "custom"):
             bool(p.get("label")) and "model" in p and "temperature" in p)
         if key != "custom":
             chk(f"{key} 有 base_url", p["base_url"].startswith("http"), p.get("base_url"))
-            chk(f"{key} models 里有当前 model", p["model"] in (p.get("models") or []))
+            if key == "local":
+                # 本机引擎出厂不带模型名（2027-01-02 起）：名字归「探一下服务端」
+                # 按 llama-server 实际报的填。以前写死 qwen4，每台新机器都多一条幽灵模型。
+                chk("local 出厂不预置模型",
+                    p.get("model") == "" and p.get("models") == [], p.get("model"))
+            else:
+                chk(f"{key} models 里有当前 model", p["model"] in (p.get("models") or []))
 
 print("— active() 归一化 —")
 cfg = {"provider": "d", "providers": {"d": {
@@ -55,10 +61,12 @@ chk("没 models 时回落成 [model]",
 cfg3 = {"provider": "d", "providers": {"d": {}}}
 chk("空服务商不炸", config.active(cfg3)["models"] == [])
 
-print("— DEFAULTS 的两家都带 models —")
-for name in ("local", "deepseek"):
-    chk(f"defaults.{name}.models 非空",
-        bool(config.DEFAULTS["providers"][name].get("models")))
+print("— DEFAULTS：deepseek 带 models，local 出厂空 —")
+chk("defaults.deepseek.models 非空",
+    bool(config.DEFAULTS["providers"]["deepseek"].get("models")))
+chk("defaults.local 出厂不预置模型",
+    not config.DEFAULTS["providers"]["local"].get("model")
+    and not config.DEFAULTS["providers"]["local"].get("models"))
 chk("DEFAULTS 之间没共享同一个 list 对象",
     config.DEFAULTS["providers"]["local"]["models"] is not config.PRESETS["local"]["models"])
 
@@ -68,10 +76,19 @@ chk("服务商下拉项数对", dlg.combo.count() == len(config.DEFAULTS["provid
 chk("默认选中 provider",
     dlg.combo.currentData() == config.DEFAULTS["provider"], dlg.combo.currentData())
 chk("模型名是可编辑下拉", dlg.model.isEditable())
-chk("模型下拉有候选", dlg.model.count() >= 1, dlg.model.count())
-chk("候选里含当前模型",
-    dlg.model.currentText() == config.DEFAULTS["providers"][config.DEFAULTS["provider"]]["model"],
-    dlg.model.currentText())
+# 出厂态 local 没有模型名，候选当然是空的；但框子可编辑，敲得进去。
+chk("出厂 local 下拉空着（不摆幽灵模型）",
+    dlg.model.count() == 0
+    and dlg.model.currentText() == config.DEFAULTS["providers"]["local"]["model"],
+    (dlg.model.count(), dlg.model.currentText()))
+
+# 给这台机登记过模型之后，下拉就该有候选了
+_own = copy.deepcopy(config.DEFAULTS)
+_own["providers"]["local"]["model"] = "qwen3-4b"
+_own["providers"]["local"]["models"] = ["qwen3-4b", "别的档"]
+dlg0 = S.SettingsDialog(_own)
+chk("登记过的模型进候选", dlg0.model.count() == 2, dlg0.model.count())
+chk("候选里含当前模型", dlg0.model.currentText() == "qwen3-4b", dlg0.model.currentText())
 
 # 切到 deepseek，字段要跟着变
 dlg.combo.setCurrentIndex(dlg.combo.findData("deepseek"))

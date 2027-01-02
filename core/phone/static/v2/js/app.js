@@ -193,6 +193,8 @@
     // 引擎页在二级页：进页才探一次（清单探活每条 1.5s 同步超时，跟着 /api/state
     // 刷会把换胶囊这个动作也拖慢）。#67 起顺手把显卡与模型一起读齐。
     if (view === "me-engine") loadEnginePage(true);
+    // 「这台电脑」也进页才读（psutil + nvidia-smi 都在电脑侧跑，别跟着每次 state 刷）
+    if (view === "me-host") loadHostPage(true);
     // 会话页进来先对一次快照（列表就在 /api/state 里，不另打一趟）
     if (view === "sessions") scheduleRefresh();
   }
@@ -902,7 +904,9 @@
     h.appendChild(t);
     h.appendChild(s);
     row.appendChild(h);
-    if (it.detail) {
+    // 明细行只在「它比状态点多说了一件事」时才有意义：在线那条后端 detail 也是
+    // 「在线」，照着贴一遍就是同一句话说两遍（2027-01-02 在真机截图上看到的）。
+    if (it.detail && it.detail !== (ENG_TEXT[st] || "")) {
       const dd = el("div", "eng-d");
       dd.textContent = it.detail;
       row.appendChild(dd);
@@ -966,6 +970,68 @@
     if (pr) pr.addEventListener("click", function () { engProbeModels(pr); });
   }
 
+  // ── 这台电脑（#68）────────────────────────────────────────
+  // 一级页那行写着「在线状态 · 内存 / 显卡 · 当前 provider」，点进来却只有一行
+  // provider·model，等于空页。这里把 /api/engine 里的 host + gpu + 当前模型摊开。
+  // 所有数都是电脑那侧现读；某个字段采不到（没 psutil、盘读不到）就少那一行，
+  // 不补 0 —— 「0 线程」和「读不到」在界面上必须是两件事。
+  function upText(sec) {
+    const s = Number(sec) || 0;
+    if (!s) return "";
+    if (s >= 86400) return Math.floor(s / 86400) + " 天 " + Math.floor((s % 86400) / 3600) + " 小时";
+    if (s >= 3600) return Math.floor(s / 3600) + " 小时 " + Math.floor((s % 3600) / 60) + " 分";
+    return Math.max(Math.floor(s / 60), 1) + " 分";
+  }
+
+  function paintHost(h, cur) {
+    const hn = $("hostNote");
+    const hc = $("hostCalc");
+    const hu = $("hostUsing");
+    const hs = $("hostShell");
+    if (!hn) return;
+    const H = h || {};
+    const up = upText(H.uptime);
+    hn.textContent = [H.name || "这台电脑", H.os || "", up ? "已开机 " + up : ""]
+      .filter(Boolean).join(" · ") || "读不到主机信息";
+
+    const calc = [];
+    if (H.cpu_cores) calc.push("CPU " + H.cpu_cores + " 线程");
+    if (H.mem_total) calc.push("内存 " + gbb(H.mem_used) + " / " + gbb(H.mem_total) + "（" + H.mem_percent + "%）");
+    if (H.disk_total) calc.push("磁盘 " + (H.disk_drive || "") + " 空 " + gbb(H.disk_free) + " / " + gbb(H.disk_total));
+    hc.textContent = calc.length ? calc.join(" · ") : "这台没读到 CPU / 内存 / 磁盘";
+
+    const c = cur || {};
+    hu.textContent = (c.label || c.provider || "没配服务商")
+      + " · " + (shortName(c.model) || "没配模型")
+      + (c.base_url ? " · " + c.base_url : "");
+
+    const sh = [];
+    if (H.version) sh.push("版本 " + H.version);
+    if (H.python) sh.push("Python " + H.python);
+    if (H.work_dir) sh.push("工作目录 " + H.work_dir);
+    hs.textContent = sh.length ? sh.join(" · ") : "读不到壳的信息";
+  }
+
+  async function loadHostPage(silent) {
+    const btn = $("hostFetch");
+    if (btn && !silent) { btn.disabled = true; btn.textContent = "读着呢…"; }
+    try {
+      const r = await API.get("/api/engine");
+      paintHost(r && r.host, r || {});
+      paintGpu((r && r.gpu) || null, "gpuBox2");
+    } catch (e) {
+      paintHost(null, null);
+      paintGpu(null, "gpuBox2");
+      toast((e && e.message) || "读不到这台电脑");
+    }
+    if (btn && !silent) { btn.disabled = false; btn.textContent = "看状态"; }
+  }
+
+  function bindHost() {
+    const btn = $("hostFetch");
+    if (btn) btn.addEventListener("click", function () { loadHostPage(false); });
+  }
+
   // ── 显卡 / 模型（#67）──────────────────────────────────────
   //
   // 这一页原来只有启动器清单。补两块，都是「现读」：
@@ -976,9 +1042,23 @@
   let engProbed = null;        // 探过服务端之后那份线上清单（不进配置、不落盘）
 
   function gb(mb) { return (Number(mb || 0) / 1024).toFixed(1) + " GB"; }
+  function gbb(bytes) { return (Number(bytes || 0) / 1073741824).toFixed(1) + " GB"; }
 
-  function paintGpu(g) {
-    const box = $("gpuBox");
+  // 手机上不摆整条路径（#68）：llama.cpp 报的模型名就是 gguf 全路径，
+  // `D:\Halm\models\incoming\…\xxx-00001-of-00002.gguf` 一行能把卡片顶掉两屏，
+  // 而且真正有用的只有文件主名。**只改显示，不碰真名** —— 切模型还得用原名回传。
+  function shortName(m) {
+    const s = String(m || "");
+    if (!s) return "";
+    const cut = Math.max(s.lastIndexOf("\\"), s.lastIndexOf("/"));
+    let base = cut >= 0 ? s.slice(cut + 1) : s;
+    base = base.replace(/-?0*\d{3,5}-of-0*\d{3,5}(?=\.gguf$)/i, "").replace(/\.gguf$/i, "");
+    if (base.length > 40) base = base.slice(0, 39) + "…";
+    return base;
+  }
+
+  function paintGpu(g, boxId) {
+    const box = $(boxId || "gpuBox");
     if (!box) return;
     box.innerHTML = "";
     if (!g) {
@@ -1008,7 +1088,7 @@
   function engModelRow(name, sub, on, pick, extra) {
     const row = el("div", "li" + (on ? " on" : ""));
     const tx = el("div", "tx");
-    tx.appendChild(el("b", "", name));
+    tx.appendChild(el("b", "", shortName(name)));
     if (sub) tx.appendChild(el("em", "", sub));
     row.appendChild(tx);
     if (extra) row.appendChild(el("span", "tag", extra));
@@ -1027,7 +1107,7 @@
     const c = cur || {};
     const head = el("div", "list-h");
     head.textContent = (c.label || c.provider || "这家") + " · 现在用 "
-      + (c.model || "没配");
+      + (shortName(c.model) || "没配");
     box.appendChild(head);
     const list = el("div", "list");
     const names = [];
@@ -1061,7 +1141,7 @@
   async function engSwitchModel(name) {
     try {
       await API.post("/api/switch-model", { model: name });
-      toast("模型 · " + name + "（下一句起）");
+      toast("模型 · " + shortName(name) + "（下一句起）");
     } catch (e) {
       // 跑着的时候后端会挡（409），把它原话给出去，不说成「没切成」了事
       toast((e && e.message) || "没切成");
@@ -1192,7 +1272,7 @@
       if (b) b.classList.toggle("off", !st.persona || st.persona === "none");
     }
     const mv = $("chipModelV");
-    if (mv) mv.textContent = "· " + (st.model || "—");
+    if (mv) mv.textContent = "· " + (shortName(st.model) || "—");
     paintAbility();
   }
 
@@ -1313,7 +1393,7 @@
     const provs = (st.providers || []).map(function (p) {
       return {
         key: p.name, label: p.label || p.name,
-        desc: (p.model || "") + (p.active ? " · 正在用" : ""),
+        desc: (shortName(p.model) || "没配") + (p.active ? " · 正在用" : ""),
         on: !!p.active,
         pick: function (x) { chipProvider(x.key); },
       };
@@ -1321,7 +1401,7 @@
     const list = probed ? probed.merged : (st.models || []);
     const models = list.map(function (mm) {
       return {
-        key: mm, label: mm, on: mm === st.model,
+        key: mm, label: shortName(mm), on: mm === st.model,
         pick: function (x) { chipModel(x.key); },
       };
     });
@@ -1498,7 +1578,7 @@
       const s2 = (s && s.settings) || {};
       const bits = [];
       if (s2.provider) bits.push(s2.provider);
-      if (s2.model) bits.push(s2.model);
+      if (s2.model) bits.push(shortName(s2.model));
       host.textContent = bits.length ? bits.join(" · ") : "还没读到";
     }
     paintSessions(s && s.sessions);
@@ -2605,6 +2685,7 @@
     }
     bindChips();
     bindEngines();
+    bindHost();
     bindReadCard();
 
     const s = await refreshState();

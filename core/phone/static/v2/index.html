@@ -148,10 +148,30 @@
         <button class="back" data-back="1" aria-label="返回">‹</button>
         <h1>这台电脑</h1>
       </div>
+      <!-- 这台电脑（#68）：一级页那行承诺了「在线状态 · 内存 / 显卡 · 当前 provider」，
+           以前点进来只有一行 provider·model，等于空页。这里按「谁 / 算力 / 显卡 /
+           在用什么 / 这个壳」五段摊开，全部现读，读不到的字段照实写读不到。 -->
       <div class="card">
-        <div class="card-t">这台电脑</div>
-        <div class="card-s" id="hostNote">还没读到</div>
+        <div class="card-t">这是谁</div>
+        <div class="card-s" id="hostNote">还没读到，等你上一次「看状态」</div>
       </div>
+      <div class="card">
+        <div class="card-t">算力</div>
+        <div class="card-s" id="hostCalc">还没读到</div>
+      </div>
+      <div class="card">
+        <div class="card-t">显卡</div>
+        <div id="gpuBox2"><div class="card-s">点下面「看状态」读一眼</div></div>
+      </div>
+      <div class="card">
+        <div class="card-t">现在它在用什么</div>
+        <div class="card-s" id="hostUsing">还没读到</div>
+      </div>
+      <div class="card">
+        <div class="card-t">这个壳</div>
+        <div class="card-s" id="hostShell">还没读到</div>
+      </div>
+      <button class="send wide ghost" id="hostFetch" type="button">看状态</button>
     </section>
 
     <!-- ===== 二级页：引擎（卡原样搬过来）===== -->

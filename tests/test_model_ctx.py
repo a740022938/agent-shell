@@ -34,25 +34,32 @@ def chk(name, cond, extra=""):
 app = QApplication.instance() or QApplication([])
 
 print("— 预设里的窗口 —")
-for key in ("deepseek", "openai", "ollama", "local"):
+for key in ("deepseek", "openai", "ollama"):
     p = config.PRESETS[key]
     chk(f"{key} 带 model_ctx", isinstance(p.get("model_ctx"), dict) and p["model_ctx"])
 _ds = config.PRESETS["deepseek"]
 chk("deepseek 当前模型记了 128K",
     _ds["model_ctx"][_ds["model"]]["max_tokens"] == 128000)
-chk("local qwen4 记的是 32K",
-    config.PRESETS["local"]["model_ctx"]["qwen4"]["max_tokens"] == 32768)
+# local 出厂不带模型名（2027-01-02 起）：以前这里写死 qwen4，每台新机器一装就多出
+# 一条本机根本没有的模型，用户还得手工删。模型名归「探一下服务端」按实际报的填。
+_loc = config.PRESETS["local"]
+chk("local 出厂不预置模型",
+    _loc.get("model") == "" and _loc.get("models") == [] and _loc.get("model_ctx") == {},
+    {k: _loc.get(k) for k in ("model", "models", "model_ctx")})
 
 print("— model_ctx / set / apply —")
+LOC = "m-local"                 # 这一段验机制，不该依赖出厂值里有没有现成模型
 cfg = copy.deepcopy(config.DEFAULTS)
 cfg["provider"] = "local"
+cfg["providers"]["local"]["model"] = LOC
+config.set_model_ctx(cfg, "local", LOC, 32768, 4096)
 rec = config.model_ctx(cfg)
 chk("默认取当前模型的档", rec.get("max_tokens") == 32768, rec)
 chk("没记过的模型返回空", config.model_ctx(cfg, "local", "没见过") == {})
 
 cfg["context"]["max_tokens"] = 60000
 cfg["context"]["reserve"] = 8000
-applied = config.apply_model_ctx(cfg, "local", "qwen4")
+applied = config.apply_model_ctx(cfg, "local", LOC)
 chk("apply 成功", applied is True)
 chk("窗口被套成 32K", cfg["context"]["max_tokens"] == 32768, cfg["context"])
 chk("预留跟着缩到 4K", cfg["context"]["reserve"] == 4096, cfg["context"])
@@ -60,11 +67,11 @@ chk("没记过的模型 apply 不动窗口",
     config.apply_model_ctx(cfg, "local", "没见过") is False
     and cfg["context"]["max_tokens"] == 32768, cfg["context"])
 
-config.set_model_ctx(cfg, "local", "qwen4", 16384, 20000)   # reserve 给得离谱
-config.apply_model_ctx(cfg, "local", "qwen4")
+config.set_model_ctx(cfg, "local", LOC, 16384, 20000)   # reserve 给得离谱
+config.apply_model_ctx(cfg, "local", LOC)
 chk("预留不会超过窗口-4K", cfg["context"]["reserve"] == 12384, cfg["context"])
-config.set_model_ctx(cfg, "local", "qwen4", 32768, 4096)
-chk("改回正常值", config.model_ctx(cfg, "local", "qwen4") ==
+config.set_model_ctx(cfg, "local", LOC, 32768, 4096)
+chk("改回正常值", config.model_ctx(cfg, "local", LOC) ==
     {"max_tokens": 32768, "reserve": 4096})
 
 print("— 设置对话框：切模型换窗口 —")

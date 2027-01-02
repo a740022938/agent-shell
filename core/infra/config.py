@@ -95,14 +95,14 @@ PRESETS = {
         # 起引擎的不在这儿：exe 路径、gguf、ctx、ngl、--n-cpu-moe 这些启动参数
         # 归启动器或插头管，这个程序只认 base_url + model。老配置里还留着
         # server_exe / profiles / threads 也没事——代码不读它们了，不影响连接。
-        "model": "qwen4",
-        "models": ["qwen4"],
-        "model_ctx": {
-            "qwen4": {"max_tokens": 32768, "reserve": 4096},
-        },
-        "model_caps": {
-            "qwen4": {"tools": True, "json": True, "vision": False},
-        },
+        #
+        # 出厂不带任何模型名（2027-01-02）：以前这里写死 `qwen4`，于是每台新机器、
+        # 每次重置都会长出一条本机根本没有的模型，用户还得手工去删。模型名由
+        # 「探一下服务端」按 llama-server 实际报的名字填（那才是能用的那个）。
+        "model": "",
+        "models": [],
+        "model_ctx": {},
+        "model_caps": {},
         "api_key": "sk-local",
         "temperature": 0.6,
         "request_timeout": 600,
